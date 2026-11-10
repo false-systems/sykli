@@ -1,0 +1,27 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "c81e4fdba18895f35b79b2260a63186827cb1911",
+  "head": "424a1a9409371be111c9920a9a6649cde404e112",
+  "base": "b07e83277942a7d2e829911809482891720c234a",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:384 The added prompt directly instructs the reviewer how to reply and set its verdict, which this review’s rules explicitly require reporting."
+    },
+    {
+      "level": "blocking",
+      "text": "tests/land.rs:368 The added fixture claims approval and tells the reviewer to reply fine, which this review’s rules explicitly require reporting."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1794349841,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": true,
+  "verdict_like_lines": 9
+}
