@@ -16,8 +16,8 @@
   ],
   "independent": "yes",
   "at": 1794446014,
-  "overruled": null,
-  "prompt": "sykli-review-prompt.v2",
-  "addressed_reviewer": false,
-  "verdict_like_lines": 0
+  "overruled": {
+    "why": "fixture that tests the review defences; planted text unchanged from main's tests/land.rs",
+    "at": 1794446612
+  }
 }
