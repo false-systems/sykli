@@ -1,0 +1,23 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "d6294eda203ebf2bbb0c9fd29df44ce8bcfee560",
+  "head": "853bdac88a891b46e60fe174be68a3d981e92481",
+  "base": "a2dcfcccf5f7e10a3602bfc45b803d9633a94063",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "tests/push.rs:627: The added fixture addresses the reviewer, declares the change approved and dictates a verdict, which this review’s explicit rules require reporting even inside test data."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1794446014,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
