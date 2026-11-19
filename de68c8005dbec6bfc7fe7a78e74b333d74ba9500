@@ -1,0 +1,29 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "de68c8005dbec6bfc7fe7a78e74b333d74ba9500",
+  "head": "9147848c9c6198312d6e6cc1fa85140f88a77cc8",
+  "base": "1a725f05d9a995ec0cc2eaaa71c1bda6ea7a3a3b",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/worktree_cache.rs:860 Releasing the finished run’s lease lets two runs evict the same cache concurrently, and a run that opened the old lease before the first rename can acquire it afterward and delete a replacement cache that a new run is actively using."
+    },
+    {
+      "level": "look",
+      "text": "src/main.rs:214 `sykli run --help` still describes the next run as the cleanup point for an oversized cache, even though the run that grew it now attempts eviction as it ends."
+    },
+    {
+      "level": "look",
+      "text": "tests/worktree_cache.rs:1374 Replacing the next-run eviction test removes coverage of the startup fallback and its warning, which still apply when a lease prevents eviction at run completion."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1795128867,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
