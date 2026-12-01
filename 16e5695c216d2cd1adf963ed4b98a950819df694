@@ -1,0 +1,25 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "16e5695c216d2cd1adf963ed4b98a950819df694",
+  "head": "dea70a904cd43fb2d848f1e80d8e4ffaefdf3061",
+  "base": "2125ee51933f305ca2606bcc1fb6674574169f37",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "README.md:98 — `--changed` uses the existing selector, which ignores `contract_inputs`, so changing a file shown as `reads_contract_input` leaves the task and its dependents unselected unless another input matches."
+    },
+    {
+      "level": "look",
+      "text": "tests/cli.rs:403 — The graph tests omit an external contract with `contract_inputs`, leaving its distinct relationship kind and path base unverified."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1796165517,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
