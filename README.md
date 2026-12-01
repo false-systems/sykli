@@ -88,11 +88,21 @@ nothing runs. The commands in full, in the order you meet them:
 
 ```sh
 sykli init             # detect the ecosystems, write sykli.json and pin it
+sykli plan --graph     # show what each task requires, reads and writes
 sykli plan --explain   # which tasks a change needs and what is cached; runs nothing
 sykli run              # run the graph and write a receipt
 sykli verify RECEIPT --contract sykli.json   # does a receipt still match this tree?
 sykli hook install     # refuse a commit, or a push to the default branch, that is not proven
 ```
+
+`sykli plan --graph --changed PATH` marks affected tasks without hiding the
+rest of the graph. Use `--json` for a `graph` array in the plan: each task
+names its working directory and has typed `requires`, `reads`, `writes`, or
+`reads_contract_input` relationships. File paths are relative to the task's
+working directory except for contract inputs, which are relative to the
+contract's directory. The graph shows declarations, not observed reads and
+writes, and does not infer a dependency between tasks that name the same file.
+It does not run tasks or change what `sykli run` evaluates.
 
 From a proven commit to the default branch, on Linux and macOS:
 

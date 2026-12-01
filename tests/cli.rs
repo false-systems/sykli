@@ -399,6 +399,56 @@ fn plan_json_identifies_the_graph_and_affected_tasks() {
 }
 
 #[test]
+fn plan_graph_labels_declared_relationships_without_running_tasks() {
+    let root = std::env::temp_dir().join(format!("sykli-plan-graph-{}", std::process::id()));
+    fs::create_dir_all(root.join("app")).unwrap();
+    fs::write(
+        root.join("sykli.json"),
+        r#"{"schema":"sykli-contract.v1","tasks":[
+            {"name":"smoke","run":"touch ran","after":["build","lint"]},
+            {"name":"build","run":"touch ran","workdir":"app","inputs":["src.txt"],"outputs":["bin"]},
+            {"name":"lint","run":"touch ran"}
+        ]}"#,
+    )
+    .unwrap();
+    let plan = |json| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sykli"));
+        command
+            .current_dir(&root)
+            .args(["plan", "--graph", "--changed", "app/src.txt"]);
+        if json {
+            command.arg("--json");
+        }
+        command.output().expect("binary runs")
+    };
+    let json = plan(true);
+    let text = plan(false);
+    let wrote =
+        root.join("ran").exists() || root.join("app/ran").exists() || root.join(".sykli").exists();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(!wrote, "planning must not execute tasks or write run state");
+    assert!(json.status.success(), "{json:?}");
+    let plan: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(plan["tasks"], serde_json::json!(["build", "smoke"]));
+    assert_eq!(
+        plan["graph"],
+        serde_json::json!([
+            {"task":"build","selected":true,"workdir":"app","relationships":[
+                {"kind":"reads","path":"src.txt"},{"kind":"writes","path":"bin"}
+            ]},
+            {"task":"lint","selected":false,"workdir":".","relationships":[]},
+            {"task":"smoke","selected":true,"workdir":".","relationships":[
+                {"kind":"requires","task":"build"},{"kind":"requires","task":"lint"}
+            ]}
+        ])
+    );
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("lint (not selected)"), "{text}");
+    assert!(text.contains("requires lint to pass"), "{text}");
+}
+
+#[test]
 fn plan_json_without_changed_selects_the_whole_graph() {
     let contract = std::env::temp_dir().join(format!("sykli-plan-all-{}.json", std::process::id()));
     fs::write(
