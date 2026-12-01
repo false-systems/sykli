@@ -102,7 +102,8 @@ names its working directory and has typed `requires`, `reads`, `writes`, or
 working directory except for contract inputs, which are relative to the
 contract's directory. The graph shows declarations, not observed reads and
 writes, and does not infer a dependency between tasks that name the same file.
-It does not run tasks or change what `sykli run` evaluates.
+It reads JSON contracts only (default: `sykli.json`), so it never runs a Rust
+emitter or a task. Plain `sykli plan` still accepts Rust emitters.
 
 From a proven commit to the default branch, on Linux and macOS:
 

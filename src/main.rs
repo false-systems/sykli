@@ -238,7 +238,7 @@ enum Command {
         A contract outside the repository plans for the git repository around the current\n\
         directory; --changed paths are read from where the command is typed.")]
     Plan {
-        /// Contract path, which may be outside the repository (--explain defaults to sykli.json; otherwise sykli.rs, falling back to sykli.json)
+        /// Contract path, which may be outside the repository (--graph and --explain default to sykli.json; otherwise sykli.rs, falling back to sykli.json)
         contract: Option<PathBuf>,
         /// Changed file path; repeat for multiple files
         #[arg(long)]
@@ -246,7 +246,7 @@ enum Command {
         /// Print the plan as JSON
         #[arg(long)]
         json: bool,
-        /// Show every task's declared prerequisites, inputs and outputs, marking which tasks are selected
+        /// Show declared task relationships and mark selected tasks (JSON contracts only)
         #[arg(long)]
         graph: bool,
         /// Explain selection and current cache evidence without running tasks (JSON contracts only)
@@ -2049,8 +2049,8 @@ fn explain_plan(
 }
 
 /// The contract a command works on when none was named. Every command
-/// normally defaults to `sykli.rs`, the emitter; `plan --explain` bypasses
-/// this fallback and defaults directly to JSON. A repository set up by `sykli init`
+/// normally defaults to `sykli.rs`, the emitter; `plan --graph` and `plan --explain`
+/// bypass this fallback and default directly to JSON. A repository set up by `sykli init`
 /// has `sykli.json` and no emitter. When the default was not overridden and
 /// only `sykli.json` exists, that is the contract. An explicit path is never
 /// touched.
@@ -2130,16 +2130,17 @@ fn main() -> ExitCode {
     }
     match &mut cli.command {
         Command::Plan {
-            contract, explain, ..
+            contract,
+            graph,
+            explain,
+            ..
         } => {
-            let path = contract
-                .take()
-                .unwrap_or_else(|| PathBuf::from(if *explain { "sykli.json" } else { "sykli.rs" }));
-            *contract = Some(if *explain {
-                path
+            if *graph || *explain {
+                contract.get_or_insert_with(|| PathBuf::from("sykli.json"));
             } else {
-                resolve_contract(path)
-            });
+                let path = contract.take().unwrap_or_else(|| PathBuf::from("sykli.rs"));
+                *contract = Some(resolve_contract(path));
+            }
         }
         Command::Validate { contract, .. }
         | Command::Run { contract, .. }
@@ -2396,22 +2397,28 @@ fn main() -> ExitCode {
             preview,
         } => {
             let contract = contract.unwrap();
-            if explain
-                && !contract
+            let json_only_flag = if explain {
+                Some("--explain")
+            } else {
+                graph.then_some("--graph")
+            };
+            if let Some(flag) = json_only_flag {
+                if !contract
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-            {
-                eprintln!(
-                    "plan --explain reads JSON contracts only; use sykli.json or create it with sykli init"
-                );
-                return ExitCode::from(2);
-            }
-            if explain && !contract.exists() {
-                eprintln!(
-                    "JSON contract {} does not exist; use sykli init to create one",
-                    contract.display()
-                );
-                return ExitCode::from(2);
+                {
+                    eprintln!(
+                        "plan {flag} reads JSON contracts only; use sykli.json or create it with sykli init"
+                    );
+                    return ExitCode::from(2);
+                }
+                if !contract.exists() {
+                    eprintln!(
+                        "JSON contract {} does not exist; use sykli init to create one",
+                        contract.display()
+                    );
+                    return ExitCode::from(2);
+                }
             }
             let loaded = if preview {
                 load_unlocked(&contract)
