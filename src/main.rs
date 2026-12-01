@@ -238,7 +238,7 @@ enum Command {
         A contract outside the repository plans for the git repository around the current\n\
         directory; --changed paths are read from where the command is typed.")]
     Plan {
-        /// Contract path, which may be outside the repository (--explain defaults to sykli.json; otherwise sykli.rs, falling back to sykli.json)
+        /// Contract path, which may be outside the repository (--graph and --explain default to sykli.json; otherwise sykli.rs, falling back to sykli.json)
         contract: Option<PathBuf>,
         /// Changed file path; repeat for multiple files
         #[arg(long)]
@@ -246,6 +246,9 @@ enum Command {
         /// Print the plan as JSON
         #[arg(long)]
         json: bool,
+        /// Show declared task relationships and mark selected tasks (JSON contracts only)
+        #[arg(long)]
+        graph: bool,
         /// Explain selection and current cache evidence without running tasks (JSON contracts only)
         #[arg(long)]
         explain: bool,
@@ -646,11 +649,101 @@ struct PlanOutput {
     contract_hash: String,
     tasks: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    graph: Option<Vec<PlanGraphTask>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     explanations: Option<Vec<TaskExplanation>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_coverage: Option<InputCoverage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     contract_preview: Option<ContractPreview>,
+}
+
+#[derive(Serialize)]
+struct PlanGraphTask {
+    task: String,
+    selected: bool,
+    workdir: PathBuf,
+    relationships: Vec<PlanRelationship>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PlanRelationship {
+    Requires { task: String },
+    Reads { path: String },
+    ReadsContractInput { path: String },
+    Writes { path: String },
+}
+
+fn plan_graph(
+    contract: &Contract,
+    levels: &[Vec<usize>],
+    selected: &[String],
+) -> Vec<PlanGraphTask> {
+    let selected: HashSet<_> = selected.iter().map(String::as_str).collect();
+    levels
+        .iter()
+        .flatten()
+        .map(|&index| {
+            let task = &contract.tasks[index];
+            let relationships = task
+                .after
+                .iter()
+                .cloned()
+                .map(|task| PlanRelationship::Requires { task })
+                .chain(
+                    task.inputs
+                        .iter()
+                        .cloned()
+                        .map(|path| PlanRelationship::Reads { path }),
+                )
+                .chain(
+                    task.contract_inputs
+                        .iter()
+                        .cloned()
+                        .map(|path| PlanRelationship::ReadsContractInput { path }),
+                )
+                .chain(
+                    task.outputs
+                        .iter()
+                        .cloned()
+                        .map(|path| PlanRelationship::Writes { path }),
+                )
+                .collect();
+            PlanGraphTask {
+                task: task.name.clone(),
+                selected: selected.contains(task.name.as_str()),
+                workdir: task.workdir.clone().unwrap_or_else(|| PathBuf::from(".")),
+                relationships,
+            }
+        })
+        .collect()
+}
+
+fn print_plan_graph(graph: &[PlanGraphTask]) {
+    println!("Task graph (declared relationships):");
+    for node in graph {
+        let selection = if node.selected {
+            "selected"
+        } else {
+            "not selected"
+        };
+        if node.workdir == Path::new(".") {
+            println!("{} ({selection})", node.task);
+        } else {
+            println!("{} ({selection}, in {:?})", node.task, node.workdir);
+        }
+        for relation in &node.relationships {
+            match relation {
+                PlanRelationship::Requires { task } => println!("  requires {task} to pass"),
+                PlanRelationship::Reads { path } => println!("  reads {path:?}"),
+                PlanRelationship::ReadsContractInput { path } => {
+                    println!("  reads {path:?} beside the contract");
+                }
+                PlanRelationship::Writes { path } => println!("  writes {path:?}"),
+            }
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -1956,8 +2049,8 @@ fn explain_plan(
 }
 
 /// The contract a command works on when none was named. Every command
-/// normally defaults to `sykli.rs`, the emitter; `plan --explain` bypasses
-/// this fallback and defaults directly to JSON. A repository set up by `sykli init`
+/// normally defaults to `sykli.rs`, the emitter; `plan --graph` and `plan --explain`
+/// bypass this fallback and default directly to JSON. A repository set up by `sykli init`
 /// has `sykli.json` and no emitter. When the default was not overridden and
 /// only `sykli.json` exists, that is the contract. An explicit path is never
 /// touched.
@@ -2037,16 +2130,17 @@ fn main() -> ExitCode {
     }
     match &mut cli.command {
         Command::Plan {
-            contract, explain, ..
+            contract,
+            graph,
+            explain,
+            ..
         } => {
-            let path = contract
-                .take()
-                .unwrap_or_else(|| PathBuf::from(if *explain { "sykli.json" } else { "sykli.rs" }));
-            *contract = Some(if *explain {
-                path
+            if *graph || *explain {
+                contract.get_or_insert_with(|| PathBuf::from("sykli.json"));
             } else {
-                resolve_contract(path)
-            });
+                let path = contract.take().unwrap_or_else(|| PathBuf::from("sykli.rs"));
+                *contract = Some(resolve_contract(path));
+            }
         }
         Command::Validate { contract, .. }
         | Command::Run { contract, .. }
@@ -2297,27 +2391,34 @@ fn main() -> ExitCode {
             contract,
             changed,
             json,
+            graph,
             explain,
             base,
             preview,
         } => {
             let contract = contract.unwrap();
-            if explain
-                && !contract
+            let json_only_flag = if explain {
+                Some("--explain")
+            } else {
+                graph.then_some("--graph")
+            };
+            if let Some(flag) = json_only_flag {
+                if !contract
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-            {
-                eprintln!(
-                    "plan --explain reads JSON contracts only; use sykli.json or create it with sykli init"
-                );
-                return ExitCode::from(2);
-            }
-            if explain && !contract.exists() {
-                eprintln!(
-                    "JSON contract {} does not exist; use sykli init to create one",
-                    contract.display()
-                );
-                return ExitCode::from(2);
+                {
+                    eprintln!(
+                        "plan {flag} reads JSON contracts only; use sykli.json or create it with sykli init"
+                    );
+                    return ExitCode::from(2);
+                }
+                if !contract.exists() {
+                    eprintln!(
+                        "JSON contract {} does not exist; use sykli init to create one",
+                        contract.display()
+                    );
+                    return ExitCode::from(2);
+                }
             }
             let loaded = if preview {
                 load_unlocked(&contract)
@@ -2362,6 +2463,7 @@ fn main() -> ExitCode {
                 Ok(PlanOutput {
                     schema: "sykli-plan.v1",
                     contract_hash: hash,
+                    graph: graph.then(|| plan_graph(&loaded, &levels, &tasks)),
                     tasks,
                     explanations,
                     input_coverage,
@@ -2387,7 +2489,13 @@ fn main() -> ExitCode {
                             return ExitCode::from(2);
                         }
                         println!();
-                    } else if let Some(explanations) = &plan.explanations {
+                    } else if let Some(graph) = &plan.graph {
+                        print_plan_graph(graph);
+                        if plan.explanations.is_some() {
+                            println!();
+                        }
+                    }
+                    if let (false, Some(explanations)) = (json, &plan.explanations) {
                         if let Some(preview) = &plan.contract_preview {
                             println!(
                                 "Contract preview only; matches lock: {}. Execution still enforces any existing lock.",
@@ -2445,7 +2553,7 @@ fn main() -> ExitCode {
                                 "Unmapped paths are advisory except for missing Cargo inputs and undeclared tracked siblings of declared inputs, which block execution and cache reuse."
                             );
                         }
-                    } else {
+                    } else if !json && plan.graph.is_none() {
                         for task in plan.tasks {
                             println!("{task}");
                         }
