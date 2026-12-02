@@ -415,6 +415,78 @@ fn a_land_it_cannot_read_makes_the_contract_invalid() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// `plan --land` prints the landing workflow the contract declares, alone:
+/// for a person, and as `sykli-land.v1` for tools.
+#[test]
+fn plan_land_shows_the_declared_landing_workflow() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("sykli-plan-land-{nonce}"));
+    fs::create_dir_all(&root).unwrap();
+    let contract = root.join("sykli.json");
+    let plan = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .arg("plan")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("binary runs")
+    };
+    fs::write(
+        &contract,
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true"}],"land":{"review":"off","person":["AGENTS.md",".github/**"]}}"#,
+    )
+    .unwrap();
+    let out = plan(&["--land", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        shown,
+        serde_json::json!({
+            "schema": "sykli-land.v1",
+            "contract": "sykli.json",
+            "declared": true,
+            "review": "off",
+            "person": ["AGENTS.md", ".github/**"],
+        })
+    );
+    let out = plan(&["--land"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    for word in [
+        "sykli run",
+        "no review",
+        "sykli approve",
+        "AGENTS.md",
+        ".github/**",
+        "land itself",
+    ] {
+        assert!(said.contains(word), "{word}: {said}");
+    }
+    assert!(!said.contains("sykli review"), "{said}");
+
+    fs::write(
+        &contract,
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true"}]}"#,
+    )
+    .unwrap();
+    let out = plan(&["--land", "--json", "sykli.json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(shown["declared"], false);
+    assert_eq!(shown["review"], "required");
+    assert_eq!(shown["person"], serde_json::json!([]));
+    let said = String::from_utf8_lossy(&plan(&["--land"]).stdout).into_owned();
+    assert!(said.contains("sykli review"), "{said}");
+    assert!(said.contains("declares no land"), "{said}");
+
+    let out = plan(&["--land", "--graph"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn run_json_prints_one_receipt() {
     let nonce = std::time::SystemTime::now()

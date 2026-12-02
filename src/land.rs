@@ -207,6 +207,71 @@ pub(crate) fn needs(
     Ok(Needs { review, person })
 }
 
+/// `sykli plan --land`: the landing workflow `contract` declares, alone;
+/// with `json`, one `sykli-land.v1` document. Exit 0, or 2 when the
+/// contract cannot be read.
+pub(crate) fn show(contract: &std::path::Path, json: bool) -> std::process::ExitCode {
+    let (loaded, _, _) = match crate::load(contract) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("invalid {}: {error}", contract.display());
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let declared = loaded.land.is_some();
+    let land = loaded.land.unwrap_or_default();
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": "sykli-land.v1",
+                "contract": contract.display().to_string(),
+                "declared": declared,
+                "review": land.review,
+                "person": land.person,
+            })
+        );
+        return std::process::ExitCode::SUCCESS;
+    }
+    print!(
+        "{}",
+        describe(&contract.display().to_string(), declared, &land)
+    );
+    std::process::ExitCode::SUCCESS
+}
+
+/// The landing workflow for a person, one step a line.
+fn describe(contract: &str, declared: bool, land: &Land) -> String {
+    let mut text = if declared {
+        format!("{contract} lands on the default branch with:\n")
+    } else {
+        format!("{contract} declares no land, so a push to the default branch needs:\n")
+    };
+    text.push_str("  1. proof: a passing receipt of the pushed commit's tree (sykli run)\n");
+    text.push_str(match land.review {
+        Review::Required => {
+            "  2. a review of its tree against the tip the push replaces, not blocking \
+             (sykli review)\n"
+        }
+        Review::Off => "  2. no review (land.review is off)\n",
+    });
+    if land.person.is_empty() {
+        text.push_str(
+            "  3. a person's approval (sykli approve) only when the change changes land itself\n",
+        );
+    } else {
+        text.push_str(
+            "  3. a person's approval of its tree against that tip (sykli approve) when the \
+             change touches\n",
+        );
+        for pattern in &land.person {
+            text.push_str(&format!("       {pattern}\n"));
+        }
+        text.push_str("     or changes land itself\n");
+    }
+    text
+}
+
 /// Where a person's approvals are kept: one note per tree, beside reviews
 /// and receipts, and shared by the pre-push hook the same way.
 #[cfg(unix)]

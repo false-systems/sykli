@@ -268,6 +268,10 @@ enum Command {
         /// Preview an edited JSON contract despite lock drift; never write or accept the lock
         #[arg(long, requires = "explain")]
         preview: bool,
+        /// Print the landing workflow the contract declares (its land), alone; with --json,
+        /// sykli-land.v1 (JSON contracts only)
+        #[arg(long, conflicts_with_all = ["graph", "explain", "changed"])]
+        land: bool,
     },
     /// What is cooking on each local branch; or inspect a graph run (--run), or what applies to a commit (--commit)
     #[cfg(unix)]
@@ -2223,9 +2227,10 @@ fn main() -> ExitCode {
             contract,
             graph,
             explain,
+            land,
             ..
         } => {
-            if *graph || *explain {
+            if *graph || *explain || *land {
                 contract.get_or_insert_with(|| PathBuf::from("sykli.json"));
             } else {
                 let path = contract.take().unwrap_or_else(|| PathBuf::from("sykli.rs"));
@@ -2494,10 +2499,13 @@ fn main() -> ExitCode {
             explain,
             base,
             preview,
+            land: show_land,
         } => {
             let contract = contract.unwrap();
             let json_only_flag = if explain {
                 Some("--explain")
+            } else if show_land {
+                Some("--land")
             } else {
                 graph.then_some("--graph")
             };
@@ -2518,6 +2526,9 @@ fn main() -> ExitCode {
                     );
                     return ExitCode::from(2);
                 }
+            }
+            if show_land {
+                return land::show(&contract, json);
             }
             let loaded = if preview {
                 load_unlocked(&contract)
