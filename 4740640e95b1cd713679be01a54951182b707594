@@ -1,0 +1,43 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "4740640e95b1cd713679be01a54951182b707594",
+  "head": "32e0e11e30dde5a79c9b382c673a566c794bf2d6",
+  "base": "a85e4cd2b5850194b2dff7a03db561bf691c36c8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/main.rs:3475 — `status` still selects the pushed side’s contract from the checkout, so checking out a branch with only `sykli.rs` can hide the landing requirements of another branch whose `sykli.json` the hook would enforce."
+    },
+    {
+      "level": "look",
+      "text": "sykli.json:189 — The approval list leaves `src/main.rs` uncovered even though it contains the commit-side workflow reader and the approval command’s entry point."
+    },
+    {
+      "level": "look",
+      "text": "src/land.rs:190 — Comparing the pattern vectors directly requires approval for reordering or duplicating patterns even though the same paths remain protected."
+    },
+    {
+      "level": "look",
+      "text": "docs/agents.md:395 — The agent guide says `review: off` lands on proof alone without explaining that the remote tip must also turn review off and that approval can still be required."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796217434,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
