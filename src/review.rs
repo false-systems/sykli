@@ -882,7 +882,7 @@ fn from_proc(pid: u32, stat: &str, cmdline: std::io::Result<Vec<u8>>) -> Result<
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-pub(crate) fn processes_above(_start: u32) -> Result<Vec<Process>, String> {
+pub(crate) fn processes_above(start: u32) -> Result<Vec<Process>, String> {
     let ps = |columns: &str| -> Result<String, String> {
         let output = Command::new("/bin/ps")
             .args(["-A", "-o", columns])
@@ -897,38 +897,56 @@ pub(crate) fn processes_above(_start: u32) -> Result<Vec<Process>, String> {
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    // The name is the rest of its line, so it may hold spaces; the command
-    // line is read separately, word by word.
-    let mut found = Vec::new();
-    for line in ps("pid=,ppid=,comm=")?.lines() {
+    from_ps(start, &ps("pid=,ppid=,comm=")?, &ps("pid=,args=")?)
+}
+
+/// The processes from `start` up to the system's, from `/bin/ps`'s two
+/// listings: `names` (`pid=,ppid=,comm=`, the name being the rest of its
+/// line, so it may hold spaces) and `args` (`pid=,args=`, the command line
+/// word by word). A process of that chain missing from either listing (one
+/// that ended between them, so the chain changed) is an error: its command
+/// line is unknown, not empty.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn from_ps(start: u32, names: &str, args: &str) -> Result<Vec<Process>, String> {
+    let mut listed = std::collections::HashMap::new();
+    for line in names.lines() {
         let mut fields = line.trim_start().splitn(2, char::is_whitespace);
-        let pid = fields.next().and_then(|pid| pid.parse().ok());
+        let pid = fields.next().and_then(|pid| pid.parse::<u32>().ok());
         let mut rest = fields
             .next()
             .unwrap_or("")
             .trim_start()
             .splitn(2, char::is_whitespace);
-        let ppid = rest.next().and_then(|ppid| ppid.parse().ok());
-        let (Some(pid), Some(ppid)) = (pid, ppid) else {
-            continue;
-        };
-        found.push(Process {
-            pid,
-            ppid,
-            name: rest.next().unwrap_or("").trim().to_string(),
-            args: Vec::new(),
-        });
-    }
-    for line in ps("pid=,args=")?.lines() {
-        let mut words = line.split_whitespace();
-        let Some(pid) = words.next().and_then(|pid| pid.parse::<u32>().ok()) else {
-            continue;
-        };
-        if let Some(process) = found.iter_mut().find(|process| process.pid == pid) {
-            process.args = words.map(str::to_string).collect();
+        let ppid = rest.next().and_then(|ppid| ppid.parse::<u32>().ok());
+        if let (Some(pid), Some(ppid)) = (pid, ppid) {
+            listed.insert(pid, (ppid, rest.next().unwrap_or("").trim().to_string()));
         }
     }
-    Ok(found)
+    let mut words = std::collections::HashMap::new();
+    for line in args.lines() {
+        let mut parts = line.split_whitespace();
+        if let Some(pid) = parts.next().and_then(|pid| pid.parse::<u32>().ok()) {
+            words.insert(pid, parts.map(str::to_string).collect::<Vec<_>>());
+        }
+    }
+    let mut chain: Vec<Process> = Vec::new();
+    let mut at = start;
+    while at > 0 && !chain.iter().any(|process| process.pid == at) {
+        let (ppid, name) = listed
+            .get(&at)
+            .ok_or_else(|| format!("process {at} is not in /bin/ps's list"))?;
+        let args = words
+            .get(&at)
+            .ok_or_else(|| format!("process {at} ended before /bin/ps listed its command line"))?;
+        chain.push(Process {
+            pid: at,
+            ppid: *ppid,
+            name: name.clone(),
+            args: args.clone(),
+        });
+        at = *ppid;
+    }
+    Ok(chain)
 }
 
 #[cfg(not(unix))]
@@ -1820,6 +1838,36 @@ pub(crate) mod tests {
         assert!(error.contains("/proc/4242/cmdline"), "{error}");
         assert!(from_proc(4242, "garbage", Ok(Vec::new())).is_err());
         assert!(from_proc(4242, "4242 (x) S", Ok(Vec::new())).is_err());
+    }
+
+    /// macOS lists names and command lines in two `ps` runs. A process of
+    /// the chain missing from the second (it ended between the two, so the
+    /// chain changed) cannot be judged: its command line is unknown, not
+    /// empty.
+    #[test]
+    fn a_process_ps_lists_without_its_command_line_is_an_error() {
+        let names = "  9   8 sykli\n  8   7 node\n  7   1 /bin/zsh\n  1   0 /sbin/launchd\n";
+        let args = "  9 sykli review --overrule ok\n  8 node /x/opencode.js\n  7 -zsh\n  1 /sbin/launchd\n";
+        let listed = from_ps(9, names, args).unwrap();
+        assert_eq!(
+            agent_among(&listed, 9).unwrap(),
+            Some("opencode (pid 8)".into())
+        );
+        assert!(
+            listed.contains(&process(7, 1, "/bin/zsh", "-zsh")),
+            "{listed:?}"
+        );
+        let without = args.replace("  8 node /x/opencode.js\n", "");
+        let error = from_ps(9, names, &without).unwrap_err();
+        assert!(error.contains("process 8"), "{error}");
+        // A name with spaces is the rest of its line.
+        let spaced = "  9   1 /Applications/Visual Studio Code.app/Contents/MacOS/Electron\n";
+        let spaced = format!("{spaced}  1   0 /sbin/launchd\n");
+        let listed = from_ps(9, &spaced, "  9 Electron\n  1 /sbin/launchd\n").unwrap();
+        assert_eq!(
+            listed[0].name,
+            "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"
+        );
     }
 
     #[test]
