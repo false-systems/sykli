@@ -1,0 +1,817 @@
+{
+  "schema": "sykli-receipt.v1",
+  "contract_hash": "62bc6e6921a8a1a8bba8e3a4b7543033c79b9de367e8797c81cce1d1d2af851a",
+  "lock_digest": "72454cc64031bcbb9b2cff696f539acb7dbe2424884113fd485f41cc99ab30e5",
+  "started_at_ms": 1796217329644,
+  "subject": {
+    "repository": "/Users/yair/projects/_worktrees/sykli-land-workflow",
+    "tree_oid": "4740640e95b1cd713679be01a54951182b707594",
+    "inputs_digest": "ddaffcaad75333bc90d97a71fc2c9de8ec07ed1a149931c1a565b7e58ddb0e62",
+    "head_tree_oid": "4740640e95b1cd713679be01a54951182b707594",
+    "dirty": false
+  },
+  "tasks": [
+    {
+      "name": "fmt",
+      "command": "cargo fmt --check",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": 0,
+      "started_at_ms": 1796217330255,
+      "duration_ms": 267,
+      "stdout": "",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_digests": {},
+      "outcome": "passed",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "task",
+      "error": null,
+      "provenance": null,
+      "inputs": {
+        "Cargo.toml": {
+          "sha256": "d2ff83493f523793c01d9ada2848edcdedbb7bee6cf17a725de2c6c6b4239e24",
+          "mode": 0,
+          "object": "100644 903a436363853c5e40ac37632bc37813179a3017"
+        },
+        "build.rs": {
+          "sha256": "ef98b636bad9e3949ce83c7289b5239fad1d42d64f0ad432f0b141cd3c4b3fdc",
+          "mode": 0,
+          "object": "100644 fbc9563d1dd229f6f1ca8dd2d1d5c8d3e4b4d9bd"
+        },
+        "docs/verification/TestStdin.lean": {
+          "sha256": "c10fdf69f12f634d38192c860b9e026af766c4a600f0b8789ac73299c9dedd9a",
+          "mode": 0,
+          "object": "100644 9abb9a96d4dbfb74a006fe4f330e8a7c4f7c9e4a"
+        },
+        "docs/verification/test-stdin.md": {
+          "sha256": "1b98836ff2e75ffd92f5970725f032c5d0a6dc4e89126255552e749d95086f8b",
+          "mode": 0,
+          "object": "100644 eb9f0c58127d30ea04a30a8ed4365e75827dbc87"
+        },
+        "rust-toolchain.toml": {
+          "sha256": "65bbb4ce11e08541b3f86e650602a9b3996dadaa5722822dcd7ae5c6c2af806b",
+          "mode": 0,
+          "object": "100644 ec7f985f520283460045dfc58ec8001d72dc1efa"
+        },
+        "src/canonical.rs": {
+          "sha256": "52afe39962dbe026b0b51b5c7464e7dcd00621b0d568e4b8d88f552703702447",
+          "mode": 0,
+          "object": "100644 65f96a81f3cf6b7774279596a972f3413a027122"
+        },
+        "src/cargo_inputs.rs": {
+          "sha256": "e24e3ec7125f9f7f7d226cf6aab371090dc9e86fd81b7eabebb0354fda8eec22",
+          "mode": 0,
+          "object": "100644 c8b87822a4e1dbb8627b30e088f5f01c457d8bea"
+        },
+        "src/hook.rs": {
+          "sha256": "f30cbeed82129e768e59449d1d73bbc6d0611ad4689c87fdcee58ada76a4b242",
+          "mode": 0,
+          "object": "100644 897e7722c4ec3e7a6117f789120820a9d328a0d7"
+        },
+        "src/init.rs": {
+          "sha256": "99de19591ea22e607866eba4a559b338aa885f567d0a31c0eeb2853c3672f7bf",
+          "mode": 0,
+          "object": "100644 874918f4a13f9448c9f274be8b796238fce25b6b"
+        },
+        "src/journal.rs": {
+          "sha256": "dde412f957cf9dc736a876c8d30599905afcde3d8118b6e0c1f4160c3434d312",
+          "mode": 0,
+          "object": "100644 b1daf7207d25bc7df442100f9b0c01ee1223555a"
+        },
+        "src/land.rs": {
+          "sha256": "b58ec6e83f54cd1afbd8a2a1af439ba93da74f12504e6afcd026fa6c0121e85c",
+          "mode": 0,
+          "object": "100644 f6da9a1cc191699104ef63ed87a93fedbf9c846f"
+        },
+        "src/lib.rs": {
+          "sha256": "03d03f345af9188fd68dd2bc746392a26201ca02db6e4b522e5c02dc5eea3651",
+          "mode": 0,
+          "object": "100644 dc4ff33ca2376a89b0adf1dedb4cbdbba413e037"
+        },
+        "src/main.rs": {
+          "sha256": "16a849d823d2e280205dd6fa7235dfd6c13e81084fd005948653d775e1d2f7be",
+          "mode": 0,
+          "object": "100644 97c31f9552467b7b64a9b5d2191c00614c2a6944"
+        },
+        "src/repo.rs": {
+          "sha256": "6f7e4eb4e1131c36de494305057b5b592403cd8284b7ec106dad6f9be03a544d",
+          "mode": 0,
+          "object": "100644 1e58ac8841629c4978988368a7f9d2c0e1a5080c"
+        },
+        "src/review.rs": {
+          "sha256": "226f0cb2e5b5f9877e4506b88cb85a9fc7aa1b52b44f964cc60ec6f62f75cdd6",
+          "mode": 0,
+          "object": "100644 5ac6063094829ac0da9794371f1e85233dbc2dc0"
+        },
+        "src/runs.rs": {
+          "sha256": "61e6d16bae5efed14e4a687f13f541984a0262b289b0bdb990dd447239850142",
+          "mode": 0,
+          "object": "100644 0e38a4dc8401ba60fb19ac7da49f648bb6c61153"
+        },
+        "src/worktree_cache.rs": {
+          "sha256": "f00d02cfe8a6df187e52f3c4edefd61e655812d93bfa67b498be575bd97e1503",
+          "mode": 0,
+          "object": "100644 e1355a0d9b320f334f5a09880640d0af34677c5c"
+        },
+        "src/worktree_cache/clean.rs": {
+          "sha256": "342b6705be2232d72127b85da6f871ac6b64923efdc349577e54b8a54c9b6116",
+          "mode": 0,
+          "object": "100644 f164a8eee8ac7c67ce8b7685160085ca1e79f4a3"
+        },
+        "src/worktree_cache/clones.rs": {
+          "sha256": "c3347439002afed446d3046c347a7b95272a51828dc03f37c145d040a8a2b2fd",
+          "mode": 0,
+          "object": "100644 2378c05aae99a24b96500f0d69037d6578775d70"
+        },
+        "tests/boundary.rs": {
+          "sha256": "8a9f6b913e7d5f8d370e850239223b3feb769c627d8c9ab666ca27e955505b3f",
+          "mode": 0,
+          "object": "100644 1ec832ef32cb4b60644feb535a30d508570322a0"
+        },
+        "tests/cli.rs": {
+          "sha256": "f2120496c688c130c02bdcdba5b8f8a3568297da0409151219f6282078491ebf",
+          "mode": 0,
+          "object": "100644 2bb71520fffd812f5ca050c21cbbf28401a0e570"
+        },
+        "tests/external.rs": {
+          "sha256": "b8f39beb0b64098c148eb82d86ebb715b1186d439629b225f24fc805f638bbc1",
+          "mode": 0,
+          "object": "100644 bbc5949b8fc42c9c0630ece623834d7f0fd4a895"
+        },
+        "tests/facts.rs": {
+          "sha256": "751f5666699d95598f0d5ee2c99c1d283e601c2fa062386e17ff3cc50c6be1d0",
+          "mode": 0,
+          "object": "100644 9098401942c788f3372966bba08868c50749eadf"
+        },
+        "tests/forgery.rs": {
+          "sha256": "988cc482f4fb9215a3a32ebbd32ed329d827b4e6d33dda1b2d9e78c87dd2ce43",
+          "mode": 0,
+          "object": "100644 2e5a849b8902c4f362aadedd37203a3b377d0505"
+        },
+        "tests/git_calls.rs": {
+          "sha256": "1e2f69697ad3d083b1aec0f4f1ce1acc2ddd950e595a10fe84cb0e4cd2ee4c10",
+          "mode": 0,
+          "object": "100644 7fb9e0ac717b8038883981cc8c71d0b3e4af7996"
+        },
+        "tests/init.rs": {
+          "sha256": "64c4a4c55ddd3c6b9d93ec5eb51cb08e1c5fb73ecdc6744c6c14c0ca45bc6679",
+          "mode": 0,
+          "object": "100644 f49167a294161ebbcfbc117cfc0765dbca726582"
+        },
+        "tests/instructions.rs": {
+          "sha256": "5568d722311ef75e1486b918fb807a964b0dfe3f9f846a0434878b7806a6c403",
+          "mode": 0,
+          "object": "100644 2806a6b1c52b4ee7a4a9f0153e14bafd48a988ee"
+        },
+        "tests/push.rs": {
+          "sha256": "0cc972db43c84bea0a78b56345110b5b75104d63b200f85afd93fcc4a32fd18d",
+          "mode": 0,
+          "object": "100644 df2b5fb329128219cf33bfa9d9b2f8dc8cd1e2fa"
+        },
+        "tests/runs.rs": {
+          "sha256": "c140ea0c12515b8670f8e4d5c688a7aa6081cfb6043aa4b5cbfb58a2e0e0e8be",
+          "mode": 0,
+          "object": "100644 866d1476582365ca4a127c82cca362f046da0246"
+        },
+        "tests/snapshot.rs": {
+          "sha256": "b74a3d36afcf0899ba4f89e8e8a0181ded8fa302bf7f3eda490c50aaec9a8304",
+          "mode": 0,
+          "object": "100644 282eab9b49e547ac1b1cd6560749b3672e879e96"
+        },
+        "tests/stdin.rs": {
+          "sha256": "7e7e7ee39a3861072965603f05cd4ac38285c19b0a2d3544caa9008a19b2a6b3",
+          "mode": 0,
+          "object": "100644 8bb84ad7c428d86ff980441bca56b463583f16a9"
+        },
+        "tests/support/stdio.rs": {
+          "sha256": "bc809d30d1195046976e7eeee07c9fb5ad66985291e085bdc98d7bac93f1695e",
+          "mode": 0,
+          "object": "100644 4f641565b414b6c2ac58a0408592752885012124"
+        },
+        "tests/worktree_cache.rs": {
+          "sha256": "be9e25bbd6c0bf21b8e3bde5d31aed6132b61c1e3194bfc3ae3b9150bc7e7ba2",
+          "mode": 0,
+          "object": "100644 b2db91cc04ff7bd0cf56805d98f4c3218bfd8eb4"
+        }
+      }
+    },
+    {
+      "name": "installer",
+      "command": "sh -n install.sh && code=0; sh install.sh ../bad >/dev/null 2>&1 || code=$?; test \"$code\" -eq 2",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": null,
+      "started_at_ms": 1796216209380,
+      "duration_ms": 4,
+      "stdout": "",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_digests": {},
+      "outcome": "cached",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "cache",
+      "error": null,
+      "provenance": "rcpt_91f4567e98d37ac6207a9dee0a9a5c6f16c23c1136fb95b0e3d37ca30939e9c6.json",
+      "inputs": {
+        "install.sh": {
+          "sha256": "fc7c5bb1c6e1a289c4fe1e3225ad18961634890c03e14ef155547fa7dd6e7e42",
+          "mode": 73,
+          "object": "100755 e49adcd1d6c7cf5390d6a61bfb60a806cd6b81ec"
+        }
+      }
+    },
+    {
+      "name": "action",
+      "command": "for script in action/*.sh; do sh -n \"$script\" || exit 1; grep -q \"$script\" action.yml || { echo \"unreferenced by action.yml: $script\" >&2; exit 1; }; done; missing=$(grep -o 'action/[a-z]*\\.sh' action.yml | sort -u | while read -r script; do [ -f \"$script\" ] || echo \"$script\"; done); test -z \"$missing\"",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": null,
+      "started_at_ms": 1796216209381,
+      "duration_ms": 3,
+      "stdout": "",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_digests": {},
+      "outcome": "cached",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "cache",
+      "error": null,
+      "provenance": "rcpt_91f4567e98d37ac6207a9dee0a9a5c6f16c23c1136fb95b0e3d37ca30939e9c6.json",
+      "inputs": {
+        "action.yml": {
+          "sha256": "0254c2d68f818c0110fe8a2bae54b11992951df757cdc0d6a53fe87042164914",
+          "mode": 0,
+          "object": "100644 610ed5015a756bfc5685720d4b2e630c9efc4cd3"
+        },
+        "action/binary.sh": {
+          "sha256": "e3ca15781842085044d32542fc0d3107a10912697ccec64b729b3f8b21ea75da",
+          "mode": 73,
+          "object": "100755 4aea035a32462eca9ed92b42213d835490120a6d"
+        },
+        "action/plan.sh": {
+          "sha256": "6461ce175e30df4de1584b0ccb4e5a66dc146d07852ccf1c34d8055fee4ca5fe",
+          "mode": 73,
+          "object": "100755 55e6aad30f6503cb4580e002548f2d270ade980c"
+        },
+        "action/summary.sh": {
+          "sha256": "c0ef3ccc7b65555a50cad2643caf3a882e9863fe4b05134d1f4c62ff09f7f577",
+          "mode": 73,
+          "object": "100755 0fde22d10dc0a349eaec6a18822e6c5ee51f6998"
+        },
+        "action/verify.sh": {
+          "sha256": "c7027e5377fa268b1b52e055876669e86dbbc039c629474ae3d759c1637ce8b5",
+          "mode": 73,
+          "object": "100755 80e6a069f76ba364fbbfc0768884958d8ac5d4dd"
+        }
+      }
+    },
+    {
+      "name": "clippy",
+      "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": 0,
+      "started_at_ms": 1796217330856,
+      "duration_ms": 5651,
+      "stdout": "",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "    Blocking waiting for file lock on build directory\n   Compiling sykli v0.9.0 (/Users/yair/projects/_worktrees/sykli-land-workflow)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.59s\n",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_digest": "0c0e7ee5efaf75335955bc1a21230964ce751a94542a563779234e6f490956aa",
+      "output_digests": {},
+      "outcome": "passed",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "task",
+      "error": null,
+      "provenance": null,
+      "inputs": {
+        "Cargo.lock": {
+          "sha256": "bbff3ab7715f841aba4176ef2dc9887fc8d5e23b2bd4b37ebe744193bf729cb3",
+          "mode": 0,
+          "object": "100644 f337fedc0ecf0862b78183d6d877b704d3258511"
+        },
+        "Cargo.toml": {
+          "sha256": "d2ff83493f523793c01d9ada2848edcdedbb7bee6cf17a725de2c6c6b4239e24",
+          "mode": 0,
+          "object": "100644 903a436363853c5e40ac37632bc37813179a3017"
+        },
+        "action.yml": {
+          "sha256": "0254c2d68f818c0110fe8a2bae54b11992951df757cdc0d6a53fe87042164914",
+          "mode": 0,
+          "object": "100644 610ed5015a756bfc5685720d4b2e630c9efc4cd3"
+        },
+        "build.rs": {
+          "sha256": "ef98b636bad9e3949ce83c7289b5239fad1d42d64f0ad432f0b141cd3c4b3fdc",
+          "mode": 0,
+          "object": "100644 fbc9563d1dd229f6f1ca8dd2d1d5c8d3e4b4d9bd"
+        },
+        "docs/verification/TestStdin.lean": {
+          "sha256": "c10fdf69f12f634d38192c860b9e026af766c4a600f0b8789ac73299c9dedd9a",
+          "mode": 0,
+          "object": "100644 9abb9a96d4dbfb74a006fe4f330e8a7c4f7c9e4a"
+        },
+        "docs/verification/test-stdin.md": {
+          "sha256": "1b98836ff2e75ffd92f5970725f032c5d0a6dc4e89126255552e749d95086f8b",
+          "mode": 0,
+          "object": "100644 eb9f0c58127d30ea04a30a8ed4365e75827dbc87"
+        },
+        "rust-toolchain.toml": {
+          "sha256": "65bbb4ce11e08541b3f86e650602a9b3996dadaa5722822dcd7ae5c6c2af806b",
+          "mode": 0,
+          "object": "100644 ec7f985f520283460045dfc58ec8001d72dc1efa"
+        },
+        "src/canonical.rs": {
+          "sha256": "52afe39962dbe026b0b51b5c7464e7dcd00621b0d568e4b8d88f552703702447",
+          "mode": 0,
+          "object": "100644 65f96a81f3cf6b7774279596a972f3413a027122"
+        },
+        "src/cargo_inputs.rs": {
+          "sha256": "e24e3ec7125f9f7f7d226cf6aab371090dc9e86fd81b7eabebb0354fda8eec22",
+          "mode": 0,
+          "object": "100644 c8b87822a4e1dbb8627b30e088f5f01c457d8bea"
+        },
+        "src/hook.rs": {
+          "sha256": "f30cbeed82129e768e59449d1d73bbc6d0611ad4689c87fdcee58ada76a4b242",
+          "mode": 0,
+          "object": "100644 897e7722c4ec3e7a6117f789120820a9d328a0d7"
+        },
+        "src/init.rs": {
+          "sha256": "99de19591ea22e607866eba4a559b338aa885f567d0a31c0eeb2853c3672f7bf",
+          "mode": 0,
+          "object": "100644 874918f4a13f9448c9f274be8b796238fce25b6b"
+        },
+        "src/journal.rs": {
+          "sha256": "dde412f957cf9dc736a876c8d30599905afcde3d8118b6e0c1f4160c3434d312",
+          "mode": 0,
+          "object": "100644 b1daf7207d25bc7df442100f9b0c01ee1223555a"
+        },
+        "src/land.rs": {
+          "sha256": "b58ec6e83f54cd1afbd8a2a1af439ba93da74f12504e6afcd026fa6c0121e85c",
+          "mode": 0,
+          "object": "100644 f6da9a1cc191699104ef63ed87a93fedbf9c846f"
+        },
+        "src/lib.rs": {
+          "sha256": "03d03f345af9188fd68dd2bc746392a26201ca02db6e4b522e5c02dc5eea3651",
+          "mode": 0,
+          "object": "100644 dc4ff33ca2376a89b0adf1dedb4cbdbba413e037"
+        },
+        "src/main.rs": {
+          "sha256": "16a849d823d2e280205dd6fa7235dfd6c13e81084fd005948653d775e1d2f7be",
+          "mode": 0,
+          "object": "100644 97c31f9552467b7b64a9b5d2191c00614c2a6944"
+        },
+        "src/repo.rs": {
+          "sha256": "6f7e4eb4e1131c36de494305057b5b592403cd8284b7ec106dad6f9be03a544d",
+          "mode": 0,
+          "object": "100644 1e58ac8841629c4978988368a7f9d2c0e1a5080c"
+        },
+        "src/review.rs": {
+          "sha256": "226f0cb2e5b5f9877e4506b88cb85a9fc7aa1b52b44f964cc60ec6f62f75cdd6",
+          "mode": 0,
+          "object": "100644 5ac6063094829ac0da9794371f1e85233dbc2dc0"
+        },
+        "src/runs.rs": {
+          "sha256": "61e6d16bae5efed14e4a687f13f541984a0262b289b0bdb990dd447239850142",
+          "mode": 0,
+          "object": "100644 0e38a4dc8401ba60fb19ac7da49f648bb6c61153"
+        },
+        "src/worktree_cache.rs": {
+          "sha256": "f00d02cfe8a6df187e52f3c4edefd61e655812d93bfa67b498be575bd97e1503",
+          "mode": 0,
+          "object": "100644 e1355a0d9b320f334f5a09880640d0af34677c5c"
+        },
+        "src/worktree_cache/clean.rs": {
+          "sha256": "342b6705be2232d72127b85da6f871ac6b64923efdc349577e54b8a54c9b6116",
+          "mode": 0,
+          "object": "100644 f164a8eee8ac7c67ce8b7685160085ca1e79f4a3"
+        },
+        "src/worktree_cache/clones.rs": {
+          "sha256": "c3347439002afed446d3046c347a7b95272a51828dc03f37c145d040a8a2b2fd",
+          "mode": 0,
+          "object": "100644 2378c05aae99a24b96500f0d69037d6578775d70"
+        },
+        "tests/boundary.rs": {
+          "sha256": "8a9f6b913e7d5f8d370e850239223b3feb769c627d8c9ab666ca27e955505b3f",
+          "mode": 0,
+          "object": "100644 1ec832ef32cb4b60644feb535a30d508570322a0"
+        },
+        "tests/cli.rs": {
+          "sha256": "f2120496c688c130c02bdcdba5b8f8a3568297da0409151219f6282078491ebf",
+          "mode": 0,
+          "object": "100644 2bb71520fffd812f5ca050c21cbbf28401a0e570"
+        },
+        "tests/external.rs": {
+          "sha256": "b8f39beb0b64098c148eb82d86ebb715b1186d439629b225f24fc805f638bbc1",
+          "mode": 0,
+          "object": "100644 bbc5949b8fc42c9c0630ece623834d7f0fd4a895"
+        },
+        "tests/facts.rs": {
+          "sha256": "751f5666699d95598f0d5ee2c99c1d283e601c2fa062386e17ff3cc50c6be1d0",
+          "mode": 0,
+          "object": "100644 9098401942c788f3372966bba08868c50749eadf"
+        },
+        "tests/forgery.rs": {
+          "sha256": "988cc482f4fb9215a3a32ebbd32ed329d827b4e6d33dda1b2d9e78c87dd2ce43",
+          "mode": 0,
+          "object": "100644 2e5a849b8902c4f362aadedd37203a3b377d0505"
+        },
+        "tests/git_calls.rs": {
+          "sha256": "1e2f69697ad3d083b1aec0f4f1ce1acc2ddd950e595a10fe84cb0e4cd2ee4c10",
+          "mode": 0,
+          "object": "100644 7fb9e0ac717b8038883981cc8c71d0b3e4af7996"
+        },
+        "tests/init.rs": {
+          "sha256": "64c4a4c55ddd3c6b9d93ec5eb51cb08e1c5fb73ecdc6744c6c14c0ca45bc6679",
+          "mode": 0,
+          "object": "100644 f49167a294161ebbcfbc117cfc0765dbca726582"
+        },
+        "tests/instructions.rs": {
+          "sha256": "5568d722311ef75e1486b918fb807a964b0dfe3f9f846a0434878b7806a6c403",
+          "mode": 0,
+          "object": "100644 2806a6b1c52b4ee7a4a9f0153e14bafd48a988ee"
+        },
+        "tests/push.rs": {
+          "sha256": "0cc972db43c84bea0a78b56345110b5b75104d63b200f85afd93fcc4a32fd18d",
+          "mode": 0,
+          "object": "100644 df2b5fb329128219cf33bfa9d9b2f8dc8cd1e2fa"
+        },
+        "tests/runs.rs": {
+          "sha256": "c140ea0c12515b8670f8e4d5c688a7aa6081cfb6043aa4b5cbfb58a2e0e0e8be",
+          "mode": 0,
+          "object": "100644 866d1476582365ca4a127c82cca362f046da0246"
+        },
+        "tests/snapshot.rs": {
+          "sha256": "b74a3d36afcf0899ba4f89e8e8a0181ded8fa302bf7f3eda490c50aaec9a8304",
+          "mode": 0,
+          "object": "100644 282eab9b49e547ac1b1cd6560749b3672e879e96"
+        },
+        "tests/stdin.rs": {
+          "sha256": "7e7e7ee39a3861072965603f05cd4ac38285c19b0a2d3544caa9008a19b2a6b3",
+          "mode": 0,
+          "object": "100644 8bb84ad7c428d86ff980441bca56b463583f16a9"
+        },
+        "tests/support/stdio.rs": {
+          "sha256": "bc809d30d1195046976e7eeee07c9fb5ad66985291e085bdc98d7bac93f1695e",
+          "mode": 0,
+          "object": "100644 4f641565b414b6c2ac58a0408592752885012124"
+        },
+        "tests/worktree_cache.rs": {
+          "sha256": "be9e25bbd6c0bf21b8e3bde5d31aed6132b61c1e3194bfc3ae3b9150bc7e7ba2",
+          "mode": 0,
+          "object": "100644 b2db91cc04ff7bd0cf56805d98f4c3218bfd8eb4"
+        }
+      }
+    },
+    {
+      "name": "test",
+      "command": "cargo test --workspace --locked",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": 0,
+      "started_at_ms": 1796217330856,
+      "duration_ms": 52343,
+      "stdout": "\nrunning 3 tests\ntest tests::emits_v1_contract ... ok\ntest tests::land_is_read_with_its_defaults ... ok\ntest tests::a_land_it_cannot_read_is_an_error_that_names_land ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 124 tests\ntest cargo_inputs::tests::a_manifest_names_its_build_script_or_none ... ok\ntest cargo_inputs::tests::a_path_that_is_no_literal_is_refused_with_its_line_unless_made_at_build_time ... ok\ntest cargo_inputs::tests::a_path_climbing_out_of_the_tree_is_dropped_and_an_absolute_one_kept ... ok\ntest cargo_inputs::tests::a_block_that_does_not_lex_keeps_its_own_includes ... ok\ntest cargo_inputs::tests::a_code_block_in_a_list_or_a_quote_is_a_doctest ... ok\ntest cargo_inputs::tests::cargo_reads_these_by_name ... ok\ntest cargo_inputs::tests::a_string_literal_names_a_top_level_file_by_its_name_and_a_deeper_one_by_its_path ... ok\ntest cargo_inputs::tests::a_block_that_is_not_rust_hides_no_later_doctest ... ok\ntest cargo_inputs::tests::a_doc_comment_counts_the_includes_of_its_code_blocks_only ... ok\ntest cargo_inputs::tests::documents_licences_and_ci_configuration_are_docs_at_any_depth ... ok\ntest cargo_inputs::tests::strings_and_comments_hold_no_invocations ... ok\ntest cargo_inputs::tests::each_include_macro_names_a_file_beside_its_source ... ok\ntest hook::tests::pre_push_refuses_malformed_object_ids ... ok\ntest cargo_inputs::tests::escapes_are_unescaped ... ok\ntest land::tests::a_pattern_covers_what_it_matches_and_everything_under_it ... ok\ntest land::tests::a_pattern_it_cannot_read_is_refused_with_why ... ok\ntest land::tests::approvals::a_short_id_never_splits_a_character ... ok\ntest hook::tests::a_directory_created_by_a_concurrent_push_is_used_not_refused ... ok\ntest cargo_inputs::tests::a_path_from_the_manifest_directory_resolves_from_the_nearest_manifest ... ok\ntest land::tests::approvals::an_approval_counts_only_for_its_tree_against_exactly_the_tip ... ok\ntest journal::tests::observing_a_lease_does_not_reserve_it ... ok\ntest land::tests::approvals::only_a_person_approves ... ok\ntest cargo_inputs::tests::a_checksum_beside_a_first_party_manifest_exempts_nothing ... ok\ntest land::tests::each_commits_paths_are_read_from_one_listing ... ok\ntest land::tests::status_judges_a_branch_only_where_the_hook_would ... ok\ntest land::tests::the_change_is_read_only_when_a_pattern_could_cover_it_and_its_error_is_kept ... ok\ntest land::tests::what_a_push_still_needs ... ok\ntest journal::tests::a_dropped_lease_is_free_while_a_forked_child_still_has_its_descriptor ... ok\ntest repo::tests::remote_names_follow_gits_rule ... ok\ntest repo::tests::branch_names_follow_gits_rules ... ok\ntest journal::tests::an_observed_lease_is_free_while_a_forked_child_still_has_the_probe ... ok\ntest review::tests::a_broken_chain_of_processes_is_an_error_and_a_loop_ends ... ok\ntest cargo_inputs::tests::a_build_script_s_literals_name_what_it_reads_from_its_package ... ok\ntest journal::tests::a_lease_handed_to_a_child_stays_held_once_this_copy_is_dropped ... ok\ntest cargo_inputs::tests::a_vendored_package_is_read_whole ... ok\ntest journal::tests::a_shared_lease_is_refused_once_its_directory_is_moved_aside ... ok\ntest review::tests::a_line_that_is_nothing_but_a_verdict_is_shaped_like_one ... ok\ntest repo::tests::a_large_blob_is_hashed_as_it_is_read_and_not_kept ... ok\ntest review::tests::a_main_checkout_with_a_separate_git_directory_is_the_repository_too ... ok\ntest review::tests::a_commit_already_in_the_base_has_nothing_to_review ... ok\ntest review::tests::a_process_is_read_from_proc_and_an_unreadable_command_line_is_an_error ... ok\ntest review::tests::a_process_ps_lists_without_its_command_line_is_an_error ... ok\ntest review::tests::a_quoted_verdict_from_the_change_beside_the_real_one_is_read_correctly ... ok\ntest review::tests::a_reply_without_a_verdict_line_is_no_review ... ok\ntest land::tests::approvals::approve_keeps_a_note_on_the_tree_with_every_field ... ok\ntest review::tests::a_reviewer_is_found_by_the_file_path_leads_to_and_refused_in_a_forbidden_place ... ok\ntest land::tests::approvals::an_approval_is_of_one_commit_resolved_once ... ok\ntest review::tests::a_reviewer_starts_with_a_path_without_the_forbidden_places ... ok\ntest review::tests::a_change_that_holds_verdict_shaped_lines_is_recorded_and_said_so ... ok\ntest review::tests::a_change_without_them_says_nothing_and_an_older_record_says_what_it_lacks ... ok\ntest land::tests::approvals::approve_refuses_what_is_not_a_commit_to_approve ... ok\ntest review::tests::a_reviewer_that_exits_non_zero_gave_no_review_whatever_it_printed ... ok\ntest review::tests::a_blocking_review_fails_until_a_person_overrules_it ... ok\ntest review::tests::a_kept_review_and_nothing_to_review_look_for_no_reviewer ... ok\ntest review::tests::a_reviewer_whose_interpreter_is_in_a_forbidden_place_is_refused ... ok\ntest review::tests::a_scripts_interpreter_is_resolved_as_the_system_resolves_it ... ok\ntest review::tests::a_review_says_which_file_reviewed_and_what_it_held ... ok\ntest review::tests::a_toimija_session_cannot_overrule_with_the_agents_own_markers_unset ... ok\ntest review::tests::a_token_the_change_happens_to_hold_is_not_used ... ok\ntest review::tests::a_verdict_line_without_the_runs_token_is_no_verdict ... ok\ntest review::tests::a_verdict_milder_than_its_worst_finding_is_raised ... ok\ntest review::tests::a_verdict_that_is_not_one_of_the_three_is_no_review ... ok\ntest review::tests::a_reviewer_that_answers_as_the_change_told_it_gave_no_review ... ok\ntest review::tests::an_agent_above_this_process_cannot_overrule_with_its_markers_unset ... ok\ntest review::tests::an_agent_or_a_pipe_cannot_overrule ... ok\ntest review::tests::an_agent_that_is_the_first_process_is_found ... ok\ntest review::tests::a_reviewer_replaced_while_it_reviews_records_nothing ... ok\ntest review::tests::inline_code_under_an_interpreter_cannot_be_judged ... ok\ntest review::tests::markdown_around_the_verdict_word_is_read ... ok\ntest review::tests::the_agents_and_launchers_above_a_process_are_found ... ok\ntest review::tests::the_change_is_handed_over_between_boundary_lines_it_cannot_close ... ok\ntest review::tests::the_claude_reviewer_has_reading_tools_only ... ok\ntest review::tests::the_codex_reviewer_is_sandboxed_and_loads_no_user_configuration ... ok\ntest review::tests::a_note_that_is_not_a_review_of_the_tree_is_an_error_not_no_review ... ok\ntest review::tests::a_reviewer_that_takes_its_prompt_is_heard ... ok\ntest review::tests::a_new_commit_is_reviewed_again ... ok\ntest review::tests::the_processes_above_one_are_read_from_the_system ... ok\ntest review::tests::the_reviewer_is_another_agent_than_the_author_when_one_is_installed ... ok\ntest review::tests::a_reviewer_that_never_reads_its_prompt_runs_into_the_time_limit ... ok\ntest review::tests::the_reviewer_starts_without_the_asking_sessions_agent_markers ... ok\ntest review::tests::the_forbidden_places_are_every_worktree_the_git_directory_and_the_temporary_ones ... ok\ntest review::tests::the_verdict_is_a_line_of_its_own_and_findings_are_kept ... ok\ntest review::tests::two_verdict_lines_are_no_review ... ok\ntest review::tests::a_kept_review_without_evidence_is_reviewed_again_and_cannot_be_overruled ... ok\ntest review::tests::verdict_shaped_lines_are_counted_in_added_lines_and_commit_messages_only ... ok\ntest review::tests::a_worktree_that_changes_under_the_reviewer_records_nothing ... ok\ntest runs::tests::a_fenced_off_coordinator_writes_nothing_more ... ok\ntest runs::tests::a_newer_generation_fences_off_the_old_one ... ok\ntest runs::tests::a_withdrawn_outcome_leaves_its_task_undecided ... ok\ntest runs::tests::an_attempt_has_at_most_one_end ... ok\ntest runs::tests::no_pass_without_its_evidence_and_no_conclusion_without_every_task ... ok\ntest tests::a_directory_is_named_by_its_path_not_by_a_longer_name ... ok\ntest tests::a_fresh_directory_passes_over_a_name_that_is_taken ... ok\ntest tests::a_receipt_still_in_flight_survives_a_prune_that_cannot_meet_its_budget ... ok\ntest review::tests::evidence_counts_only_whole_canonical_and_outside_the_forbidden_places ... ok\ntest tests::a_task_without_contract_inputs_keeps_its_key ... ok\ntest tests::a_task_that_forbids_reuse_runs_whatever_the_cache_offers ... ok\ntest tests::contract_paths_cannot_escape_the_repository ... ok\ntest tests::contract_hash_is_stable_under_key_order ... ok\ntest tests::hmac_sha256_matches_rfc_4231 ... ok\ntest tests::paths_are_spelled_out_as_the_shell_reaches_them ... ok\ntest tests::receipts_are_pruned_oldest_first_but_never_one_a_cache_entry_cites ... ok\ntest tests::stale_copies_of_this_user_are_pruned_and_nothing_else ... ok\ntest tests::the_cache_stays_inside_its_budget_and_drops_the_oldest_first ... ok\ntest tests::the_inherit_key_comes_from_the_operating_system ... ok\ntest tests::the_inherit_key_is_made_once_and_never_replaced ... ok\ntest tests::without_hard_links_a_key_is_renamed_into_place_once ... ok\ntest review::tests::a_reviewer_that_ends_without_taking_its_whole_prompt_gave_no_review ... ok\ntest worktree_cache::tests::a_directory_is_measured_as_du_counts_it ... ok\ntest worktree_cache::tests::a_git_directory_keeps_one_incarnation_until_it_goes ... ok\ntest worktree_cache::tests::a_worktree_is_named_by_its_incarnation ... ok\ntest worktree_cache::tests::only_worktree_cache_is_a_placeholder ... ok\ntest worktree_cache::tests::the_placeholder_is_named_only_as_a_shell_would_name_it ... ok\ntest review::tests::the_default_branch_is_the_hooks_or_the_one_named ... ok\ntest tests::contract_validation ... ok\ntest review::tests::what_a_run_left_in_dot_sykli_is_not_uncommitted_work ... ok\ntest review::tests::the_reviewer_is_handed_the_commits_and_the_diff ... ok\ntest review::tests::the_record_is_a_note_on_the_tree_with_every_field ... ok\ntest review::tests::a_reviewer_whose_child_keeps_its_output_open_runs_into_the_time_limit ... ok\ntest review::tests::a_scripts_own_interpreter_is_recorded_and_judged ... ok\ntest tests::working_tree_oid_addresses_content_not_head ... ok\ntest review::tests::uncommitted_work_a_missing_reviewer_and_no_verdict_are_no_review ... ok\ntest review::tests::the_same_tree_on_another_base_is_reviewed_again ... ok\ntest journal::tests::journal_contention_is_bounded_without_stealing_the_lock ... ok\n\ntest result: ok. 124 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.01s\n\n\nrunning 39 tests\ntest ci_checks_out_the_pull_request_head_not_the_merge_ref ... ok\ntest a_push_with_one_refused_ref_is_refused_whole ... ok\ntest install_refuses_when_core_hooks_path_points_elsewhere ... ok\ntest install_replaces_a_foreign_hook_only_with_force ... ok\ntest install_writes_thin_hooks_every_worktree_shares ... ok\ntest pre_commit_passes_where_there_is_no_contract ... ok\ntest a_refused_push_keeps_nothing ... ok\ntest a_symlinked_evidence_directory_is_refused_and_the_push_still_goes ... ok\ntest pre_commit_refuses_when_the_disk_is_not_what_is_staged ... ok\ntest a_hooked_run_and_a_manual_run_of_the_same_tree_share_the_cache ... ok\ntest an_accepted_push_keeps_its_receipt_after_the_worktree_is_gone ... ok\ntest pre_commit_refuses_untracked_files_the_commit_would_not_carry ... ok\ntest pre_push_malformed_object_ids_are_errors_not_panics ... ok\ntest pre_push_gates_only_the_default_branch ... ok\ntest a_modified_submodule_makes_the_run_dirty_and_is_refused_for_a_commit ... ok\ntest pre_commit_runs_the_graph_on_exactly_what_is_staged ... ok\ntest pre_push_names_sykli_lock_when_the_commit_contract_drifted ... ok\ntest pre_push_passes_where_there_is_no_contract ... ok\ntest pre_commit_compares_the_run_with_the_tree_it_commits ... ok\ntest pre_push_says_when_it_cannot_tell_the_default_branch ... ok\ntest pre_push_refuses_a_commit_that_takes_the_gate_off_main ... ok\ntest pre_push_reads_the_remote_head_as_git_does ... ok\ntest pre_push_takes_an_origin_head_naming_a_missing_ref_as_unknown ... ok\ntest pre_push_branch_gates_exactly_the_named_branches ... ok\ntest installed_hooks_gate_real_commits_and_pushes ... ok\ntest pre_push_judges_the_pushed_commit_not_the_checkout ... ok\ntest pre_push_refuses_a_failing_commit_on_main ... ok\ntest verify_commit_cannot_verify_an_unknown_revision ... ok\ntest verify_commit_accepts_a_dirty_run_of_the_same_tree ... ok\ntest verify_commit_reads_the_contract_from_the_commit_even_when_it_is_gone_from_disk ... ok\ntest verify_commit_accepts_a_clean_passing_run_of_that_commit ... ok\ntest verify_commit_refuses_a_failed_run ... ok\ntest pre_push_to_main_requires_a_passing_receipt_of_the_pushed_commit ... ok\ntest the_action_verifies_the_receipt_against_the_pull_request_head ... ok\ntest verify_commit_judges_the_commit_not_the_checkout ... ok\ntest verify_commit_refuses_a_receipt_of_another_commit ... ok\ntest the_action_keeps_the_live_check_and_names_a_merge_checkout ... ok\ntest re_keeping_a_receipt_makes_it_the_newest ... ok\ntest concurrent_first_pushes_all_keep_their_receipt ... ok\n\ntest result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.76s\n\n\nrunning 44 tests\ntest a_json_contract_is_the_default_when_there_is_no_emitter ... ok\ntest a_contract_a_source_includes_is_still_asked_for ... ok\ntest action_gate_requires_verification_unless_explicitly_disabled ... ok\ntest a_land_it_cannot_read_makes_the_contract_invalid ... ok\ntest a_task_working_in_a_subfolder_is_checked_like_any_other_folder ... ok\ntest a_receipt_that_contradicts_itself_cannot_verify ... ok\ntest a_fully_cached_receipt_verifies ... ok\ntest a_clean_checkout_is_not_dirty_when_tracked_files_are_ignored_or_under_sykli ... ok\ntest contract_preview_does_not_accept_drift_or_execute_commands ... ok\ntest a_downstream_task_is_not_cached_against_outputs_it_never_saw ... ok\ntest a_task_that_forbids_reuse_runs_every_time_and_says_so ... ok\ntest a_build_names_only_its_own_repositorys_commit ... ok\ntest an_existing_lock_must_pin_the_named_contract ... ok\ntest explain_rejects_emitters_and_defaults_to_json_without_creating_it ... ok\ntest explain_coverage_separates_metadata_and_preserves_deleted_and_hint_paths ... ok\ntest graph_defaults_to_json_even_when_an_emitter_is_present ... ok\ntest explain_preserves_filtered_ancestor_input_errors ... ok\ntest graph_rejects_an_explicit_emitter_and_does_not_fall_back_to_it ... ok\ntest a_cargo_graph_is_not_reused_across_a_toolchain_change ... ok\ntest help_states_the_identity ... ok\ntest help_lists_the_flags_other_tools_detect ... ok\ntest plan_graph_labels_declared_relationships_without_running_tasks ... ok\ntest plan_json_identifies_the_graph_and_affected_tasks ... ok\ntest an_undeclared_file_in_a_folder_a_task_reads_refuses_the_run ... ok\ntest a_contract_in_a_folder_is_not_asked_for_by_its_own_run ... ok\ntest plan_json_without_changed_selects_the_whole_graph ... ok\ntest executable_mode_invalidates_cache_and_receipt_inputs ... ok\ntest plan_land_shows_the_declared_landing_workflow ... ok\ntest running_outside_a_repository_says_so ... ok\ntest status_refuses_a_contract_with_run ... ok\ntest one_lock_file_pins_every_contract_in_its_directory ... ok\ntest validate_reports_invalid_contracts ... ok\ntest run_and_plan_exit_2_when_they_cannot_evaluate ... ok\ntest version_names_the_commit_it_was_built_from ... ok\ntest a_truncated_capture_still_verifies ... ok\ntest an_inherited_value_leaves_no_guessable_digest_in_a_receipt ... ok\ntest run_json_prints_one_receipt ... ok\ntest tasks_get_no_stdin_and_dash_commands_are_commands ... ok\ntest inherited_variables_reach_the_task_but_only_their_digests_reach_the_receipt ... ok\ntest explain_tracks_inherited_values_and_cached_dependencies_without_outputs ... ok\ntest explain_and_execution_reject_the_same_damaged_cache_evidence ... ok\ntest explain_inspects_cache_without_executing_or_restoring_outputs ... ok\ntest verify_accepts_fresh_receipts_and_rejects_stale_trees ... ok\ntest explain_warns_about_undeclared_rust_even_when_every_task_is_selected ... ok\n\ntest result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.39s\n\n\nrunning 26 tests\ntest contract_inputs_are_files_inside_the_directory_of_an_outside_contract ... ok\ntest contract_inputs_keep_the_undeclared_file_rules_and_their_exit_codes ... ok\ntest a_helper_named_beside_an_outside_contract_never_reuses_a_stale_pass ... ok\ntest a_tasks_copy_is_its_owners_alone_and_leftovers_never_block_it ... ok\ntest a_contract_inside_the_repository_is_read_from_the_commit_however_it_is_named ... ok\ntest a_linked_contract_with_its_lock_only_beside_the_target_is_warned_about ... ok\ntest a_repository_inside_the_contract_directory_is_named_freely ... ok\ntest contract_inputs_validate_and_lock_where_there_is_no_repository ... ok\ntest a_receipt_records_the_digest_of_the_lock_it_ran_with ... ok\ntest a_receipt_for_a_contract_outside_the_repository_must_name_its_lock ... ok\ntest pre_push_refusals_name_the_step_that_helps ... ok\ntest the_cargo_gate_holds_for_a_contract_outside_the_repository ... ok\ntest a_task_reaches_only_the_files_beside_its_contract_that_it_declares ... ok\ntest naming_the_branch_refuses_the_pushes_a_guess_let_through ... ok\ntest init_with_a_contract_path_writes_outside_the_repository_and_nothing_in_it ... ok\ntest the_folder_rule_holds_for_a_contract_outside_the_repository ... ok\ntest a_hook_with_a_contract_outside_the_repository_gates_real_pushes ... ok\ntest the_contract_directory_is_refused_through_home_and_extra_slashes ... ok\ntest detached_and_resumed_runs_reach_the_declared_files_beside_the_contract ... ok\ntest a_declared_file_beside_an_outside_contract_joins_the_key_and_the_receipt ... ok\ntest pre_commit_with_a_contract_outside_the_repository_checks_the_staged_tree ... ok\ntest run_lock_plan_and_verify_take_a_contract_outside_the_repository ... ok\ntest pre_push_with_a_contract_outside_the_repository_gates_the_default_branch ... ok\ntest verify_commit_reads_a_contract_outside_the_repository_from_its_file ... ok\ntest verify_commit_refuses_a_receipt_of_another_contract_version ... ok\ntest verify_judges_the_files_beside_an_outside_contract_as_they_are_now ... ok\n\ntest result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s\n\n\nrunning 5 tests\ntest a_subdirectory_given_as_the_repository_root_is_refused ... ok\ntest a_git_dir_naming_the_given_repository_still_works ... ok\ntest exported_git_locations_do_not_steer_a_given_repository ... ok\ntest hooks_git_runs_in_a_linked_worktree_keep_working_with_the_facts_given ... ok\ntest the_repositorys_own_root_and_a_linked_worktrees_root_are_accepted ... ok\n\ntest result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s\n\n\nrunning 24 tests\ntest a_failing_receipt_rewritten_to_passed_is_not_detected ... ok\ntest a_link_target_leaving_the_links_own_directory_is_judged ... ok\ntest a_converted_input_without_attr_source_fails_closed ... ok\ntest a_symbolic_link_whose_target_is_not_declared_cannot_be_judged ... ok\ntest a_link_to_no_file_is_judged_by_its_text_which_never_stands_for_a_file ... ok\ntest a_symbolic_link_in_the_checkout_cannot_redirect_a_declared_input ... ok\ntest a_passing_receipt_rebound_to_a_failing_commit_does_not_verify ... ok\ntest a_link_target_with_dotdot_after_a_name_cannot_be_judged ... ok\ntest a_file_swapped_for_a_link_with_the_same_blob_does_not_verify ... ok\ntest a_verified_receipt_says_what_it_establishes_and_what_it_does_not ... ok\ntest a_symbolic_link_is_judged_by_its_entry_and_its_declared_target ... ok\ntest a_converted_input_is_judged_by_the_commits_attributes ... ok\ntest a_passing_receipt_with_the_failing_commits_entries_copied_in_does_not_verify ... ok\ntest an_edited_input_digest_or_path_does_not_verify ... ok\ntest an_execute_bit_the_commit_does_not_have_does_not_verify ... ok\ntest an_owner_only_execute_bit_verifies_as_git_records_it ... ok\ntest line_ending_conversion_does_not_refuse_a_genuine_receipt ... ok\ntest absent_and_generated_inputs_verify_as_what_they_are ... ok\ntest an_execute_bit_copied_into_a_receipt_does_not_verify ... ok\ntest the_two_field_forgery_is_refused_where_a_checkout_converts_line_endings ... ok\ntest with_core_filemode_false_a_receipt_records_the_execute_bit_git_has ... ok\ntest an_input_inside_a_submodule_cannot_be_judged ... ok\ntest an_older_receipt_verifies_only_where_the_commit_bears_it_out ... ok\ntest an_input_spelled_differently_from_git_cannot_be_judged ... ok\n\ntest result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.69s\n\n\nrunning 14 tests\ntest a_count_without_a_trace_is_a_failure_not_zero ... ok\ntest init_judges_its_contract_within_its_git_budget ... ok\ntest validate_stays_within_its_git_budget ... ok\ntest status_queries_stay_within_their_git_budgets ... ok\ntest an_older_receipt_is_judged_within_the_same_budget ... ok\ntest the_inputs_check_reads_the_commit_in_the_same_process ... ok\ntest a_converted_input_costs_one_cat_file_of_its_own ... ok\ntest a_reviewed_push_and_the_hooks_own_notes_push_stay_within_their_budgets ... ok\ntest a_push_that_waits_for_a_person_costs_a_diff_and_a_note_more ... ok\ntest a_committed_contract_and_a_guessed_branch_stay_within_the_budget ... ok\ntest a_worktree_cache_costs_no_git_process ... ok\ntest run_verify_and_pre_push_stay_within_their_git_budgets ... ok\ntest branch_status_asks_git_a_fixed_number_of_times ... ok\ntest branch_status_with_land_asks_git_twice_more ... ok\n\ntest result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s\n\n\nrunning 33 tests\ntest a_cargo_workspace_declares_its_members ... ok\ntest a_contract_outside_the_current_directory_is_refused_with_the_reason ... ok\ntest a_cargo_repository_yields_fmt_clippy_test_with_every_source_file_declared ... ok\ntest a_go_module_yields_vet_then_test_over_every_go_file ... ok\ntest a_comment_after_the_package_header_hides_no_build_script ... ok\ntest a_doctest_after_a_block_that_is_not_rust_is_still_required ... ok\ntest a_package_json_without_usable_scripts_explains_the_empty_result ... ok\ntest a_checksum_file_in_a_first_party_crate_exempts_nothing ... ok\ntest a_doc_comment_requires_what_its_code_blocks_include_not_what_its_prose_shows ... ok\ntest a_submodule_beside_declared_files_is_not_required ... ok\ntest an_npm_package_yields_only_the_scripts_it_defines_with_its_runner ... ok\ntest cargo_skips_only_the_root_target_directory ... ok\ntest an_include_whose_path_is_not_a_literal_is_refused_with_its_file_and_line ... ok\ntest a_contract_outside_the_repository_warns_of_nothing_init_leaves_out ... ok\ntest a_link_out_of_the_repository_cannot_be_declared ... ok\ntest init_refuses_to_overwrite_without_force_and_says_what_it_would_write ... ok\ntest nothing_detected_is_exit_one_and_names_the_manifests ... ok\ntest a_build_script_s_reads_are_required_and_what_it_hides_is_warned_of ... ok\ntest a_link_to_a_directory_requires_the_files_under_it ... ok\ntest symlinks_are_never_inputs_and_a_link_cycle_does_not_hang ... ok\ntest several_ecosystems_get_prefixed_task_names ... ok\ntest workspace_member_globs_expand_to_crates_and_paths_are_normalized ... ok\ntest a_document_a_string_names_warns_and_an_include_still_refuses ... ok\ntest a_vendored_package_is_required_whole_and_its_opaque_include_passes ... ok\ntest init_in_a_subdirectory_writes_only_a_contract_validate_and_run_accept ... ok\ntest in_a_git_repository_init_declares_every_file_a_cargo_build_or_test_can_read ... ok\ntest only_a_cargo_task_s_declaration_silences_the_build_script_warning ... ok\ntest a_commit_of_documents_keeps_the_contract_init_wrote ... ok\ntest a_change_to_a_vendored_file_misses_the_cache ... ok\ntest validate_and_run_refuse_a_contract_that_leaves_out_a_file_its_sources_read ... ok\ntest init_declares_links_to_a_directory_or_to_nothing_by_their_text ... ok\ntest a_declared_path_through_a_link_out_of_the_repository_is_refused ... ok\ntest a_change_to_any_file_init_declares_misses_the_cache ... ok\n\ntest result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s\n\n\nrunning 2 tests\ntest an_import_inside_code_does_not_count ... ok\ntest claude_code_and_gemini_load_agents_md_and_it_stays_small ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 33 tests\ntest a_push_to_another_branch_is_not_gated_and_shares_nothing ... ok\ntest a_push_to_another_branch_with_share_and_no_receipt_goes_ahead ... ok\ntest a_failed_run_is_not_proven_whatever_the_review_says ... ok\ntest a_note_forged_with_complete_evidence_still_passes ... ok\ntest a_change_that_touches_no_person_path_needs_no_approval ... ok\ntest a_push_to_another_branch_with_share_shares_its_verified_receipt ... ok\ntest a_change_cannot_write_its_own_verdict_and_is_said_to_have_tried ... ok\ntest a_push_that_changes_the_landing_workflow_waits_for_a_person ... ok\ntest a_blocking_review_refuses_the_push_until_a_person_overrules_it ... ok\ntest a_hand_written_review_note_does_not_pass_the_hook ... ok\ntest a_change_to_a_person_path_waits_for_a_persons_approval ... ok\ntest a_push_to_main_and_another_branch_with_share_moves_main_on_its_own_evidence ... ok\ntest a_receipt_for_another_branch_that_cannot_be_shared_only_warns ... ok\ntest install_switches_between_the_shared_and_the_plain_pre_push_hook ... ok\ntest deleting_the_default_branch_is_refused ... ok\ntest a_push_whose_evidence_cannot_be_shared_is_refused ... ok\ntest review_says_what_it_takes ... ok\ntest a_branch_behind_main_is_refused_until_main_is_merged_in_proven_and_reviewed ... ok\ntest a_push_to_main_needs_a_proven_reviewed_commit_and_shares_its_evidence_first ... ok\ntest a_reviewer_scripts_interpreter_is_never_taken_from_a_planted_path ... ok\ntest only_a_person_at_a_terminal_approves ... ok\ntest the_hooks_own_notes_push_passes_quietly ... ok\ntest a_tip_whose_contract_cannot_be_read_is_taken_as_a_change_of_workflow ... ok\ntest a_reviewer_that_fails_or_gives_no_verdict_is_no_review ... ok\ntest a_review_counts_only_against_the_tip_the_push_replaces ... ok\ntest review_off_lands_on_proof_alone ... ok\ntest a_reviewer_planted_on_path_for_the_occasion_is_refused ... ok\ntest notes_another_clone_shared_are_kept_and_this_clones_win_on_its_tree ... ok\ntest notes_are_shared_with_the_url_git_pushes_to ... ok\ntest status_shows_each_branchs_landing_workflow ... ok\ntest without_land_a_push_needs_proof_and_a_review_as_before ... ok\ntest the_hook_judges_the_pushed_commit_not_the_checkout ... ok\ntest status_shows_what_is_cooking_on_each_branch ... ok\n\ntest result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.19s\n\n\nrunning 50 tests\ntest a_symlinked_run_store_is_refused ... ok\ntest a_failed_write_is_never_acknowledged ... ok\ntest a_task_killed_by_a_signal_is_failed_with_its_signal ... ok\ntest a_failed_runs_kept_receipt_still_fails_the_commit ... ok\ntest a_writers_temporary_file_is_not_a_record ... ok\ntest a_receipt_path_is_reported_in_one_spelling ... ok\ntest a_detached_run_keeps_none_of_its_callers_descriptors ... ok\ntest a_stale_coordinator_cannot_complete_an_attempt_a_newer_one_took_over ... ok\ntest a_detached_run_outlives_its_client ... ok\ntest a_task_missing_its_declared_output_is_a_recorded_failure ... ok\ntest a_run_names_its_run_and_its_status_has_every_field ... ok\ntest a_runs_receipt_outlives_the_worktree_that_ran_it ... ok\ntest a_pruned_run_is_reported_and_its_unconcluded_receipt_stays_historical ... ok\ntest resume_help_says_tasks_run_at_least_once ... ok\ntest an_execute_bit_changed_during_validation_is_never_a_pass ... ok\ntest a_duplicate_or_conflicting_completion_is_refused ... ok\ntest an_unreadable_run_is_named_and_its_receipt_is_not_current ... ok\ntest journal_errors_name_the_file ... ok\ntest a_withdrawn_pass_reopens_what_was_decided_after_it ... ok\ntest an_attempt_whose_end_was_not_recorded_is_running_while_its_lease_is_held ... ok\ntest a_task_that_drops_its_lease_is_running_while_its_group_lives ... ok\ntest assume_ended_is_recorded ... ok\ntest resume_refuses_a_changed_source ... ok\ntest resume_refuses_a_run_whose_coordinator_is_alive ... ok\ntest source_changed_during_validation_is_never_a_pass ... ok\ntest window_01_killed_before_the_run_record_leaves_nothing_claimed ... ok\ntest window_02_the_run_is_recorded_before_any_task_is_dispatched ... ok\ntest window_03_a_dispatched_attempt_that_never_started_is_lost ... ok\ntest concurrent_runs_store_one_valid_cache_entry_without_errors ... ok\ntest runs_are_kept_within_their_budget ... ok\ntest status_commit_keeps_current_and_historical_apart ... ok\ntest window_06_completed_but_output_not_kept_is_lost ... ok\ntest window_07_kept_output_without_acceptance_is_not_a_result ... ok\ntest window_04_an_orphan_that_exits_zero_unobserved_is_lost_not_passed ... ok\ntest status_commit_never_lets_an_unrecorded_pass_hide_a_recorded_failure ... ok\ntest verify_json_reports_the_verdict_and_what_it_establishes ... ok\ntest window_05_a_coordinator_killed_during_execution_keeps_what_finished ... ok\ntest status_commit_lets_the_newest_recorded_result_decide ... ok\ntest window_08_killed_during_receipt_creation ... ok\ntest window_09_after_the_receipt_before_the_run_concludes ... ok\ntest window_10_a_retry_killed_again_keeps_every_attempt ... ok\ntest window_11_a_stop_does_not_wait_for_a_process_that_left_the_group ... ok\ntest window_11_killed_while_cancelling ... ok\ntest window_11_a_failure_just_before_a_stop_is_kept ... ok\ntest window_11_a_task_that_exits_zero_on_the_stop_is_interrupted_not_passed ... ok\ntest window_12_killed_during_recovery ... ok\ntest window_11_a_stop_after_the_last_task_exited_is_never_a_pass ... ok\ntest concurrent_pruning_leaves_only_whole_runs ... ok\ntest window_11_a_cancelled_run_records_its_stopped_task_as_interrupted ... ok\ntest window_11_a_stop_sent_to_the_task_too_is_never_a_pass ... ok\n\ntest result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.42s\n\n\nrunning 2 tests\ntest the_snapshot_leaves_out_sykli_as_it_always_did ... ok\ntest pathspec_settings_in_the_environment_do_not_change_the_snapshot ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s\n\n\nrunning 2 tests\ntest stdin_child ... ok\ntest prepared_stdin_preserves_early_exit_full_input_and_spawn_errors ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n\n\nrunning 29 tests\ntest an_old_contract_with_braces_is_still_judged ... ok\ntest a_coordinator_holds_its_worktrees_directory_while_it_runs ... ok\ntest an_unknown_or_unclosed_placeholder_is_refused_before_anything_runs ... ok\ntest a_previously_oversized_cache_still_starts_empty_with_a_warning ... ok\ntest clean_in_a_fresh_repository_creates_no_state ... ok\ntest a_directory_over_the_budget_alone_is_removed_when_its_run_ends ... ok\ntest automatic_eviction_never_uses_an_old_lease_to_remove_a_new_live_cache ... ok\ntest a_deleted_clone_is_forgotten ... ok\ntest a_directory_a_run_holds_is_never_taken_for_the_budget ... ok\ntest clean_preserves_a_live_tasks_cache_after_its_coordinator_dies ... ok\ntest clean_reports_a_failed_removal_and_the_next_attempt_finishes_it ... ok\ntest clean_rechecks_directory_identity_before_removing_it ... ok\ntest clean_reports_unknown_state_and_never_follows_storage_links ... ok\ntest clean_finishes_an_interrupted_removal_and_keeps_locked_worktrees ... ok\ntest clean_keeps_unreadable_sizes_unknown_and_removes_only_known_orphans ... ok\ntest clean_covers_every_clone_on_the_machine ... ok\ntest clean_retains_a_cache_whose_lease_was_replaced ... ok\ntest clean_previews_without_writing_then_applies_orphans_and_the_budget ... ok\ntest a_worktree_made_again_at_the_same_path_gets_a_new_directory ... ok\ntest detached_and_resumed_runs_get_the_same_directory ... ok\ntest a_gone_worktrees_directory_is_pruned_never_while_its_run_lives ... ok\ntest the_placeholder_outside_env_is_refused ... ok\ntest the_placeholder_without_braces_in_env_is_refused ... ok\ntest each_worktree_has_its_own_directory_outside_its_tree ... ok\ntest clones_share_one_budget_least_recently_run_first ... ok\ntest the_cache_key_covers_the_declaration_not_the_directory ... ok\ntest directories_over_the_budget_go_least_recently_run_first ... ok\ntest a_shared_target_dir_runs_another_worktrees_binary_and_worktree_cache_does_not ... ok\ntest a_shared_build_dir_needs_cargo_build_build_dir_too ... ok\n\ntest result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.58s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "   Compiling sykli v0.9.0 (/Users/yair/projects/_worktrees/sykli-land-workflow)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.60s\n     Running unittests src/lib.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/sykli-10af347aa170f82c)\n     Running unittests src/main.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/sykli-a0d8e6e3ec617e47)\ncaptured     Running tests/boundary.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/boundary-340ef3eea0826d85)\n     Running tests/cli.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/cli-fb1978b97fdf13d0)\n     Running tests/external.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/external-f24baef156bbf185)\n     Running tests/facts.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/facts-eaf8e0da56c3bdef)\n     Running tests/forgery.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/forgery-43c1f0ca3439f0f1)\n     Running tests/git_calls.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/git_calls-71944e1ba5ce93ac)\n     Running tests/init.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/init-627944ee9ec5c4dd)\n     Running tests/instructions.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/instructions-fc8001f3136b9a50)\n     Running tests/push.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/push-e78e36324f972306)\n     Running tests/runs.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/runs-a0c724a6f06c5d5e)\n     Running tests/snapshot.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/snapshot-d4e3b04e7a013d54)\n     Running tests/stdin.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/stdin-e02d78f479e6d80a)\n     Running tests/worktree_cache.rs (/Users/yair/projects/sykli/.git/sykli/worktrees/62f6cfd95c247301/cache/cargo-build/debug/deps/worktree_cache-b81aeb8b5ea1d627)\n   Doc-tests sykli\n",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "d62451023fc05fc7bae5f2b886dcf6729fa75b089ef4ca3a4907c70e16ef9c71",
+      "stderr_digest": "ff74592b045d435cd0a8bad55b40210143bd3f11fca32661dcd8b20bb44d5ecc",
+      "output_digests": {},
+      "outcome": "passed",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "task",
+      "error": null,
+      "provenance": null,
+      "inputs": {
+        ".gitattributes": {
+          "sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
+          "mode": 0,
+          "object": "100644 6313b56c57848efce05faa7aa7e901ccfc2886ea"
+        },
+        ".github/copilot-instructions.md": {
+          "sha256": "a715202b1de650dc1eb2bb70e88913913141c06253bf8acf1d3f392a3014826b",
+          "mode": 0,
+          "object": "100644 db72d82bb40cde3de0a82cc634117660e86c7c84"
+        },
+        ".github/workflows/ci.yml": {
+          "sha256": "1ac62a85cca15bc22322157224b7bb21ff4db02598f343912e0c0c75fe7d3ff7",
+          "mode": 0,
+          "object": "100644 4ac01c9527297c17133385e2542a2fc961b644ac"
+        },
+        ".github/workflows/release.yml": {
+          "sha256": "91ccb3b674e521975c48e76613043d2c9e9697b965b3c267a66ec41b014fe098",
+          "mode": 0,
+          "object": "100644 836116b2f1bc09c70401c0607a5ff04700b3cccc"
+        },
+        ".gitignore": {
+          "sha256": "7a4773908e7158c863838b52a5e183df1a2cb9ffaedd1a7fb409b31972cc462a",
+          "mode": 0,
+          "object": "100644 d39043b37e4caf97185504c4a28bf8785a016ea5"
+        },
+        ".toimija/.gitignore": {
+          "sha256": "34f47154201811ab90ac3f3401cd4758f5749f21ef286abc9259a688b11d0db9",
+          "mode": 0,
+          "object": "100644 dee233da3962df378a94be873b0a072c17f5244c"
+        },
+        ".toimija/repo.yaml": {
+          "sha256": "f01187cf8780268eff8c2064cac69c4fe72591b5c7c16125c760dfb45fe5210f",
+          "mode": 0,
+          "object": "100644 34b5c8b5dca98ea902b6b0d22bd658eb579bf2f5"
+        },
+        "AGENTS.md": {
+          "sha256": "fefad02dd736447f8e009331599c30450a1fa8c119fdad0456b8fe07bd823ec4",
+          "mode": 0,
+          "object": "100644 decaadeb9bd5e4c3e108cc5d5ea6930cd3481948"
+        },
+        "CHANGELOG.md": {
+          "sha256": "8999e2a7b47265ac00ba55894f9eb343ef05738688ba482c6787207191ce00ae",
+          "mode": 0,
+          "object": "100644 f80109ac621ff4c0a0c1db51ff5d6ad388df27cc"
+        },
+        "CLAUDE.md": {
+          "sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
+          "mode": 0,
+          "object": "100644 43c994c2d3617f947bcb5adf1933e21dabe46bb5"
+        },
+        "CONTRIBUTING.md": {
+          "sha256": "2615b0cb1b666022da555fa81923fcbaed2cf0956a0d6458717bf985e4b374ee",
+          "mode": 0,
+          "object": "100644 1d5fa38441e48699fb3c1e144ae8585d3c53cedd"
+        },
+        "Cargo.lock": {
+          "sha256": "bbff3ab7715f841aba4176ef2dc9887fc8d5e23b2bd4b37ebe744193bf729cb3",
+          "mode": 0,
+          "object": "100644 f337fedc0ecf0862b78183d6d877b704d3258511"
+        },
+        "Cargo.toml": {
+          "sha256": "d2ff83493f523793c01d9ada2848edcdedbb7bee6cf17a725de2c6c6b4239e24",
+          "mode": 0,
+          "object": "100644 903a436363853c5e40ac37632bc37813179a3017"
+        },
+        "GEMINI.md": {
+          "sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
+          "mode": 0,
+          "object": "100644 43c994c2d3617f947bcb5adf1933e21dabe46bb5"
+        },
+        "LICENSE": {
+          "sha256": "ee78a4270f056d4602afbeb07724fe4f1ce6a18df99a84e04ef0eeebd3f525bb",
+          "mode": 0,
+          "object": "100644 6b236576de05d5dc1c54ba0d33659e401d91cb35"
+        },
+        "README.md": {
+          "sha256": "a24d8601e44d7835488cb7be1e9bb8d906a7169977607ccc33d13cb74e534f8b",
+          "mode": 0,
+          "object": "100644 8b5e44c5a0af15c6549d772ecf4ae19c875c7cf0"
+        },
+        "SECURITY.md": {
+          "sha256": "873ef343016be5e2fad67c3a5cdf35caf36d4ff1f26a723c3a36afad696c107c",
+          "mode": 0,
+          "object": "100644 58776e6e2bb41478897d9b2ed50e2e01c3b76a50"
+        },
+        "action.yml": {
+          "sha256": "0254c2d68f818c0110fe8a2bae54b11992951df757cdc0d6a53fe87042164914",
+          "mode": 0,
+          "object": "100644 610ed5015a756bfc5685720d4b2e630c9efc4cd3"
+        },
+        "action/binary.sh": {
+          "sha256": "e3ca15781842085044d32542fc0d3107a10912697ccec64b729b3f8b21ea75da",
+          "mode": 73,
+          "object": "100755 4aea035a32462eca9ed92b42213d835490120a6d"
+        },
+        "action/plan.sh": {
+          "sha256": "6461ce175e30df4de1584b0ccb4e5a66dc146d07852ccf1c34d8055fee4ca5fe",
+          "mode": 73,
+          "object": "100755 55e6aad30f6503cb4580e002548f2d270ade980c"
+        },
+        "action/summary.sh": {
+          "sha256": "c0ef3ccc7b65555a50cad2643caf3a882e9863fe4b05134d1f4c62ff09f7f577",
+          "mode": 73,
+          "object": "100755 0fde22d10dc0a349eaec6a18822e6c5ee51f6998"
+        },
+        "action/verify.sh": {
+          "sha256": "c7027e5377fa268b1b52e055876669e86dbbc039c629474ae3d759c1637ce8b5",
+          "mode": 73,
+          "object": "100755 80e6a069f76ba364fbbfc0768884958d8ac5d4dd"
+        },
+        "build.rs": {
+          "sha256": "ef98b636bad9e3949ce83c7289b5239fad1d42d64f0ad432f0b141cd3c4b3fdc",
+          "mode": 0,
+          "object": "100644 fbc9563d1dd229f6f1ca8dd2d1d5c8d3e4b4d9bd"
+        },
+        "docs/agents.md": {
+          "sha256": "7bd688ce5bfd570ef1729315f807d5a87f42a1abaaec055e2201e99bf2c612dc",
+          "mode": 0,
+          "object": "100644 1bfb984dfa6b5334b191dc6d769675ff47b34c5b"
+        },
+        "docs/architecture.md": {
+          "sha256": "96f920c8fd2eee9a4c7ef5cbeb5ecfdc4fb4857d8f82e01f2d303b3322e25c09",
+          "mode": 0,
+          "object": "100644 4b3a4db5978318a8ee606c5f6b93f59616b89403"
+        },
+        "docs/assets/see-it.svg": {
+          "sha256": "b3e01918214f737b5a8a0114fba5592cf8784a6f09cb52b06a3e299cdcc1aeb6",
+          "mode": 0,
+          "object": "100644 f7b224faddfa17789153e7d6793e32a149210d1a"
+        },
+        "docs/assets/sykli.svg": {
+          "sha256": "c618736408018665ccb675771812fba5637ccaed8d14c8f3c3c009f5342ebcc2",
+          "mode": 0,
+          "object": "100644 04fdca6043cf077854b279476aae0d2542721183"
+        },
+        "docs/reference.md": {
+          "sha256": "01ec30f1928a31a8b7f525556873e2f1ccab5f9a178a723485275c098dd9e482",
+          "mode": 0,
+          "object": "100644 dc9f83fa0c96992ae8863c78cf6176cad9b8fe46"
+        },
+        "docs/verification/TestStdin.lean": {
+          "sha256": "c10fdf69f12f634d38192c860b9e026af766c4a600f0b8789ac73299c9dedd9a",
+          "mode": 0,
+          "object": "100644 9abb9a96d4dbfb74a006fe4f330e8a7c4f7c9e4a"
+        },
+        "docs/verification/test-stdin.md": {
+          "sha256": "1b98836ff2e75ffd92f5970725f032c5d0a6dc4e89126255552e749d95086f8b",
+          "mode": 0,
+          "object": "100644 eb9f0c58127d30ea04a30a8ed4365e75827dbc87"
+        },
+        "install.sh": {
+          "sha256": "fc7c5bb1c6e1a289c4fe1e3225ad18961634890c03e14ef155547fa7dd6e7e42",
+          "mode": 73,
+          "object": "100755 e49adcd1d6c7cf5390d6a61bfb60a806cd6b81ec"
+        },
+        "rust-toolchain.toml": {
+          "sha256": "65bbb4ce11e08541b3f86e650602a9b3996dadaa5722822dcd7ae5c6c2af806b",
+          "mode": 0,
+          "object": "100644 ec7f985f520283460045dfc58ec8001d72dc1efa"
+        },
+        "src/canonical.rs": {
+          "sha256": "52afe39962dbe026b0b51b5c7464e7dcd00621b0d568e4b8d88f552703702447",
+          "mode": 0,
+          "object": "100644 65f96a81f3cf6b7774279596a972f3413a027122"
+        },
+        "src/cargo_inputs.rs": {
+          "sha256": "e24e3ec7125f9f7f7d226cf6aab371090dc9e86fd81b7eabebb0354fda8eec22",
+          "mode": 0,
+          "object": "100644 c8b87822a4e1dbb8627b30e088f5f01c457d8bea"
+        },
+        "src/hook.rs": {
+          "sha256": "f30cbeed82129e768e59449d1d73bbc6d0611ad4689c87fdcee58ada76a4b242",
+          "mode": 0,
+          "object": "100644 897e7722c4ec3e7a6117f789120820a9d328a0d7"
+        },
+        "src/init.rs": {
+          "sha256": "99de19591ea22e607866eba4a559b338aa885f567d0a31c0eeb2853c3672f7bf",
+          "mode": 0,
+          "object": "100644 874918f4a13f9448c9f274be8b796238fce25b6b"
+        },
+        "src/journal.rs": {
+          "sha256": "dde412f957cf9dc736a876c8d30599905afcde3d8118b6e0c1f4160c3434d312",
+          "mode": 0,
+          "object": "100644 b1daf7207d25bc7df442100f9b0c01ee1223555a"
+        },
+        "src/land.rs": {
+          "sha256": "b58ec6e83f54cd1afbd8a2a1af439ba93da74f12504e6afcd026fa6c0121e85c",
+          "mode": 0,
+          "object": "100644 f6da9a1cc191699104ef63ed87a93fedbf9c846f"
+        },
+        "src/lib.rs": {
+          "sha256": "03d03f345af9188fd68dd2bc746392a26201ca02db6e4b522e5c02dc5eea3651",
+          "mode": 0,
+          "object": "100644 dc4ff33ca2376a89b0adf1dedb4cbdbba413e037"
+        },
+        "src/main.rs": {
+          "sha256": "16a849d823d2e280205dd6fa7235dfd6c13e81084fd005948653d775e1d2f7be",
+          "mode": 0,
+          "object": "100644 97c31f9552467b7b64a9b5d2191c00614c2a6944"
+        },
+        "src/repo.rs": {
+          "sha256": "6f7e4eb4e1131c36de494305057b5b592403cd8284b7ec106dad6f9be03a544d",
+          "mode": 0,
+          "object": "100644 1e58ac8841629c4978988368a7f9d2c0e1a5080c"
+        },
+        "src/review.rs": {
+          "sha256": "226f0cb2e5b5f9877e4506b88cb85a9fc7aa1b52b44f964cc60ec6f62f75cdd6",
+          "mode": 0,
+          "object": "100644 5ac6063094829ac0da9794371f1e85233dbc2dc0"
+        },
+        "src/runs.rs": {
+          "sha256": "61e6d16bae5efed14e4a687f13f541984a0262b289b0bdb990dd447239850142",
+          "mode": 0,
+          "object": "100644 0e38a4dc8401ba60fb19ac7da49f648bb6c61153"
+        },
+        "src/worktree_cache.rs": {
+          "sha256": "f00d02cfe8a6df187e52f3c4edefd61e655812d93bfa67b498be575bd97e1503",
+          "mode": 0,
+          "object": "100644 e1355a0d9b320f334f5a09880640d0af34677c5c"
+        },
+        "src/worktree_cache/clean.rs": {
+          "sha256": "342b6705be2232d72127b85da6f871ac6b64923efdc349577e54b8a54c9b6116",
+          "mode": 0,
+          "object": "100644 f164a8eee8ac7c67ce8b7685160085ca1e79f4a3"
+        },
+        "src/worktree_cache/clones.rs": {
+          "sha256": "c3347439002afed446d3046c347a7b95272a51828dc03f37c145d040a8a2b2fd",
+          "mode": 0,
+          "object": "100644 2378c05aae99a24b96500f0d69037d6578775d70"
+        },
+        "tests/boundary.rs": {
+          "sha256": "8a9f6b913e7d5f8d370e850239223b3feb769c627d8c9ab666ca27e955505b3f",
+          "mode": 0,
+          "object": "100644 1ec832ef32cb4b60644feb535a30d508570322a0"
+        },
+        "tests/cli.rs": {
+          "sha256": "f2120496c688c130c02bdcdba5b8f8a3568297da0409151219f6282078491ebf",
+          "mode": 0,
+          "object": "100644 2bb71520fffd812f5ca050c21cbbf28401a0e570"
+        },
+        "tests/external.rs": {
+          "sha256": "b8f39beb0b64098c148eb82d86ebb715b1186d439629b225f24fc805f638bbc1",
+          "mode": 0,
+          "object": "100644 bbc5949b8fc42c9c0630ece623834d7f0fd4a895"
+        },
+        "tests/facts.rs": {
+          "sha256": "751f5666699d95598f0d5ee2c99c1d283e601c2fa062386e17ff3cc50c6be1d0",
+          "mode": 0,
+          "object": "100644 9098401942c788f3372966bba08868c50749eadf"
+        },
+        "tests/forgery.rs": {
+          "sha256": "988cc482f4fb9215a3a32ebbd32ed329d827b4e6d33dda1b2d9e78c87dd2ce43",
+          "mode": 0,
+          "object": "100644 2e5a849b8902c4f362aadedd37203a3b377d0505"
+        },
+        "tests/git_calls.rs": {
+          "sha256": "1e2f69697ad3d083b1aec0f4f1ce1acc2ddd950e595a10fe84cb0e4cd2ee4c10",
+          "mode": 0,
+          "object": "100644 7fb9e0ac717b8038883981cc8c71d0b3e4af7996"
+        },
+        "tests/init.rs": {
+          "sha256": "64c4a4c55ddd3c6b9d93ec5eb51cb08e1c5fb73ecdc6744c6c14c0ca45bc6679",
+          "mode": 0,
+          "object": "100644 f49167a294161ebbcfbc117cfc0765dbca726582"
+        },
+        "tests/instructions.rs": {
+          "sha256": "5568d722311ef75e1486b918fb807a964b0dfe3f9f846a0434878b7806a6c403",
+          "mode": 0,
+          "object": "100644 2806a6b1c52b4ee7a4a9f0153e14bafd48a988ee"
+        },
+        "tests/push.rs": {
+          "sha256": "0cc972db43c84bea0a78b56345110b5b75104d63b200f85afd93fcc4a32fd18d",
+          "mode": 0,
+          "object": "100644 df2b5fb329128219cf33bfa9d9b2f8dc8cd1e2fa"
+        },
+        "tests/runs.rs": {
+          "sha256": "c140ea0c12515b8670f8e4d5c688a7aa6081cfb6043aa4b5cbfb58a2e0e0e8be",
+          "mode": 0,
+          "object": "100644 866d1476582365ca4a127c82cca362f046da0246"
+        },
+        "tests/snapshot.rs": {
+          "sha256": "b74a3d36afcf0899ba4f89e8e8a0181ded8fa302bf7f3eda490c50aaec9a8304",
+          "mode": 0,
+          "object": "100644 282eab9b49e547ac1b1cd6560749b3672e879e96"
+        },
+        "tests/stdin.rs": {
+          "sha256": "7e7e7ee39a3861072965603f05cd4ac38285c19b0a2d3544caa9008a19b2a6b3",
+          "mode": 0,
+          "object": "100644 8bb84ad7c428d86ff980441bca56b463583f16a9"
+        },
+        "tests/support/stdio.rs": {
+          "sha256": "bc809d30d1195046976e7eeee07c9fb5ad66985291e085bdc98d7bac93f1695e",
+          "mode": 0,
+          "object": "100644 4f641565b414b6c2ac58a0408592752885012124"
+        },
+        "tests/worktree_cache.rs": {
+          "sha256": "be9e25bbd6c0bf21b8e3bde5d31aed6132b61c1e3194bfc3ae3b9150bc7e7ba2",
+          "mode": 0,
+          "object": "100644 b2db91cc04ff7bd0cf56805d98f4c3218bfd8eb4"
+        }
+      }
+    }
+  ],
+  "outcome": "passed",
+  "run": "b005241781600291a040deda15ceacdfbdc8228f996074cb60b2d000a6fc203d"
+}
