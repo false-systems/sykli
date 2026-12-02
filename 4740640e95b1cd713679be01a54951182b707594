@@ -1,0 +1,9 @@
+{
+  "schema": "sykli-approval.v1",
+  "tree": "4740640e95b1cd713679be01a54951182b707594",
+  "head": "32e0e11e30dde5a79c9b382c673a566c794bf2d6",
+  "base": "a85e4cd2b5850194b2dff7a03db561bf691c36c8",
+  "why": "Landing workflows in sykli, decided 2026-12-02: land.person names what waits for a person (sykli#125)",
+  "by": "Yair Etziony <yair.etziony@gmail.com>",
+  "at": 1796224167
+}
