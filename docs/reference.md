@@ -874,7 +874,38 @@ It writes into the repository's common git directory, so every worktree shares
 the hooks, and `sykli` must be on `PATH` wherever git runs. It does not replace
 a hook it did not write, or one of its own that was edited, unless you pass
 `--force`, which keeps the old hook as `NAME.pre-sykli`. Running it again is
-safe.
+safe. `install --share` writes the pre-push hook as `sykli hook pre-push
+--share` (alone, it selects only that hook); a plain install and `--share`
+replace each other's script without `--force`, since both are sykli's own,
+and say so: a plain install over a `--share` hook takes sharing off. A hook
+written with `--share` needs a sykli that knows the flag on `PATH`: an older
+one refuses every push the hook sees, tags too, until sykli is updated or the
+hook is installed again without it.
+
+<a id="share-a-branchs-run"></a>**Share a branch's run.** With `--share`, a
+push to a branch that is not gated also shares a receipt: when this worktree
+holds one that passes `sykli verify --commit` for the pushed commit, it is
+attached to the commit's tree as a note under `refs/notes/sykli/receipt` and
+pushed with the other clones' notes merged in, as a gated push shares its
+evidence. CI can then fetch the note and verify it for the pull request's
+head instead of running the graph again:
+
+```sh
+git fetch origin '+refs/notes/sykli/*:refs/notes/sykli/*'
+git notes --ref sykli/receipt show "$(git rev-parse 'HEAD^{tree}')" > receipt.json \
+  && sykli verify receipt.json --contract sykli.json --commit HEAD
+```
+
+Such a push is never refused and asks for no review: with no receipt that
+verifies, inputs that cannot be read, or notes that cannot be shared, the hook
+says so and the branch moves. Only receipt notes go: a review this clone made
+but has not shared stays here. In one push that also moves a gated branch,
+the gated branch's evidence is shared first, by its own rules, and a failure
+on the other branch's receipt only warns. On Windows, `--share` shares nothing
+and says so. A shared receipt is a claim like any other ([what a receipt
+proves](#what-a-receipt-proves-and-what-it-doesnt)): a CI that accepts it
+trusts whoever can push notes, so keep a run of every task somewhere it is
+observed, such as a scheduled run on the default branch.
 
 - `sykli hook pre-commit` refuses the commit when a tracked file has changes
   that are not staged, or an untracked file is not ignored, because the run
@@ -899,7 +930,9 @@ safe.
   gates exactly `refs/heads/NAME` for each and guesses nothing. Without
   `--branch`, a `refs/remotes/REMOTE/HEAD` that names a ref that no longer
   exists counts as unknown: `main` and `master` are gated, and a note says so.
-  Tags and pushes to other branches pass, and share nothing. A deletion of a
+  Tags and pushes to other branches pass, and share nothing unless the hook
+  was installed with `--share` ([share a branch's run](#share-a-branchs-run)).
+  A deletion of a
   gated branch is refused: pushed again, the branch would be new, with no tip
   to review against (`git push --no-verify` does it on purpose). A refusal
   names the command that supplies what is missing: `sykli run sykli.json` with

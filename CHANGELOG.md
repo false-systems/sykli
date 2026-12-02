@@ -8,6 +8,18 @@ contract consumer can observe; internal refactors are not listed.
 ## [Unreleased]
 
 ### Added
+- `sykli hook pre-push --share` (installed by `sykli hook install --share`)
+  also shares the receipt of a push to a branch that is not gated: when the
+  worktree holds one that verifies for the pushed commit, it goes to the
+  remote as a note on the commit's tree, beside the other clones' notes, so a
+  pull request's CI can verify the run instead of repeating it. Such a push
+  is never refused and asks for no review; no receipt, unreadable inputs, or
+  notes the remote refuses only warn. Only receipt notes are pushed for it,
+  never a review. Gated pushes, receipts and keys are unchanged, and a push
+  that also moves a gated branch shares that branch's evidence first, by its
+  own rules. A hook written with `--share` needs a sykli that knows the flag.
+  Named user and condition: docs/architecture.md, "Receipts for other
+  branches".
 - `sykli clean` previews managed worktree build-cache cleanup without running
   tasks (Linux and macOS), for this clone and every other clone registered
   on the machine. `--apply` removes caches of gone worktrees, finishes

@@ -287,6 +287,14 @@ them there, taking in and pushing once
 more when the remote moved; a failure refuses the push (exit 2). Only then
 is the receipt kept in the common directory. On Windows the review and the
 sharing are not compiled: a push is judged by its receipt alone.
+With `--share` (`install --share` writes it into the script), a push to a
+branch that is not gated is judged as `Step::Judge { gated: false }`, only to
+find a receipt: its inputs and links are read in a second `cat-file` session
+after the gated ones (`link_rounds`), so nothing it cannot read reaches the
+gated verdicts; no review is asked; and its receipts are attached and pushed in
+a second `share` after the gated one, naming only `refs/notes/sykli/receipt`,
+so a review this clone has not shared stays local. Every failure on that path
+is a line on stderr, never a refusal.
 `tests/push.rs` runs `git push` through the installed hook with a script as
 the `codex` on a `PATH` that holds no real agent; `tests/git_calls.rs` counts
 what the hook starts (not the processes git starts for a fetch or push).
@@ -315,3 +323,5 @@ art), not by default.
 ## The path to the default branch
 
 sykli has one job, by the repository owner's decision of 2026-11-12: to decide whether code may go to the default branch, so that proving and reviewing a commit, and the decision to let it onto the branch, are one tool's records about one tree. Landing is a plain `git push` that the pre-push hook judges. `review` starts an installed agent CLI as a reviewer, with reading tools only; the pre-push hook, while git pushes, fetches notes from and pushes notes to the remote git is pushing to. A deployment is not sykli's: it is an ordinary contract the person runs (`sykli run deploy.json`), its tasks marked `"reuse": false`. These are the only parts that start an agent or use the network, they do so only while they run, and they add nothing to the contract or receipt schemas. Every other command stays offline and starts no agent; anything further on this path (a queue, a service, a second reviewer protocol) needs its own written condition.
+
+**Receipts for other branches (`pre-push --share`), by the owner's decision of 2026-12-02.** Named user: Habitat's CI, which verifies the receipt note on a pull request's head (`verify --commit`) instead of running its graph again, and runs every task nightly on the default branch. Condition for the growth: it is opt-in per clone; it adds nothing to the contract or receipt schemas and no network beyond the push's own remote while the push runs; it never refuses a push and never shares a review; and the gated path's verdicts and evidence are as without it. It goes if no repository's CI reads shared receipts any longer. Pull-request evidence beyond this (statuses, comments, a service that collects receipts) stays removed.
