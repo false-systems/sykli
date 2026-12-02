@@ -1,0 +1,9 @@
+{
+  "schema": "sykli-approval.v1",
+  "tree": "bd405a98ce02583d449274577ff2172b8379404b",
+  "head": "e280c94965a4d8f9192825cabfc0a12022e500a0",
+  "base": "68e4c324de88f02d2537fd182696982a44aaaf6a",
+  "why": "Linear-time land.person matching: same answers, 19 s to 0.1 s on a deep path (sykli#127)",
+  "by": "Yair Etziony <yair.etziony@gmail.com>",
+  "at": 1796225851
+}
