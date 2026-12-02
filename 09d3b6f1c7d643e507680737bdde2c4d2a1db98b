@@ -1,0 +1,43 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "09d3b6f1c7d643e507680737bdde2c4d2a1db98b",
+  "head": "11d5d3cd1c045d2d9c8320f1404c3047d36740ec",
+  "base": "a85e4cd2b5850194b2dff7a03db561bf691c36c8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:1324 reads the old workflow at the pushed contract’s path, so a migration from a `sykli.rs` contract to a default `sykli.json` skips the approval promised for an unreadable tip contract."
+    },
+    {
+      "level": "blocking",
+      "text": "sykli.json:196 leaves `src/main.rs` outside the person gate even though it controls `land` validation, tip policy loading, and dispatch to `sykli approve`."
+    },
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:701 passes an unvalidated approval base to a byte-slicing helper, so a malformed note with a multibyte character crossing byte 12 panics instead of reporting the approval as unreadable."
+    },
+    {
+      "level": "look",
+      "text": "src/main.rs:3643 reports landing requirements for diverged branches even though the hook requires them to merge the tip first, which can make `status` report that a branch needs neither review nor approval before a push the hook would refuse."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796216606,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
