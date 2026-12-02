@@ -380,9 +380,9 @@ when it cannot. Each refusal names what is missing and the command that
 supplies it (`sykli run sykli.json`, `sykli lock`, `git fetch`, `sykli
 review`); run that, and never push with `--no-verify` to get past it.
 `sykli review` exits 0 (`fine`, `look`, overruled, or nothing to review), 1
-(`blocking`) or 2 (no review happened, including a `codex` or `claude` on
-`PATH` that resolves into a temporary directory or the repository: never put
-a reviewer there). Never write a review note yourself: one without the
+(`blocking`) or 2 (no review happened). A `codex` or `claude` on `PATH` that
+resolves into a temporary directory or the repository is never started: never
+put a reviewer there. Never write a review note yourself: one without the
 evidence `sykli review` records is refused. `--overrule` is refused to the
 agent sessions sykli can recognise (an agent's or `toimija run`'s marker in
 the environment, an agent CLI or `toimija run` among the processes above it,

@@ -433,8 +433,18 @@ fn a_reviewer_planted_on_path_for_the_occasion_is_refused() {
     let said = refused(&world.push(&MAIN));
     assert!(said.contains("not reviewed"), "{said}");
 
-    // The installed one reviews, and the push goes.
-    exit(&world.sykli(&["review"], &[]), 0);
+    // A planted program for the other agent is not used, and says so: the
+    // installed one reviews, and the push goes.
+    let other = world.dir.join("planted-claude");
+    fs::create_dir_all(&other).unwrap();
+    fs::copy(temp.join("codex"), other.join("claude")).unwrap();
+    let path = world.path_with_first(&other);
+    let out = world.sykli(&["review"], &[("PATH", path.as_str())]);
+    exit(&out, 0);
+    let said = text(&out.stderr);
+    assert!(said.contains("not a reviewer: `claude` on PATH"), "{said}");
+    assert!(said.contains("a temporary directory"), "{said}");
+    assert!(text(&out.stdout).contains("by codex ("), "{out:?}");
     assert_eq!(world.reviews(), 1);
     // A kept review is not reviewed again, so no reviewer is looked for:
     // one planted on PATH meanwhile neither starts nor stops it.

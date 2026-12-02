@@ -995,9 +995,10 @@ own with reading tools only, and hands it the commit messages and the diff.
 Each is the file the first `PATH` entry that has it leads to, every symbolic
 link resolved, and that file is what starts. One in a temporary directory
 (`$TMPDIR`, `/tmp`, `/var/tmp`, `/var/folders`) or inside the repository under
-review (any worktree of the clone, or its git directory) is refused before
-anything starts (exit 2): a program there was put there for the occasion,
-not installed. The note records the reviewer's evidence, the file's canonical
+review (any worktree of the clone, or its git directory) was put there for
+the occasion, not installed: it is never started, `review: not a reviewer:`
+on stderr says why, and the other agent reviews if it is installed; with none
+left, no review happens (exit 2). The note records the reviewer's evidence, the file's canonical
 path and the sha256 of its bytes (`reviewer_program`), and the summary line
 prints both, so a person can compare them with the agent CLI they installed.
 The digest is read just before the reviewer starts and again once it has

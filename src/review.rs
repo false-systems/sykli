@@ -1256,15 +1256,20 @@ pub(crate) fn default_branch(
     }
 }
 
+/// The agent CLIs on PATH: those a review may start, and why each of the
+/// others may not.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Found {
+    pub(crate) installed: Vec<Installed>,
+    pub(crate) refused: Vec<String>,
+}
+
 /// The agents on `path` (a PATH value), in the order reviewers are tried,
 /// each as the file the first directory that has it leads to, every link
-/// resolved. One that leads into a forbidden place is an error, never
-/// skipped: a reviewer put there for the occasion stops the review.
-pub(crate) fn installed(
-    path: &std::ffi::OsStr,
-    forbidden: &Forbidden,
-) -> Result<Vec<Installed>, String> {
-    let mut found = Vec::new();
+/// resolved. One that leads into a forbidden place is refused, with why: it
+/// was put there for the occasion, and is never started.
+pub(crate) fn installed(path: &std::ffi::OsStr, forbidden: &Forbidden) -> Result<Found, String> {
+    let mut found = Found::default();
     for agent in Agent::ALL {
         let Some(listed) = std::env::split_paths(path)
             .map(|dir| dir.join(agent.program()))
@@ -1274,8 +1279,8 @@ pub(crate) fn installed(
         };
         let resolved = fs::canonicalize(&listed)
             .map_err(|error| format!("`{agent}` on PATH, {}: {error}", listed.display()))?;
-        if let Some(place) = forbidden.holding(&resolved) {
-            return Err(format!(
+        match forbidden.holding(&resolved) {
+            Some(place) => found.refused.push(format!(
                 "`{agent}` on PATH is {}, in {place}: a reviewer must be an installed agent CLI, \
                  not a program in a temporary directory or in the repository under review",
                 if resolved == listed {
@@ -1287,14 +1292,27 @@ pub(crate) fn installed(
                         resolved.display()
                     )
                 }
-            ));
+            )),
+            None => found.installed.push(Installed {
+                agent,
+                path: resolved,
+            }),
         }
-        found.push(Installed {
-            agent,
-            path: resolved,
-        });
     }
     Ok(found)
+}
+
+/// What `review` may start, from what is on PATH: each refused program is
+/// said on stderr and never started, and with none left that a review may
+/// start, the refusals are why no review happens.
+fn reviewers(found: Found) -> Result<Vec<Installed>, String> {
+    for refusal in &found.refused {
+        eprintln!("review: not a reviewer: {refusal}");
+    }
+    if found.installed.is_empty() && !found.refused.is_empty() {
+        return Err(found.refused.join("; "));
+    }
+    Ok(found.installed)
 }
 
 /// Whether `path` is a file the system would start: on Unix, one with an
@@ -1546,7 +1564,7 @@ fn reviewed(
     let root = repository.root.as_path();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let forbidden = Forbidden::of(repository);
-    let find = || installed(&path, &forbidden);
+    let find = || installed(&path, &forbidden).and_then(reviewers);
     let Some(record) = review(root, base_ref, &find, &forbidden, &run_agent)? else {
         println!("review: nothing to review: this commit is already in {shown}");
         return Ok(FINE);
@@ -2244,22 +2262,36 @@ pub(crate) mod tests {
         // Not executable: a PATH search would not start it, so it is not there.
         program(&bin, "claude", 0o644);
         let found = installed(&path(&[&bin]), &forbidden).unwrap();
-        assert_eq!(
-            found,
-            [Installed {
-                agent: Agent::Codex,
-                path: fs::canonicalize(bin.join("codex")).unwrap(),
-            }]
-        );
+        let codex = Installed {
+            agent: Agent::Codex,
+            path: fs::canonicalize(bin.join("codex")).unwrap(),
+        };
+        assert_eq!(found.installed, std::slice::from_ref(&codex));
+        assert_eq!(found.refused, Vec::<String>::new());
 
-        // First on PATH in a forbidden place: refused, never skipped.
+        // First on PATH in a forbidden place: refused, never started, and
+        // not replaced by one later on PATH, which PATH would not start.
         let trap = planted.join("bin");
         program(&trap, "codex", 0o755);
-        let error = installed(&path(&[&trap, &bin]), &forbidden).unwrap_err();
-        assert!(error.contains("`codex` on PATH"), "{error}");
+        let planted_first = installed(&path(&[&trap, &bin]), &forbidden).unwrap();
+        assert_eq!(planted_first.installed, []);
+        let [refusal] = &planted_first.refused[..] else {
+            panic!("{planted_first:?}")
+        };
+        assert!(refusal.contains("`codex` on PATH"), "{refusal}");
+        assert!(refusal.contains("in a temporary directory"), "{refusal}");
+        // With nothing left to start, that is why no review happens.
+        let error = reviewers(planted_first).unwrap_err();
         assert!(error.contains("in a temporary directory"), "{error}");
         // After an installed one, it is not what PATH starts.
         assert_eq!(installed(&path(&[&bin, &trap]), &forbidden).unwrap(), found);
+        // Planted for one agent while the other is installed: the other
+        // reviews.
+        program(&trap, "claude", 0o755);
+        let one_planted = installed(&path(&[&bin, &trap]), &forbidden).unwrap();
+        assert_eq!(one_planted.installed, std::slice::from_ref(&codex));
+        assert_eq!(one_planted.refused.len(), 1, "{one_planted:?}");
+        assert_eq!(reviewers(one_planted).unwrap(), [codex]);
 
         // A link is judged by where it leads.
         #[cfg(unix)]
@@ -2267,11 +2299,15 @@ pub(crate) mod tests {
             let link = allowed.join("link");
             fs::create_dir_all(&link).unwrap();
             std::os::unix::fs::symlink(trap.join("codex"), link.join("codex")).unwrap();
-            let error = installed(&path(&[&link]), &forbidden).unwrap_err();
-            assert!(error.contains("which leads to"), "{error}");
-            assert!(error.contains("in a temporary directory"), "{error}");
+            let linked = installed(&path(&[&link]), &forbidden).unwrap();
+            assert!(linked.refused[0].contains("which leads to"), "{linked:?}");
+            assert!(
+                linked.refused[0].contains("in a temporary directory"),
+                "{linked:?}"
+            );
         }
-        assert_eq!(installed(&path(&[]), &forbidden).unwrap(), []);
+        assert_eq!(installed(&path(&[]), &forbidden).unwrap(), Found::default());
+        assert_eq!(reviewers(Found::default()).unwrap(), []);
     }
 
     #[test]

@@ -497,8 +497,9 @@ enum Command {
         names one). Each is the file the first PATH entry that has it leads to, every\n\
         symbolic link resolved, and that file is what starts. One in a temporary directory\n\
         ($TMPDIR, /tmp, /var/tmp, /var/folders) or inside the repository under review (any\n\
-        worktree of the clone, or its git directory) is refused before anything starts:\n\
-        it was put there for the occasion. The review records the file's path and the\n\
+        worktree of the clone, or its git directory) was put there for the occasion: it\n\
+        is never started, a line on stderr says so, and the other agent reviews if it is\n\
+        installed; with none left, no review happens. The review records the file's path and the\n\
         sha256 of its bytes (reviewer_program), read just before it starts and again once\n\
         it has answered (a file that changed between is no review), and the summary line\n\
         prints both: compare them with the agent CLI you installed. It is started in a session of its own with\n\
