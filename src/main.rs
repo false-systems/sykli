@@ -284,8 +284,8 @@ enum Command {
         it lacks the reviewer evidence the pre-push hook asks for, none, or - when the\n\
         branch has nothing that branch lacks), and who gave it: the agent, and the\n\
         reviewer's path and sha256 as the note records them; and how far it is ahead of\n\
-        and behind that branch (needs git 2.41 or later; unknown otherwise). It reads this clone's\n\
-        refs, notes, receipts and runs and nothing else: nothing is fetched. Git is asked\n\
+        and behind that branch (needs git 2.41 or later; unknown otherwise). It reads this\n\
+        clone's refs, notes, receipts and runs and nothing else: nothing is fetched. Git is asked\n\
         a fixed number of times, however many branches there are. With --json, one\n\
         sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
         branches (branch, current, commit, tree, proof, review, reviewer {agent, path,\n\
@@ -499,11 +499,11 @@ enum Command {
         ($TMPDIR, /tmp, /var/tmp, /var/folders) or inside the repository under review (any\n\
         worktree of the clone, or its git directory) was put there for the occasion: it\n\
         is never started, a line on stderr says so, and the other agent reviews if it is\n\
-        installed; with none left, no review happens. The review records the file's path and the\n\
-        sha256 of its bytes (reviewer_program), read just before it starts and again once\n\
-        it has answered (a file that changed between is no review), and the summary line\n\
-        prints both: compare them with the agent CLI you installed. It is started in a session of its own with\n\
-        reading tools only (codex:\n\
+        installed; with none left, no review happens. The review records the file's path\n\
+        and the sha256 of its bytes (reviewer_program), read just before it starts and\n\
+        again once it has answered (a file that changed between is no review), and the\n\
+        summary line prints both: compare them with the agent CLI you installed. It is\n\
+        started in a session of its own with reading tools only (codex:\n\
         a read-only sandbox and no user config.toml; claude: Read, Grep and Glob, no\n\
         settings, hooks or configured servers), is handed the commits and the diff (cut\n\
         at 300000 characters, and told so), and has 20 minutes for all of it. An agent\n\
