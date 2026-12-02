@@ -1,0 +1,9 @@
+{
+  "schema": "sykli-approval.v1",
+  "tree": "013783ab6f1c5d692023014f041dd8b8061444d7",
+  "head": "68e4c324de88f02d2537fd182696982a44aaaf6a",
+  "base": "32e0e11e30dde5a79c9b382c673a566c794bf2d6",
+  "why": "sykli's lessons as accepted on 2026-12-02 (sykli#126)",
+  "by": "Yair Etziony <yair.etziony@gmail.com>",
+  "at": 1796225782
+}
