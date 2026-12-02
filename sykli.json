@@ -183,5 +183,18 @@
         "CARGO_TARGET_DIR": "${worktree_cache}/cargo-target"
       }
     }
-  ]
+  ],
+  "land": {
+    "review": "required",
+    "person": [
+      "AGENTS.md",
+      "CLAUDE.md",
+      "GEMINI.md",
+      "SECURITY.md",
+      "src/hook.rs",
+      "src/land.rs",
+      "src/review.rs",
+      ".github/**"
+    ]
+  }
 }

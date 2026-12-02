@@ -203,12 +203,14 @@ fn help_lists_the_flags_other_tools_detect() {
         (vec!["lock"], vec![]),
         (vec!["init"], vec!["--contract"]),
         (vec!["hook", "pre-push"], vec!["--contract", "--branch"]),
+        (vec!["plan"], vec!["--land", "--json"]),
     ];
     if cfg!(unix) {
         detected.push((
             vec!["status"],
             vec!["--run", "--commit", "--contract", "--json"],
         ));
+        detected.push((vec!["approve"], vec!["--remote", "--branch"]));
     }
     for (command, flags) in detected {
         let out = Command::new(env!("CARGO_BIN_EXE_sykli"))

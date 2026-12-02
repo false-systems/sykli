@@ -621,14 +621,16 @@ enum Hook {
         #[arg(long)]
         contract: Option<PathBuf>,
     },
-    /// Refuse a push to the default branch unless the pushed commit is proven and reviewed
+    /// Refuse a push to the default branch unless the pushed commit is proven, reviewed and,
+    /// where the contract's land asks, approved by a person
     #[command(after_help = "Exit codes:\n  \
         0  nothing pushed to a gated branch, or every such push is proven, reviewed and\n     \
            shared (see below), or there is no sykli.json or sykli.rs\n  \
         1  refused: a push to a gated branch has no passing receipt that verifies for its\n     \
            commit, the tip it replaces is not an ancestor of it, its tree has no review\n     \
            against exactly that tip, the review lacks the reviewer's evidence, the review\n     \
-           is blocking, or it deletes the branch\n  \
+           is blocking, a person's approval the contract's land asks for is not kept for\n     \
+           its tree against that tip, or it deletes the branch\n  \
         2  could not evaluate: no git repository, unreadable input, a missing --contract,\n     \
            or a --branch that is not a branch name; or the receipt and the review could\n     \
            not be shared with the remote, so the branch does not move\n\n\
@@ -660,11 +662,17 @@ enum Hook {
         repository, and a sha256), that is not blocking, or that a person overruled. A\n\
         note written by hand without that evidence is refused; one written with all of it\n\
         passes, since nothing in a note shows that a reviewer ran. A branch new on\n\
-        the remote has no tip, and no review is asked. Then, before the branch moves, the\n\
+        the remote has no tip, and no review is asked.\n\n\
+        The contract's optional land declares the rest (`sykli plan --land` prints it):\n\
+        \"review\": \"off\" asks no review where both the pushed commit's land and the tip's\n\
+        say so, and land.person names path patterns whose change, like any change to land\n\
+        itself, also needs a person's approval of the tree against exactly that tip: the\n\
+        note `sykli approve` keeps under refs/notes/sykli/approval (sykli-approval.v1).\n\
+        Everything missing is named, the review first. Then, before the branch moves, the\n\
         receipt is attached to the tree as a note under refs/notes/sykli/receipt, the\n\
         refs/notes/sykli/* where git is pushing (URL, the push URL where the remote has\n\
         one) are fetched and merged (where both hold a note for a tree, this clone's\n\
-        stays), and the review and receipt notes are pushed there; if that fails, the\n\
+        stays), and the review, receipt and approval notes are pushed there; if that fails, the\n\
         push is refused (exit 2). A dry run reaches this hook too, and shares\n\
         them as well. On Windows the push is judged by its receipt alone.\n\n\
         An accepted push's receipts are kept in the common git directory, as\n\

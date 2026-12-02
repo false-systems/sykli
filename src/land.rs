@@ -82,6 +82,7 @@ pub(crate) fn pattern(text: &str) -> Result<Pattern, String> {
 impl Pattern {
     /// Whether `path` (from the repository's root, `/`-separated) is one the
     /// pattern matches, or is under one.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn covers(&self, path: &str) -> bool {
         let parts = path.split('/').collect::<Vec<_>>();
         (1..=parts.len()).any(|leading| matches(&self.segments, &parts[..leading]))
@@ -89,6 +90,7 @@ impl Pattern {
 }
 
 /// Whether the segments match the path's parts exactly.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn matches(pattern: &[Segment], path: &[&str]) -> bool {
     match pattern.split_first() {
         None => path.is_empty(),
@@ -101,6 +103,7 @@ fn matches(pattern: &[Segment], path: &[&str]) -> bool {
 
 /// Whether `text` (one segment) matches `glob`, where `*` matches any run of
 /// bytes and every other byte itself.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn wildcard(glob: &[u8], text: &[u8]) -> bool {
     let (mut g, mut t) = (0, 0);
     // The last `*` seen, and where in `text` it is matched up to.
@@ -134,6 +137,7 @@ pub(crate) fn validate(land: &Land) -> Result<(), String> {
 
 /// Why a push waits for a person: the changed paths a `land.person` pattern
 /// covers, and whether it changes the landing workflow itself.
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Waits {
     pub(crate) paths: Vec<String>,
@@ -142,6 +146,7 @@ pub(crate) struct Waits {
 
 /// What a push to a gated branch needs besides its proof, in the order the
 /// hook asks for it: a review, then a person's approval.
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Needs {
     pub(crate) review: bool,
@@ -150,6 +155,7 @@ pub(crate) struct Needs {
 
 /// The landing workflow of the tip a push replaces, as the push is judged
 /// against it.
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Base<'a> {
     /// The same contract judges both, as one kept outside the repository does.
@@ -170,6 +176,7 @@ pub(crate) enum Base<'a> {
 /// or when the push changes the workflow itself (any difference in what
 /// `land` means, an unreadable tip included), so a push cannot take a rule
 /// off on its own say.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn needs(
     land: Option<&Land>,
     base: Base<'_>,
@@ -257,7 +264,7 @@ fn describe(contract: &str, declared: bool, land: &Land) -> String {
     });
     if land.person.is_empty() {
         text.push_str(
-            "  3. a person's approval (sykli approve) only when the change changes land itself\n",
+            "  3. a person's approval (sykli approve) only when a change edits land itself\n",
         );
     } else {
         text.push_str(
@@ -267,7 +274,7 @@ fn describe(contract: &str, declared: bool, land: &Land) -> String {
         for pattern in &land.person {
             text.push_str(&format!("       {pattern}\n"));
         }
-        text.push_str("     or changes land itself\n");
+        text.push_str("     or edits land itself\n");
     }
     text
 }
@@ -770,7 +777,7 @@ mod tests {
         assert_eq!(found[&a], ["AGENTS.md", "src/x.rs"]);
         assert!(found[&b].is_empty());
         assert_eq!(found[&c], [format!("{b}x.rs")]);
-        assert!(read_changed(b"", &[a.clone()])[&a].is_empty());
+        assert!(read_changed(b"", std::slice::from_ref(&a))[&a].is_empty());
     }
 
     #[test]
