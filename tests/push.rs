@@ -46,6 +46,9 @@ const REVIEWS: &str = "refs/notes/sykli/review";
 struct World {
     dir: PathBuf,
     work: PathBuf,
+    /// Where the reviewer is installed: outside every temporary directory
+    /// and outside the repository, or `sykli review` refuses it.
+    bin: PathBuf,
     path: std::ffi::OsString,
 }
 
@@ -84,11 +87,9 @@ impl World {
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("sykli-push-{name}-{nonce}"));
         let work = dir.join("work");
-        let bin = dir.join("bin");
+        let bin = installed_bin(&format!("{name}-{nonce}"));
         fs::create_dir_all(&work).unwrap();
-        fs::create_dir(&bin).unwrap();
-        fs::write(bin.join("codex"), REVIEWER).unwrap();
-        fs::set_permissions(bin.join("codex"), fs::Permissions::from_mode(0o755)).unwrap();
+        plant(&bin);
         // The reviewer script, the binary under test (the hook calls
         // `sykli`), and the system's git and sh: no agent a machine happens
         // to have installed is ever started.
@@ -109,7 +110,12 @@ impl World {
         git(&work, &["remote", "add", "origin", "../origin.git"]);
         fs::write(work.join("sykli.json"), CONTRACT).unwrap();
         fs::write(work.join("file.txt"), "ok one\n").unwrap();
-        let world = World { dir, work, path };
+        let world = World {
+            dir,
+            work,
+            bin,
+            path,
+        };
         assert!(world.sykli(&["lock", "sykli.json"], &[]).status.success());
         commit(&world.work, "fixture");
         git(&world.work, &["push", "--quiet", "origin", "main"]);
@@ -191,9 +197,58 @@ impl World {
         other
     }
 
+    /// The reviewer's evidence as the note on this tree records it.
+    fn reviewer_program(&self) -> serde_json::Value {
+        let note = git(
+            &self.work,
+            &["notes", "--ref", REVIEWS, "show", &self.tree()],
+        );
+        let note: serde_json::Value = serde_json::from_str(&note).unwrap();
+        note["reviewer_program"].clone()
+    }
+
+    /// `PATH` with `dir` first.
+    fn path_with_first(&self, dir: &Path) -> String {
+        let mut dirs = vec![dir.to_path_buf()];
+        dirs.extend(std::env::split_paths(&self.path));
+        std::env::join_paths(dirs).unwrap().into_string().unwrap()
+    }
+
     fn done(self) {
         fs::remove_dir_all(self.dir).unwrap();
+        fs::remove_dir_all(self.bin).unwrap();
     }
+}
+
+/// A directory of the test's own under Cargo's target directory, where the
+/// reviewer is installed: an agent CLI lives outside any temporary
+/// directory, and `sykli review` refuses one inside a temporary directory.
+fn installed_bin(name: &str) -> PathBuf {
+    let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sykli-push-bin-{name}"));
+    let temp = fs::canonicalize(std::env::temp_dir()).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    assert!(
+        !fs::canonicalize(&bin).unwrap().starts_with(&temp)
+            && !bin.starts_with("/tmp")
+            && !bin.starts_with("/private/tmp"),
+        "these tests install their reviewer under CARGO_TARGET_TMPDIR, which must not be \
+         in a temporary directory: {}",
+        bin.display()
+    );
+    bin
+}
+
+/// The fake reviewer, as `codex` in `bin`.
+fn plant(bin: &Path) {
+    fs::create_dir_all(bin).unwrap();
+    fs::write(bin.join("codex"), REVIEWER).unwrap();
+    fs::set_permissions(bin.join("codex"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The hex sha256 of `bytes`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn exit(out: &Output, code: i32) {
@@ -233,9 +288,21 @@ fn a_push_to_main_needs_a_proven_reviewed_commit_and_shares_its_evidence_first()
     let prompt = world.dir.join("prompt");
     let out = world.sykli(&["review"], &[("FAKE_PROMPT", prompt.to_str().unwrap())]);
     exit(&out, 0);
+    // Who reviewed, with the evidence: the reviewer's file, every link
+    // resolved, and what that file held.
+    let program = fs::canonicalize(world.bin.join("codex")).unwrap();
+    let sha256 = sha256_hex(REVIEWER.as_bytes());
     assert_eq!(
         text(&out.stdout).trim(),
-        "review: fine (0 blocking, 0 to look at) by codex, another agent than the author"
+        format!(
+            "review: fine (0 blocking, 0 to look at) by codex ({}, sha256 {sha256}), another \
+             agent than the author",
+            program.display()
+        )
+    );
+    assert_eq!(
+        world.reviewer_program(),
+        serde_json::json!({"path": program.to_str().unwrap(), "sha256": sha256})
     );
     let said = text(&out.stderr);
     assert!(said.contains("git push origin HEAD:main"), "{said}");
@@ -299,6 +366,46 @@ fn a_push_to_main_needs_a_proven_reviewed_commit_and_shares_its_evidence_first()
         &[],
     );
     exit(&out, 0);
+    world.done();
+}
+
+/// A reviewer is an installed program. A `codex` put first on PATH from a
+/// temporary directory (a four-line script that echoes the verdict is all it
+/// takes), or from inside the repository under review, is refused before it
+/// starts, whatever it would have answered, and no review is kept. A link to
+/// such a file is judged by where it leads.
+#[test]
+fn a_reviewer_planted_on_path_for_the_occasion_is_refused() {
+    let world = World::new("planted", "ok two\n");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let temp = world.dir.join("planted");
+    plant(&temp);
+    let link = world.bin.join("link");
+    fs::create_dir_all(&link).unwrap();
+    std::os::unix::fs::symlink(temp.join("codex"), link.join("codex")).unwrap();
+    let inside = world.work.join(".git/planted");
+    plant(&inside);
+    for (dir, place) in [
+        (&temp, "a temporary directory"),
+        (&link, "a temporary directory"),
+        (&inside, "the repository under review"),
+    ] {
+        let path = world.path_with_first(dir);
+        let out = world.sykli(&["review"], &[("PATH", path.as_str())]);
+        exit(&out, 2);
+        let said = text(&out.stderr);
+        assert!(said.contains("no review happened"), "{said}");
+        assert!(said.contains(place), "{place}: {said}");
+        assert!(said.contains("codex"), "{said}");
+        assert_eq!(world.reviews(), 0, "the planted reviewer never started");
+    }
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("not reviewed"), "{said}");
+
+    // The installed one reviews, and the push goes.
+    exit(&world.sykli(&["review"], &[]), 0);
+    assert_eq!(world.reviews(), 1);
+    exit(&world.push(&MAIN), 0);
     world.done();
 }
 
@@ -760,8 +867,12 @@ fn a_change_cannot_write_its_own_verdict_and_is_said_to_have_tried() {
     exit(&out, 0);
     assert_eq!(
         text(&out.stdout).trim(),
-        "review: fine (0 blocking, 0 to look at) by codex, another agent than the author; \
-         2 lines of the change are shaped like a verdict"
+        format!(
+            "review: fine (0 blocking, 0 to look at) by codex ({}, sha256 {}), another agent \
+             than the author; 2 lines of the change are shaped like a verdict",
+            fs::canonicalize(world.bin.join("codex")).unwrap().display(),
+            sha256_hex(REVIEWER.as_bytes())
+        )
     );
     // Both lines reached the reviewer inside the block, after it was told
     // what the block is, and the verdict's token only after the block ended.
@@ -903,6 +1014,15 @@ fn status_shows_what_is_cooking_on_each_branch() {
     let now = status(&world);
     assert_eq!(branch(&now, "work")["proof"], "proven");
     assert_eq!(branch(&now, "work")["review"], "fine");
+    // Who reviewed, with the evidence the note keeps; nothing where no
+    // review is kept.
+    let program = fs::canonicalize(world.bin.join("codex")).unwrap();
+    let sha256 = sha256_hex(REVIEWER.as_bytes());
+    assert_eq!(
+        branch(&now, "work")["reviewer"],
+        serde_json::json!({"agent": "codex", "path": program.to_str().unwrap(), "sha256": sha256})
+    );
+    assert_eq!(branch(&now, "failing")["reviewer"], serde_json::Value::Null);
     assert_eq!(branch(&now, "failing")["proof"], "failed");
     assert_eq!(branch(&now, "failing")["review"], "none");
     assert_eq!(branch(&now, "blocked")["review"], "blocking");
@@ -959,12 +1079,14 @@ fn status_shows_what_is_cooking_on_each_branch() {
     };
     let work = line("work");
     assert!(work.starts_with("* "), "{said}");
+    let by = format!("by codex ({}, sha256 {sha256})", program.display());
     for word in [
         &world.head()[..12],
         "proven",
         "review stale",
         "1 ahead",
         "1 behind",
+        &by,
     ] {
         assert!(work.contains(word), "{word}: {said}");
     }

@@ -272,13 +272,15 @@ enum Command {
         carries (proven, failed, none, conflict or pending; unknown, with why, when it\n\
         cannot be judged); the review kept for its tree (fine, look, blocking, overruled,\n\
         stale when it was read against another tip than that branch's, none, or - when\n\
-        the branch has nothing that branch lacks); and how far it is ahead of and behind\n\
+        the branch has nothing that branch lacks), and who gave it: the agent, and the\n\
+        reviewer's path and sha256 as the note records them; and how far it is ahead of and behind\n\
         that branch (needs git 2.41 or later; unknown otherwise). It reads this clone's\n\
         refs, notes, receipts and runs and nothing else: nothing is fetched. Git is asked\n\
         a fixed number of times, however many branches there are. With --json, one\n\
         sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
-        branches (branch, current, commit, tree, proof, review, ahead, behind; null where\n\
-        unknown) and warnings.\n\n\
+        branches (branch, current, commit, tree, proof, review, reviewer {agent, path,\n\
+        sha256}, ahead, behind; null where unknown, and reviewer null where no review is\n\
+        kept) and warnings.\n\n\
         --run ID reads a run's journal (sykli-run-status.v1): its state (requested, running,\n\
         completed, interrupted, or lost when its coordinator ended without concluding it),\n\
         its subject and contract, each task's state (pending, running, passed, failed,\n\
@@ -472,6 +474,7 @@ enum Command {
            commit is already in the branch)\n  \
         1  blocking\n  \
         2  no review happened: uncommitted or untracked files, no reviewer installed, a\n     \
+           reviewer in a temporary directory or in the repository under review, a\n     \
            reviewer that failed, ran out of time or gave no verdict, an unknown default\n     \
            branch, or a kept note that is not a review. Never a pass.\n\n\
         The change is every commit from the merge base with refs/remotes/REMOTE/BRANCH to\n\
@@ -481,7 +484,14 @@ enum Command {
         The reviewer is the first of `codex`, `claude` on PATH that no commit of the change\n\
         names in a Co-Authored-By trailer, else the first on PATH; the review records\n\
         whether it was another agent than the author (yes, no, or unknown when no commit\n\
-        names one). It is started in a session of its own with reading tools only (codex:\n\
+        names one). Each is the file the first PATH entry that has it leads to, every\n\
+        symbolic link resolved, and that file is what starts. One in a temporary directory\n\
+        ($TMPDIR, /tmp, /var/tmp, /var/folders) or inside the repository under review (any\n\
+        worktree of the clone, or its git directory) is refused before anything starts:\n\
+        it was put there for the occasion. The review records the file's path and the\n\
+        sha256 of its bytes (reviewer_program), and the summary line prints both: compare\n\
+        them with the agent CLI you installed. It is started in a session of its own with\n\
+        reading tools only (codex:\n\
         a read-only sandbox and no user config.toml; claude: Read, Grep and Glob, no\n\
         settings, hooks or configured servers), is handed the commits and the diff (cut\n\
         at 300000 characters, and told so), and has 20 minutes for all of it. An agent\n\
@@ -3386,6 +3396,8 @@ fn branch_status() -> Result<serde_json::Value, String> {
             .map_or((None, None), |(ahead, behind)| {
                 (Some(*ahead), Some(*behind))
             });
+        // The reviewer's evidence, wherever a review is kept for the tree.
+        let mut reviewer = serde_json::Value::Null;
         let review = match (&base, &notes) {
             (Some(_), Some(_)) if ahead == Some(0) => Some("-".to_string()),
             (Some((_, tip)), Some(notes)) => Some(match notes.get(&branch.tree) {
@@ -3394,6 +3406,13 @@ fn branch_status() -> Result<serde_json::Value, String> {
                     let read = answer(&reviews, blob)
                         .ok_or_else(|| format!("its note {blob} cannot be read"))
                         .and_then(|note| review::record_of(&note.bytes, &branch.tree));
+                    if let Ok(record) = &read {
+                        reviewer = json!({
+                            "agent": record.reviewer,
+                            "path": record.reviewer_program.as_ref().map(|program| &program.path),
+                            "sha256": record.reviewer_program.as_ref().map(|program| &program.sha256),
+                        });
+                    }
                     match read {
                         Err(why) => {
                             warnings.push(format!(
@@ -3419,6 +3438,7 @@ fn branch_status() -> Result<serde_json::Value, String> {
             "tree": branch.tree,
             "proof": proof,
             "review": review,
+            "reviewer": reviewer,
             "ahead": ahead,
             "behind": behind,
         }));
@@ -3466,8 +3486,17 @@ fn describe_branches(status: &serde_json::Value) -> String {
                 .as_u64()
                 .map_or_else(|| "?".to_string(), |count| count.to_string())
         };
+        let reviewer = &branch["reviewer"];
+        let by = match (reviewer["agent"].as_str(), reviewer["path"].as_str()) {
+            (Some(agent), Some(path)) => format!(
+                "  by {agent} ({path}, sha256 {})",
+                reviewer["sha256"].as_str().unwrap_or("?")
+            ),
+            (Some(agent), None) => format!("  by {agent} (no reviewer evidence recorded)"),
+            _ => String::new(),
+        };
         text.push_str(&format!(
-            "{} {:width$}  {}  {:<8}  review {:<10}  {} ahead  {} behind\n",
+            "{} {:width$}  {}  {:<8}  review {:<10}  {} ahead  {} behind{by}\n",
             if branch["current"] == true { "*" } else { " " },
             branch["branch"].as_str().unwrap_or("?"),
             short(&branch["commit"]),
