@@ -525,14 +525,20 @@ pub(crate) fn prompt(base: &str, head: &str, log: &str, diff: &str, tokens: &Tok
 /// Runs the reviewer on a prompt and returns its reply.
 pub(crate) type Reviewer<'a> = &'a dyn Fn(&Installed, &str, &Path) -> Result<String, String>;
 
+/// Finds the agent CLIs a review may start (`installed`), asked only once
+/// a review must run.
+pub(crate) type Find<'a> = &'a dyn Fn() -> Result<Vec<Installed>, String>;
+
 /// Reviews the commit checked out at `root` against `base_ref`, or reuses
 /// what this clone keeps for its tree: a review against that base whose
 /// reviewer evidence counts (`unproven`, judged against `forbidden`).
-/// Returns `None` when the commit is already in the base.
+/// Returns `None` when the commit is already in the base. The reviewers are
+/// looked for only when a review runs, so neither a kept review nor nothing
+/// to review depends on what PATH holds.
 pub(crate) fn review(
     root: &Path,
     base_ref: &str,
-    installed: &[Installed],
+    installed: Find<'_>,
     forbidden: &Forbidden,
     reviewer: Reviewer<'_>,
 ) -> Result<Option<Record>, String> {
@@ -567,6 +573,7 @@ pub(crate) fn review(
         ],
     )?;
     let authors = authors(&trailers);
+    let installed = installed()?;
     let agents = installed
         .iter()
         .map(|found| found.agent)
@@ -578,20 +585,6 @@ pub(crate) fn review(
         .iter()
         .find(|found| found.agent == agent)
         .ok_or("the chosen reviewer is installed")?;
-    let program = Program {
-        path: chosen
-            .path
-            .to_str()
-            .ok_or_else(|| {
-                format!(
-                    "{agent} is at a path that is not UTF-8: {}",
-                    chosen.path.display()
-                )
-            })?
-            .to_string(),
-        sha256: crate::sha256_file(&chosen.path)
-            .map_err(|error| format!("{agent} cannot be read to record what it is: {error}"))?,
-    };
     let log = git(root, &["log", "--format=commit %h%n%B", &range])?;
     let diff = git(
         root,
@@ -606,7 +599,23 @@ pub(crate) fn review(
     )?;
     let tokens = Tokens::fresh(&[&log, &diff]);
     let shaped = verdict_like_lines(&log, &diff);
-    let reply = reviewer(chosen, &prompt(&base, &head, &log, &diff, &tokens), root)?;
+    let prompt = prompt(&base, &head, &log, &diff, &tokens);
+    // Read last before it starts: the bytes recorded are the bytes started.
+    let program = Program {
+        path: chosen
+            .path
+            .to_str()
+            .ok_or_else(|| {
+                format!(
+                    "{agent} is at a path that is not UTF-8: {}",
+                    chosen.path.display()
+                )
+            })?
+            .to_string(),
+        sha256: crate::sha256_file(&chosen.path)
+            .map_err(|error| format!("{agent} cannot be read to record what it is: {error}"))?,
+    };
+    let reply = reviewer(chosen, &prompt, root)?;
     let verdict = parse_verdict(&reply, &tokens.verdict)?;
     if git(root, &["rev-parse", "HEAD^{tree}"])? != tree || uncommitted(root)? {
         return Err(format!(
@@ -1506,8 +1515,8 @@ fn reviewed(
     let root = repository.root.as_path();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let forbidden = Forbidden::of(repository);
-    let installed = installed(&path, &forbidden)?;
-    let Some(record) = review(root, base_ref, &installed, &forbidden, &run_agent)? else {
+    let find = || installed(&path, &forbidden);
+    let Some(record) = review(root, base_ref, &find, &forbidden, &run_agent)? else {
         println!("review: nothing to review: this commit is already in {shown}");
         return Ok(FINE);
     };
@@ -1861,7 +1870,7 @@ pub(crate) mod tests {
         let record = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &blocking,
         )
@@ -1875,7 +1884,7 @@ pub(crate) mod tests {
         let again = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &blocking,
         )
@@ -1889,7 +1898,7 @@ pub(crate) mod tests {
         let kept = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &blocking,
         )
@@ -1921,7 +1930,7 @@ pub(crate) mod tests {
         review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex, Agent::Claude]),
+            &|| Ok(found(&root, &[Agent::Codex, Agent::Claude])),
             &nowhere(),
             &look,
         )
@@ -1964,7 +1973,7 @@ pub(crate) mod tests {
         let root = branch_repo("review-evidence");
         let fine = |_: &Installed, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
         let installed = found(&root, &[Agent::Claude]);
-        let record = review(&root, BASE, &installed, &nowhere(), &fine)
+        let record = review(&root, BASE, &|| Ok(installed.clone()), &nowhere(), &fine)
             .unwrap()
             .unwrap();
         let program = record.reviewer_program.clone().unwrap();
@@ -2000,7 +2009,7 @@ pub(crate) mod tests {
         let record = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &fine,
         )
@@ -2055,6 +2064,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_kept_review_and_nothing_to_review_look_for_no_reviewer() {
+        let root = branch_repo("review-lazy");
+        let fine = |_: &Installed, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        let first = review(
+            &root,
+            BASE,
+            &|| Ok(found(&root, &[Agent::Codex])),
+            &nowhere(),
+            &fine,
+        )
+        .unwrap()
+        .unwrap();
+        let planted = || -> Result<Vec<Installed>, String> { Err("a planted codex".into()) };
+        let kept = review(&root, BASE, &planted, &nowhere(), &fine).unwrap();
+        assert_eq!(kept, Some(first));
+        run_git(&root, &["update-ref", BASE, "HEAD"]);
+        assert_eq!(
+            review(&root, BASE, &planted, &nowhere(), &fine).unwrap(),
+            None
+        );
+        // A review that must run asks, and stops on the answer.
+        fs::write(root.join("new.txt"), "again\n").unwrap();
+        run_git(&root, &["commit", "-q", "-am", "again"]);
+        let error = review(&root, BASE, &planted, &nowhere(), &fine).unwrap_err();
+        assert!(error.contains("a planted codex"), "{error}");
+    }
+
+    #[test]
     fn a_kept_review_without_evidence_is_reviewed_again_and_cannot_be_overruled() {
         let root = branch_repo("review-no-evidence");
         let calls = Cell::new(0);
@@ -2063,9 +2100,15 @@ pub(crate) mod tests {
             Ok(tokened(prompt, "REVIEW: blocking\n"))
         };
         let installed = found(&root, &[Agent::Codex]);
-        let record = review(&root, BASE, &installed, &nowhere(), &blocking)
-            .unwrap()
-            .unwrap();
+        let record = review(
+            &root,
+            BASE,
+            &|| Ok(installed.clone()),
+            &nowhere(),
+            &blocking,
+        )
+        .unwrap()
+        .unwrap();
         // The same note, as a hand or an older sykli writes it.
         let mut bare = serde_json::to_value(&record).unwrap();
         bare.as_object_mut().unwrap().remove("reviewer_program");
@@ -2079,9 +2122,15 @@ pub(crate) mod tests {
         let error = overrule(&root, BASE, "accepted", &nowhere()).unwrap_err();
         assert!(error.contains("no reviewer evidence"), "{error}");
         assert!(error.contains("sykli review"), "{error}");
-        let again = review(&root, BASE, &installed, &nowhere(), &blocking)
-            .unwrap()
-            .unwrap();
+        let again = review(
+            &root,
+            BASE,
+            &|| Ok(installed.clone()),
+            &nowhere(),
+            &blocking,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(calls.get(), 2, "the note without evidence is not a review");
         assert!(again.reviewer_program.is_some());
         overrule(&root, BASE, "accepted", &nowhere()).unwrap();
@@ -2090,7 +2139,14 @@ pub(crate) mod tests {
         let installed_here = Forbidden::new(vec![(root.to_path_buf(), REPOSITORY)]);
         let error = overrule(&root, BASE, "accepted", &installed_here).unwrap_err();
         assert!(error.contains("the repository under review"), "{error}");
-        review(&root, BASE, &installed, &installed_here, &blocking).unwrap();
+        review(
+            &root,
+            BASE,
+            &|| Ok(installed.clone()),
+            &installed_here,
+            &blocking,
+        )
+        .unwrap();
         assert_eq!(calls.get(), 3);
     }
 
@@ -2233,7 +2289,7 @@ pub(crate) mod tests {
         let error = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &never,
         )
@@ -2283,7 +2339,7 @@ pub(crate) mod tests {
         review(
             &root,
             BASE,
-            &found(&root, &[Agent::Claude]),
+            &|| Ok(found(&root, &[Agent::Claude])),
             &nowhere(),
             &fine,
         )
@@ -2294,7 +2350,7 @@ pub(crate) mod tests {
         let second = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Claude]),
+            &|| Ok(found(&root, &[Agent::Claude])),
             &nowhere(),
             &fine,
         )
@@ -2313,12 +2369,12 @@ pub(crate) mod tests {
         let root = branch_repo("review-none");
         let silent = |_: &Installed, _: &str, _: &Path| Ok("I could not decide.\n".to_string());
 
-        let error = review(&root, BASE, &[], &nowhere(), &silent).unwrap_err();
+        let error = review(&root, BASE, &|| Ok(Vec::new()), &nowhere(), &silent).unwrap_err();
         assert!(error.contains("no reviewer"), "{error}");
         let error = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &silent,
         )
@@ -2329,7 +2385,7 @@ pub(crate) mod tests {
             review(
                 &root,
                 BASE,
-                &found(&root, &[Agent::Codex]),
+                &|| Ok(found(&root, &[Agent::Codex])),
                 &nowhere(),
                 &failed
             )
@@ -2344,7 +2400,7 @@ pub(crate) mod tests {
         let error = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &fine,
         )
@@ -2355,7 +2411,7 @@ pub(crate) mod tests {
         let error = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &fine,
         )
@@ -2383,7 +2439,7 @@ pub(crate) mod tests {
         let error = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &edits,
         )
@@ -2404,7 +2460,7 @@ pub(crate) mod tests {
             review(
                 &root,
                 BASE,
-                &found(&root, &[Agent::Codex]),
+                &|| Ok(found(&root, &[Agent::Codex])),
                 &nowhere(),
                 &never
             )
@@ -2429,7 +2485,7 @@ pub(crate) mod tests {
         review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &blocking,
         )
@@ -2444,7 +2500,7 @@ pub(crate) mod tests {
         let again = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &blocking,
         )
@@ -2595,7 +2651,7 @@ pub(crate) mod tests {
         review(
             &root,
             BASE,
-            &found(&root, &[Agent::Claude]),
+            &|| Ok(found(&root, &[Agent::Claude])),
             &nowhere(),
             &fine,
         )
@@ -2798,7 +2854,7 @@ pub(crate) mod tests {
         let record = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &fine,
         )
@@ -2830,7 +2886,7 @@ pub(crate) mod tests {
         let record = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &fine,
         )
@@ -2872,7 +2928,7 @@ pub(crate) mod tests {
         let error = review(
             &root,
             BASE,
-            &found(&root, &[Agent::Codex]),
+            &|| Ok(found(&root, &[Agent::Codex])),
             &nowhere(),
             &parroted,
         )

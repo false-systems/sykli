@@ -436,7 +436,18 @@ fn a_reviewer_planted_on_path_for_the_occasion_is_refused() {
     // The installed one reviews, and the push goes.
     exit(&world.sykli(&["review"], &[]), 0);
     assert_eq!(world.reviews(), 1);
+    // A kept review is not reviewed again, so no reviewer is looked for:
+    // one planted on PATH meanwhile neither starts nor stops it.
+    let path = world.path_with_first(&temp);
+    let out = world.sykli(&["review"], &[("PATH", path.as_str())]);
+    exit(&out, 0);
+    assert!(text(&out.stdout).contains("review: fine"), "{out:?}");
+    assert_eq!(world.reviews(), 1);
     exit(&world.push(&MAIN), 0);
+    // Nor when there is nothing to review.
+    let out = world.sykli(&["review"], &[("PATH", path.as_str())]);
+    exit(&out, 0);
+    assert!(text(&out.stdout).contains("nothing to review"), "{out:?}");
     world.done();
 }
 
