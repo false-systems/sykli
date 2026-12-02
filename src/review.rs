@@ -772,9 +772,10 @@ pub(crate) struct Process {
 
 /// The first process from `start` up through its parents that is an agent
 /// CLI or `toimija run`, as `NAME (pid N)`, or None when none is. The walk
-/// ends at a process that is its own parent, or whose parent is 0 or 1 (the
-/// system's). A process missing from `processes` on the way is an error:
-/// what started it cannot be judged.
+/// ends after the process whose parent is 0 (the first process, which is
+/// judged too: in a container it can be the agent), or one that is its own
+/// parent. A process missing from `processes` on the way is an error: what
+/// started it cannot be judged.
 pub(crate) fn agent_among(processes: &[Process], start: u32) -> Result<Option<String>, String> {
     let mut at = start;
     let mut seen = BTreeSet::new();
@@ -786,7 +787,7 @@ pub(crate) fn agent_among(processes: &[Process], start: u32) -> Result<Option<St
         if let Some(agent) = agent_named(process) {
             return Ok(Some(format!("{agent} (pid {})", process.pid)));
         }
-        if !seen.insert(at) || process.ppid == at || process.ppid <= 1 {
+        if !seen.insert(at) || process.ppid == at || process.ppid == 0 {
             return Ok(None);
         }
         at = process.ppid;
@@ -842,7 +843,7 @@ fn agent_named(process: &Process) -> Option<&'static str> {
 pub(crate) fn processes_above(start: u32) -> Result<Vec<Process>, String> {
     let mut found = Vec::new();
     let mut at = start;
-    while at > 1 && !found.iter().any(|process: &Process| process.pid == at) {
+    while at > 0 && !found.iter().any(|process: &Process| process.pid == at) {
         let stat = fs::read_to_string(format!("/proc/{at}/stat"))
             .map_err(|error| format!("/proc/{at}/stat: {error}"))?;
         let process = from_proc(at, &stat, fs::read(format!("/proc/{at}/cmdline")))?;
@@ -1736,6 +1737,7 @@ pub(crate) mod tests {
                 "/Applications/Ghostty.app/Contents/MacOS/ghostty",
                 "ghostty",
             ),
+            process(1, 0, "/sbin/launchd", "/sbin/launchd"),
         ];
         assert_eq!(
             agent_among(&session, 90).unwrap(),
@@ -1790,7 +1792,11 @@ pub(crate) mod tests {
                 "toimija run",
             ),
         ] {
-            let chain = [process(9, 8, "sykli", "sykli"), process(8, 1, name, args)];
+            let chain = [
+                process(9, 8, "sykli", "sykli"),
+                process(8, 1, name, args),
+                process(1, 0, "/sbin/launchd", "/sbin/launchd"),
+            ];
             assert_eq!(
                 agent_among(&chain, 9).unwrap(),
                 Some(format!("{agent} (pid 8)")),
@@ -1808,7 +1814,11 @@ pub(crate) mod tests {
             ("/usr/bin/codexx", "codexx"),
             ("zsh", "zsh -c codex"),
         ] {
-            let chain = [process(9, 8, "sykli", "sykli"), process(8, 1, name, args)];
+            let chain = [
+                process(9, 8, "sykli", "sykli"),
+                process(8, 1, name, args),
+                process(1, 0, "/sbin/launchd", "/sbin/launchd"),
+            ];
             assert_eq!(agent_among(&chain, 9).unwrap(), None, "{name} {args}");
         }
     }
@@ -1867,6 +1877,21 @@ pub(crate) mod tests {
         assert_eq!(
             listed[0].name,
             "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"
+        );
+    }
+
+    /// In a container the agent can be the first process: it is judged
+    /// like any other.
+    #[test]
+    fn an_agent_that_is_the_first_process_is_found() {
+        let container = [
+            process(9, 7, "sykli", "sykli review --overrule ok"),
+            process(7, 1, "sh", "sh -c sykli"),
+            process(1, 0, "claude", "claude -p"),
+        ];
+        assert_eq!(
+            agent_among(&container, 9).unwrap(),
+            Some("claude (pid 1)".into())
         );
     }
 
