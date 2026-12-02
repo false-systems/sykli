@@ -1,0 +1,31 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "013783ab6f1c5d692023014f041dd8b8061444d7",
+  "head": "68e4c324de88f02d2537fd182696982a44aaaf6a",
+  "base": "32e0e11e30dde5a79c9b382c673a566c794bf2d6",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "AGENTS.md:53 The lesson describes a review as mandatory for every gated push, although the hook skips it for a new branch or when both contracts disable review."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796224353,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
