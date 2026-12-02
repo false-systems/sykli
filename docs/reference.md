@@ -1085,7 +1085,9 @@ who reviewed a commit and with what:
 ```sh
 git notes --ref refs/notes/sykli/review show "$(git rev-parse COMMIT^{tree})" \
   | jq '{reviewer, path: .reviewer_program.path, sha256: .reviewer_program.sha256}'
-``` Git does not fetch notes by default. Another clone
+```
+
+Git does not fetch notes by default. Another clone
 checks a pushed commit without running anything:
 
 ```sh
