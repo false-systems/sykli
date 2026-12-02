@@ -370,23 +370,32 @@ The way to the default branch is `sykli run`, `sykli review`,
 per clone. The pre-push hook is the decision (Linux and macOS): it refuses
 (exit 1, and git does not push) a push to the default branch unless the
 pushed commit has a passing receipt that verifies for it, the tip it
-replaces is its ancestor, and its tree has a review against exactly that tip
-that is not blocking, or that a person overruled; then it shares the receipt
+replaces is its ancestor, and its tree has a review against exactly that tip,
+carrying the reviewer's evidence (`reviewer_program`: the canonical path of
+the program that reviewed and its sha256), that is not blocking, or that a
+person overruled; then it shares the receipt
 and the review with the remote as notes (`refs/notes/sykli/receipt`,
 `refs/notes/sykli/review`) before the branch moves, and refuses (exit 2)
 when it cannot. Each refusal names what is missing and the command that
 supplies it (`sykli run sykli.json`, `sykli lock`, `git fetch`, `sykli
 review`); run that, and never push with `--no-verify` to get past it.
 `sykli review` exits 0 (`fine`, `look`, overruled, or nothing to review), 1
-(`blocking`) or 2 (no review happened); only a person at a terminal can
-overrule a blocking review, never an agent session.
+(`blocking`) or 2 (no review happened, including a `codex` or `claude` on
+`PATH` that resolves into a temporary directory or the repository: never put
+a reviewer there). Never write a review note yourself: one without the
+evidence `sykli review` records is refused. `--overrule` is refused to the
+agent sessions sykli can recognise (an agent's or `toimija run`'s marker in
+the environment, an agent CLI or `toimija run` among the processes above it,
+no terminal); that is not proof of a person, and an agent never runs it.
 
 To see every local branch at once, use `sykli status --json`
 (`sykli-branch-status.v1`, Linux and macOS): against origin's default branch
 as this clone last fetched it (`base`, null when unknown here), each branch's
 `commit`, `proof` (`proven`, `failed`, `none`, `conflict`, `pending`, or
 `unknown` with a `warnings` entry), `review` (`fine`, `look`, `blocking`,
-`overruled`, `stale` when read against another tip, `none`, or `-` when the
-branch has nothing the base lacks; null when the base is unknown) and
+`overruled`, `stale` when read against another tip, `no-evidence` when the
+note lacks the reviewer's evidence, `none`, or `-` when the branch has
+nothing the base lacks; null when the base is unknown), `reviewer` (`agent`,
+`path`, `sha256` as the note records them; null where no review is kept) and
 `ahead`/`behind` (null when unknown). It reads local state only and fetches
 nothing: `git fetch` first.

@@ -108,10 +108,12 @@ Windows supplies `sh`.
 
 > [!NOTE]
 > This page describes `main`. For a reproducible install, replace
-> `--branch main` with `--rev COMMIT`. Tagged downloads will be listed on the
-> [releases page](https://github.com/false-systems/sykli/releases) once
-> published, and [install.sh](../install.sh) verifies their checksums. Installing
-> Sykli does not install your build tools.
+> `--branch main` with `--rev COMMIT`. Tagged releases (v0.8.1 and later) are
+> on the [releases page](https://github.com/false-systems/sykli/releases) with
+> downloads for each platform, and [install.sh](../install.sh) installs one and
+> verifies its checksum. A release may lag `main`: `sykli --version` names the
+> commit a binary was built from. Installing Sykli does not install your build
+> tools.
 
 ## How it works
 
@@ -670,8 +672,9 @@ Cargo build directory only grows, since Cargo removes nothing it built
 before, and a budget per clone would grow with the clones. So on Linux and
 macOS:
 
-- A run that gives a worktree its directory registers the worktree's clone,
-  once, in the user's state directory: `$XDG_STATE_HOME/sykli/clones/`, or
+- A run that gives a worktree its directory (one whose contract names
+  `${worktree_cache}`) registers the worktree's clone, once, in the user's
+  state directory: `$XDG_STATE_HOME/sykli/clones/`, or
   `~/.local/state/sykli/clones/`. Each clone is one small file naming its
   common git directory. A clone's file is dropped once its store
   (`<common>/sykli/worktrees`) is gone, as it is when the clone is deleted;
@@ -722,9 +725,9 @@ retention policy over every registered clone: remove caches whose worktree
 incarnation is gone, finish removals already set aside, then remove the
 least recently run caches, in whichever clone, until the remaining caches
 fit within `SYKLI_WORKTREE_CACHE_BUDGET_BYTES` (default 30 GiB; `0`
-disables budget eviction, not orphan cleanup). It also registers the clone
-it runs in, when that clone has caches, and drops the registration of a
-clone whose store is gone. Losing a build cache means a cold next build.
+disables budget eviction, not orphan cleanup). Apply also registers the
+clone it runs in, when that clone has caches, and drops the registration of
+a clone whose store is gone; a preview registers nothing. Losing a build cache means a cold next build.
 
 Only the managed build-cache directories are candidates. Git worktrees and
 branches, arbitrary `target/` directories, task-result caches, receipts and
@@ -921,7 +924,8 @@ observed, such as a scheduled run on the default branch.
   branch. It refuses one unless this worktree holds a receipt that passes
   `sykli verify --commit` for the pushed commit (it looks in
   `.sykli/receipt.json` and `.sykli/receipts/`) and, on Linux and macOS, the
-  commit's tree has a review against exactly the tip the push replaces
+  tip the push replaces is an ancestor of the commit and the commit's tree has
+  a review against exactly that tip, with the reviewer's evidence
   ([review and push](#review-and-push)). The default branch is the one
   `refs/remotes/REMOTE/HEAD` names, or else `main` and `master`. That is a
   guess: git never moves `refs/remotes/REMOTE/HEAD` after the host renames its
@@ -988,6 +992,14 @@ merge base to `HEAD`, and nothing may be uncommitted. It starts the first of
 `codex` and `claude` on `PATH` that no commit of the change names in a
 `Co-Authored-By` trailer, or else the first one installed, as a session of its
 own with reading tools only, and hands it the commit messages and the diff.
+Each is the file the first `PATH` entry that has it leads to, every symbolic
+link resolved, and that file is what starts. One in a temporary directory
+(`$TMPDIR`, `/tmp`, `/var/tmp`, `/var/folders`) or inside the repository under
+review (any worktree of the clone, or its git directory) is refused before
+anything starts (exit 2): a program there was put there for the occasion,
+not installed. The note records the reviewer's evidence, the file's canonical
+path and the sha256 of its bytes (`reviewer_program`), and the summary line
+prints both, so a person can compare them with the agent CLI they installed.
 The reply is one line per finding, `- [blocking] ...` or `- [look] ...`, and
 one verdict line, `REVIEW <token>: fine`, `REVIEW <token>: look` or
 `REVIEW <token>: blocking`, where the token is a random word of this run
@@ -997,7 +1009,7 @@ push that comes next:
 
 ```console
 $ sykli review
-review: look (0 blocking, 1 to look at) by codex, another agent than the author
+review: look (0 blocking, 1 to look at) by codex (/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js, sha256 3f1c…), another agent than the author
   [look] src/parse.rs:41: the new branch has no test.
 review: next: git push origin HEAD:main
 ```
@@ -1006,12 +1018,20 @@ review: next: git push origin HEAD:main
 |---|---|
 | `0` | `fine`, `look`, a blocking review a person overruled, or nothing to review |
 | `1` | `blocking` |
-| `2` | no review happened: uncommitted files, no reviewer installed, or a reviewer that failed, ran out of its 20 minutes, did not take its whole prompt or gave no verdict. Never a pass |
+| `2` | no review happened: uncommitted files, no reviewer installed, a reviewer in a temporary directory or in the repository, or a reviewer that failed, ran out of its 20 minutes, did not take its whole prompt or gave no verdict. Never a pass |
 
 A person who accepts a blocking finding runs
-`sykli review --overrule "<why>"` at a terminal. It is refused through a pipe
-and inside an agent session; it records the reason and the time, since who
-typed it cannot be known.
+`sykli review --overrule "<why>"` at a terminal. It is refused to the agent
+sessions sykli can recognise: an agent session's or `toimija run`'s marker in
+the environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `TOIMIJA_SESSION` and the
+like), an agent CLI (`claude`, `codex`, `pi`, `opencode`, `gemini`,
+`cursor-agent`, or a script of that name under `node`, `bun` or `deno`) or
+`toimija run` among the processes above it (read from `/proc` on Linux and
+`/bin/ps` on macOS; when they cannot be read, it is refused), and stdin or
+stderr that is not a terminal. That is not proof of a person: a process can
+unset the markers, start the command detached from its own ancestry and give
+it a terminal. So it records the reason and the time, never who. Only a
+review with the reviewer's evidence can be overruled.
 
 `review` is a command of its own, never a task of the gate: the pre-commit
 hook runs the gate on every commit, and a review costs a paid agent minutes.
@@ -1023,8 +1043,13 @@ passing receipt that verifies for the commit, the tip git names as the
 remote's (the remote sha on the hook's input) is an ancestor of the commit
 (otherwise merge it in, then prove and review the result), and a review of
 this tree against exactly that tip is kept and is not blocking, or was
-overruled. When this clone's copy of the branch is not that tip, the refusal
-says to fetch first. A branch new on the remote has no tip, and no review is
+overruled. That review must carry the reviewer's evidence `sykli review`
+records (`reviewer_program`: a canonical absolute path outside every
+temporary directory and the repository, and a sha256 of 64 hex digits); a
+note without it, such as one written with `git notes add` and no reviewer,
+is refused, and `sykli review` then reviews the change instead of taking that
+note for a review. When this clone's copy of the branch is not that tip, the
+refusal says to fetch first. A branch new on the remote has no tip, and no review is
 asked. Git itself refuses a push that is not a fast-forward before it runs
 the hook; a forced one reaches the hook, and is refused for the commits it
 would drop.
@@ -1044,7 +1069,7 @@ sharing need Linux or macOS.
 ```console
 $ git push origin HEAD:main
 sykli hook pre-push: 1a2b3c4d5e6f to refs/heads/main: .sykli/receipts/rcpt_….json is a passing run of its tree
-sykli hook pre-push: 1a2b3c4d5e6f is reviewed look against origin's main (9f8e7d6c5b4a)
+sykli hook pre-push: 1a2b3c4d5e6f is reviewed look against origin's main (9f8e7d6c5b4a) by codex (/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js, sha256 3f1c…)
 sykli hook pre-push: shared refs/notes/sykli/review and refs/notes/sykli/receipt with origin before the branch moves
 sykli hook pre-push: kept /…/.git/sykli/receipts/rcpt_….json as evidence for 1a2b3c4d5e6f
 ```
@@ -1052,8 +1077,15 @@ sykli hook pre-push: kept /…/.git/sykli/receipts/rcpt_….json as evidence for
 Both records are git notes on the commit's **tree**, so they follow the
 content, not the commit id: reviews under `refs/notes/sykli/review` (JSON,
 `sykli-review.v1`: tree, head, base, level, findings, reviewer, authors,
-independent, at, overruled), receipts under `refs/notes/sykli/receipt` (the
-receipt as `run` wrote it). Git does not fetch notes by default. Another clone
+independent, at, overruled, and on newer notes prompt, addressed_reviewer,
+verdict_like_lines and `reviewer_program: {"path", "sha256"}`), receipts
+under `refs/notes/sykli/receipt` (the receipt as `run` wrote it). To read
+who reviewed a commit and with what:
+
+```sh
+git notes --ref refs/notes/sykli/review show "$(git rev-parse COMMIT^{tree})" \
+  | jq '{reviewer, path: .reviewer_program.path, sha256: .reviewer_program.sha256}'
+``` Git does not fetch notes by default. Another clone
 checks a pushed commit without running anything:
 
 ```sh
@@ -1152,6 +1184,16 @@ The limits:
   agent CLI still reads the instruction files it always reads: `codex`
   loads the person's own `AGENTS.md` for it as well as the repository's. A
   finding can therefore rest on a rule the repository does not state.
+- **The reviewer's evidence is a record, not a signature.** It stops a
+  reviewer planted for the occasion (in a temporary directory or the
+  repository) and a review note written by hand without it. It does not
+  stop an agent CLI installed somewhere else on purpose, nor a note written
+  with complete evidence by a process running as you: nothing in a note
+  shows that a reviewer ran. The path and sha256 are recorded so a person can
+  check them against what they installed; the hook does not read the file
+  again, since the reviewer may have been updated and the note may come from
+  another machine. The gate stops mistakes and shortcuts, not a determined
+  process on your account.
 - **Notes merge in favour of the local one.** Where this clone and the remote
   both hold a note for a tree, this clone's stays and is what gets pushed.
   Whoever can push to the repository can write these notes, as they can write
@@ -1170,8 +1212,8 @@ at once, against origin's default branch as this clone last fetched it
 ```console
 $ sykli status
 against origin/main at 3c1d9e0a7b21, as this clone last fetched it
-* cut/one-job  9f8e7d6c5b4a  proven    review fine        3 ahead  0 behind
-  docs/notes   1a2b3c4d5e6f  none      review stale       1 ahead  2 behind
+* cut/one-job  9f8e7d6c5b4a  proven    review fine        3 ahead  0 behind  by codex (/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js, sha256 3f1c…)
+  docs/notes   1a2b3c4d5e6f  none      review stale       1 ahead  2 behind  by claude (/Users/me/.local/share/claude/versions/2.1.334, sha256 9a0b…)
   main         3c1d9e0a7b21  proven    review -           0 ahead  0 behind
 ```
 
@@ -1184,8 +1226,11 @@ The branch checked out is marked `*`. For each branch:
   judged (a commit that carries no contract, say).
 - **review** is the review kept for its tree: `fine`, `look`, `blocking`,
   `overruled`, `stale` when it was read against another tip than the base's
-  (the pre-push hook would refuse it: review again), `none`, or `-` when the
-  branch has no commit the base lacks.
+  (the pre-push hook would refuse it: review again), `no-evidence` when it
+  lacks the reviewer's evidence (the hook refuses it too; a warning says
+  why), `none`, or `-` when the branch has no commit the base lacks. Where a
+  review is kept, the line ends with who gave it: the agent, and the
+  reviewer's path and sha256 as the note records them.
 - **ahead** and **behind** count commits against the base (git 2.41 or later;
   `?` otherwise).
 
@@ -1195,8 +1240,9 @@ Git is asked a fixed number of times however many branches there are (two
 `for-each-ref`, one `notes list`, one `cat-file --batch`). `--json` prints one
 `sykli-branch-status.v1` document: `remote`, `base` (`branch` and `commit`,
 or null when the default branch is unknown here), `branches` (`branch`,
-`current`, `commit`, `tree`, `proof`, `review`, `ahead`, `behind`; null where
-unknown) and `warnings`.
+`current`, `commit`, `tree`, `proof`, `review`, `reviewer` (`agent`, `path`,
+`sha256`, the last two null on a note without evidence; null itself where no
+review is kept), `ahead`, `behind`; null where unknown) and `warnings`.
 
 ## Deploy with a contract
 
@@ -1563,7 +1609,7 @@ The cache, the receipts and runs are bounded, and each limit is stated:
 | Runs, in the common git directory | **100** runs, each with its tasks' captured output (at most 1 MiB per stream per attempt) and a copy of its receipt; when a run starts, the oldest are removed, concluded ones first, never a run whose coordinator is alive; each removed run leaves a tombstone of a few hundred bytes (its state, tree and receipt), at most **1000**, oldest removed first | `SYKLI_RUN_BUDGET` (`0` keeps every run) |
 | Review and receipt notes, in git (`refs/notes/sykli/*`) | **One note per tree** reviewed or pushed to the default branch, replaced when that tree is reviewed or pushed again; they are git objects and grow with the trees pushed, as the history does. The pre-push hook also fetches the remote's beside them, under `refs/notes-fetched/sykli/*`, pruned to what the remote holds | — |
 | Worktree directories (`${worktree_cache}`), in the common git directory | **One per worktree incarnation** whose contract names it, holding whatever its tasks put there (Cargo build directories can be gigabytes); set aside when a run starts once its worktree is gone or made again (unless git keeps it locked) and deleted when that run is done, never while a run in that worktree holds its lease. All of them together, in every clone on the machine: **30 GiB**; when a run that used its directory ends over it, the directories of the worktrees run least recently are deleted, in whichever clone, including the finished run's own directory, never one a running task or another run holds, and one over the budget alone starts empty at its worktree's next run. Not pruned on Windows (remove them by hand when no run is live) | `SYKLI_WORKTREE_CACHE_BUDGET_BYTES` (`0` keeps everything) |
-| Clone registrations, in the user's state directory (`$XDG_STATE_HOME/sykli/clones/`, or `~/.local/state/sykli/clones/`) | **One small file per clone** whose worktrees a run gave a directory (Linux and macOS), naming its common git directory; dropped by the first run, or `clean --apply`, that finds that clone's store gone | — |
+| Clone registrations, in the user's state directory (`$XDG_STATE_HOME/sykli/clones/`, or `~/.local/state/sykli/clones/`) | **One small file per clone** whose worktrees a run gave a directory (a contract that names `${worktree_cache}`), or where `clean --apply` found caches (Linux and macOS), naming its common git directory; dropped by the first run, or `clean --apply`, that finds that clone's store gone | — |
 
 Both budgets are enforced when a run **starts** as well as when it stores. A
 receipt that a live cache entry cites is never evicted, because a cached result

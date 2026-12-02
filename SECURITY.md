@@ -10,5 +10,14 @@ trusted as the repository it lives in. Receipts are evidence of what ran,
 bound to the tree and contract hash, and `sykli verify` detects a receipt
 that no longer matches its tree; it does not detect a malicious task.
 
+The landing gate (the pre-push hook and `sykli review`) stops an agent's
+mistakes and cheap shortcuts, and records who reviewed with evidence: the
+canonical path and sha256 of the reviewer program. It refuses a reviewer in a
+temporary directory or in the repository, a review note without that
+evidence, and an overrule from an agent session it can recognise. It does not
+stop a determined process running as the same user: such a process can write
+a review note with complete evidence, or start an overrule detached from its
+agent ancestry. Receipts and review notes are records, not signatures.
+
 Release tarballs are checked against `SHA256SUMS` by `install.sh`, and the
 Homebrew formula pins the same checksums.

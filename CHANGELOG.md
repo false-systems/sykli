@@ -47,6 +47,37 @@ contract consumer can observe; internal refactors are not listed.
   process. Those worktrees' next runs build cold. A directory over the whole
   budget alone is started empty by its worktree's next run, which says so on
   standard error. Receipts, keys and contracts are unchanged.
+- The review note (`sykli-review.v1`) records the reviewer's evidence,
+  `reviewer_program: {"path", "sha256"}`: the canonical path of the program
+  that reviewed and the sha256 of its bytes. The summary line and the
+  pre-push hook's acceptance line print both; `sykli status` ends each line
+  with them, and `--json` gives `reviewer: {agent, path, sha256}` per branch
+  (null where no review is kept). Older readers ignore the new field.
+- `sykli --version` names the commit the binary was built from:
+  `sykli 0.9.0 (a1b2c3d)`, `, dirty` when the code differs from it,
+  `unknown commit` outside its own repository.
+
+### Security
+- `sykli review` refuses (exit 2) a `codex` or `claude` on `PATH` that
+  resolves into a temporary directory (`$TMPDIR`, `/tmp`, `/var/tmp`,
+  `/var/folders`) or into the repository under review (any worktree of the
+  clone, or its git directory), and starts the resolved file it hashed. Before,
+  any program of that name was the reviewer: a four-line script in a
+  temporary directory that echoed the verdict was recorded as "fine".
+- The pre-push hook refuses a review note without the reviewer's evidence (a
+  canonical absolute path outside those places and a 64-hex sha256), such as
+  one added with `git notes add` and no reviewer run; `sykli review` then
+  reviews instead of reusing it, `--overrule` refuses it, and `sykli status`
+  shows `review no-evidence`. A note written with complete evidence by a
+  process running as the same user still passes: it is a record, not a
+  signature.
+- `sykli review --overrule` is also refused when `toimija run`'s markers are
+  set (`TOIMIJA_SESSION`, `TOIMIJA_RUN`, `TOIMIJA_RUN_ID`), or when an agent
+  CLI (`claude`, `codex`, `pi`, `opencode`, `gemini`, `cursor-agent`) or
+  `toimija run` is among the processes above it (`/proc` on Linux, `/bin/ps`
+  on macOS; unreadable refuses). Before, unsetting four variables and running
+  it under `script` recorded "overruled by a person". It refuses the agent
+  sessions it can recognise; it is not proof of a person.
 
 ## [0.9.0] - 2026-11-12
 

@@ -1,6 +1,6 @@
 # Agent guide
 
-The guide for every coding agent here (Codex, Claude Code, Gemini, Copilot, Cursor and others read it or are pointed to it). When your launch prompt names a workset packet, that packet is the workset contract; run the check it names before committing. How sykli is built is in `docs/architecture.md`: read the part a change touches.
+The guide for every coding agent here. When your launch prompt names a workset packet, that packet is the workset contract; run the check it names before committing. How sykli is built is in `docs/architecture.md`: read the part a change touches.
 
 ## Product boundaries
 
@@ -20,7 +20,7 @@ The repository gates itself with its own contract, as CI does on `main`. Run it 
 cargo run --quiet --locked -- run sykli.json --json | jq '{outcome, tasks:[.tasks[]|{name,outcome}]}'
 ```
 
-It runs `cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, the tests, `sh -n install.sh` and the Action script checks, cached by content. Pieces on their own:
+It runs fmt, clippy with `-D warnings`, the tests, `sh -n install.sh` and the Action script checks, cached by content. Pieces on their own:
 
 ```sh
 cargo test --test cli               # one suite: cli, init, runs, boundary, worktree_cache
@@ -52,5 +52,5 @@ A new source, test or fixture file goes into the `inputs` of the `fmt`, `clippy`
 <!-- This repository's accepted knowledge: one line per node, each marked with its id, written here through a pull request when a person accepts one. A line changed here by hand is replaced the next time it is written: change a lesson where it is decided. -->
 
 - <!-- lesson: sykli-doc-comment-includes-count --> **fact**: sykli's Cargo inputs check counts a file include written in a doc comment as a real include, so the contract then asks for that file. Reword the comment, or declare the file in a task's inputs. (as of 2026-10-27)
-- <!-- lesson: sykli-pre-push-only-verifies-receipt --> **fact**: sykli's pre-commit hook runs the whole configured graph, but its pre-push hook only checks for an existing receipt on gated branches and runs no checks itself. Feature branches are not gated by default. Project detection covers only Cargo, npm and Go, so Elixir/Erlang repos need tasks written by hand. (as of 2026-10-27)
+- <!-- lesson: sykli-pre-push-needs-receipt-and-review --> **fact**: sykli's pre-commit hook runs the whole configured graph. Its pre-push hook runs no checks: a push to a gated branch needs a passing receipt of the pushed tree and a `sykli review` of it against the remote's tip that is not blocking, and the hook shares both as notes before the branch moves. Feature branches are not gated by default. Project detection covers only Cargo, npm and Go, so Elixir/Erlang repos need tasks written by hand. (as of 2026-11-26)
 - <!-- lesson: sykli-runs-on-windows-quote-paths-in-test-shells --> **lesson**: sykli is also checked on Windows: windows-latest CI, plus clippy and a type check for the Windows target. Never split a path at ':', because drive letters contain one. Quote every path in shell commands that tests build, because sh on Windows reads backslashes as escapes. (as of 2026-10-27)

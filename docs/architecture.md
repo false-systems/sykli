@@ -244,8 +244,13 @@ that the lease's `lease-busy` tag becomes.
 the worktree's root and runs git there (`review::git`), so its tests use
 real repositories with a bare remote and no process-wide state. `review`
 judges `merge-base(refs/remotes/REMOTE/BRANCH, HEAD)..HEAD` (the branch by
-`default_branch`, which reuses `hook::default_branches`), picks the reviewer
-(`authors` from `Co-Authored-By` trailers, `choose`), and talks to it in
+`default_branch`, which reuses `hook::default_branches`), finds the agent
+CLIs (`installed`: the file the first `PATH` entry leads to, canonicalised,
+and refused inside a `Forbidden` place, every worktree of the clone and its
+git directory, read from `<common>/worktrees/*/gitdir` with no git process,
+and the temporary directories), picks the reviewer (`authors` from
+`Co-Authored-By` trailers, `choose`), hashes the chosen file
+(`reviewer_program`) and starts that file, and talks to it in
 `converse`: the prompt is written, and both pipes are read, on threads beside
 one deadline, so a reviewer that stalls, exits non-zero, leaves its prompt
 unread or leaves a child holding its pipes is no review (exit 2). The change
@@ -262,9 +267,18 @@ record keeps the count, `addressed_reviewer` and `PROMPT`, the version of
 these defences (absent on older notes). None of it detects a reviewer that
 was persuaded. The record is kept as a `sykli-review.v1` note on the tree under
 `refs/notes/sykli/review` (`write_note` stores the bytes as a blob first, so
-a note holds them exactly). A kept record answers only for its `base`.
-`AGENT_MARKERS` are removed from the reviewer's environment and refuse
-`--overrule`, which also needs a terminal (`person_at_terminal`).
+a note holds them exactly). A kept record answers only for its `base`, and
+only with the reviewer's evidence (`unproven`: a canonical absolute path
+outside the `Forbidden` places and a 64-hex sha256; the file is not read
+again): `review` reviews again instead of reusing one without it, `--overrule`
+refuses it, the hook refuses it, and `status` calls it `no-evidence`.
+That is a record, not a signature: a note written with all of it passes.
+`AGENT_MARKERS` (the agents' own and `toimija run`'s) are removed from the
+reviewer's environment and refuse `--overrule`, which also refuses an agent
+CLI or `toimija run` among the processes above it (`agent_among`, a pure
+walk over `Process` records that `processes_above` reads from `/proc` on
+Linux and `/bin/ps` elsewhere) and needs a terminal (`person_at_terminal`).
+None of it proves a person.
 
 **The gate to the default branch (`src/hook.rs`, `pre_push`).** Landing is
 a plain `git push`; the pre-push hook decides. It reads git's lines first and
@@ -273,8 +287,9 @@ notes comes back that way). For each accepted push to a gated branch,
 `reviewed` (Unix) asks what the one `cat-file` batch already answered (the
 remote sha's `^{commit}`, the remote-tracking branch) plus `merge-base
 --is-ancestor` and `review::read_record`: the tip git named must be an
-ancestor of the pushed commit and the kept review's `base` that tip, not
-blocking or overruled; a remote sha of zeros (a new branch) asks no review,
+ancestor of the pushed commit and the kept review's `base` that tip, with
+the reviewer's evidence (`review::unproven`), not blocking or overruled; a
+remote sha of zeros (a new branch) asks no review,
 so deleting a gated branch is refused. Then `share`, holding a lease on the
 common git directory itself (`journal::Lease::alone_within`, so concurrent
 pushes of one clone take turns and nothing is written for the lock), attaches
@@ -296,7 +311,8 @@ a second `share` after the gated one, naming only `refs/notes/sykli/receipt`,
 so a review this clone has not shared stays local. Every failure on that path
 is a line on stderr, never a refusal.
 `tests/push.rs` runs `git push` through the installed hook with a script as
-the `codex` on a `PATH` that holds no real agent; `tests/git_calls.rs` counts
+the `codex` on a `PATH` that holds no real agent, installed under
+`CARGO_TARGET_TMPDIR` since one in a temporary directory is refused; `tests/git_calls.rs` counts
 what the hook starts (not the processes git starts for a fetch or push).
 
 ## Working rules in this repository

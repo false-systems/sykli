@@ -80,7 +80,7 @@ commit:
 ```sh
 sykli init             # write sykli.json: one task per check it finds, with its inputs
 sykli run              # run them; prints passed or failed per task, and a receipt
-sykli hook install     # git now refuses a commit that fails, and a push to the default branch without proof
+sykli hook install     # git now refuses a commit that fails, and a push to the default branch without proof and a review
 ```
 
 Run `sykli run` again and every task says `cached`: nothing changed, so
@@ -92,7 +92,7 @@ sykli plan --graph     # show what each task requires, reads and writes
 sykli plan --explain   # which tasks a change needs and what is cached; runs nothing
 sykli run              # run the graph and write a receipt
 sykli verify RECEIPT --contract sykli.json   # does a receipt still match this tree?
-sykli hook install     # refuse a commit, or a push to the default branch, that is not proven
+sykli hook install     # refuse a commit that fails; refuse a push to the default branch that is not proven and reviewed
 ```
 
 `sykli plan --graph --changed PATH` marks affected tasks without hiding the
@@ -117,15 +117,19 @@ sykli clean --apply         # recheck locks and remove eligible caches, never wo
 ```
 
 The pre-push hook (`sykli hook install --pre-push`) is what decides: it
-refuses a push to the default branch unless the commit has a passing receipt
-and a review against exactly the tip it replaces that is not blocking, and it
-shares both with the remote, as git notes, before the branch moves.
+refuses a push to the default branch unless the tip it replaces is an
+ancestor of the commit, the commit has a passing receipt, and its tree has a
+review against exactly that tip, with the reviewer's evidence, that is not
+blocking; then it shares the receipt and the review with the remote, as git
+notes, before the branch moves. On Windows it judges the receipt alone.
 
 A deployment is an ordinary contract run with `sykli run deploy.json`, its
 tasks marked `"reuse": false` so that they run every time.
 
-Managed build caches are bounded per clone. Once a run finishes, its own
-cache is eligible for the size limit too; caches still used by a running
+Managed build caches (`${worktree_cache}`) share one budget across every
+clone on the machine: 30 GiB by default (`SYKLI_WORKTREE_CACHE_BUDGET_BYTES`),
+with the least recently run cache evicted first, in whichever clone. Once a
+run finishes, its own cache is eligible too; caches still used by a running
 task are protected. `sykli clean` shows what can be reclaimed without
 deleting worktrees or proof.
 
@@ -147,18 +151,31 @@ the same tree, and for no other.
 ## What it does not do
 
 - It does not replace your build tools or install them.
-- It does not see files a command reads but the task does not declare. An
-  undeclared input can be served from cache.
+- It does not see every file a command reads. Two kinds of undeclared file
+  make `run` refuse (exit 2): a tracked file in the same folder as a declared
+  input (the repository root and documents aside), and, in a Cargo graph, a
+  file the sources include. Any other file a command reads but the task does
+  not declare (in another folder, untracked, or outside the repository) can
+  give a stale cached pass.
 - A receipt is a record, not a signature. It shows that the tree and contract
   match; it does not prove who ran the tasks or that they ran.
-- A review is a model's judgement, recorded with who gave it. It is not proof
+- A review is a model's judgement, recorded with which agent gave it and the
+  reviewer's evidence: the canonical path of the program that ran and the
+  sha256 of that file. A reviewer in a temporary directory or in the
+  repository is refused, and the pre-push hook refuses a review note without
+  that evidence. It is a record, not a signature: a note written with all of
+  it by a process running as you still passes. The gate stops mistakes and
+  shortcuts, not a determined process on your account. A review is not proof
   that the change is correct. A change can carry text that tries to steer its
   reviewer. Sykli fences the change off, counts a verdict only with a token
   the change cannot know, and records what it saw; that stops a planted
   verdict line, not a reviewer that was persuaded
   ([measured](docs/reference.md#a-change-that-addresses-its-reviewer)).
-- It runs no server and keeps no state outside the repository and its Git
-  directory.
+- It runs no server. Outside the repository and its Git directory it keeps
+  one thing: a registry of clones, one small file per clone in
+  `$XDG_STATE_HOME/sykli/clones/` (or `~/.local/state/sykli/clones/`), so that
+  every clone's build caches share one budget. Only a run whose contract uses
+  `${worktree_cache}`, and `sykli clean --apply`, write it (Linux and macOS).
 
 ## More
 
