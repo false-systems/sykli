@@ -1,0 +1,47 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "1934e5257cdb7766f68ad328d0668c8fa31a7ca1",
+  "head": "a85e4cd2b5850194b2dff7a03db561bf691c36c8",
+  "base": "7f9ab6abd4d83597d0ae7ae3bf0e55dccda93f26",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1575 — Interpreter validation accepts any executable named `env` without checking its location and ignores changes that `env` arguments make to `PATH`, so the reviewer can run an interpreter different from the one recorded."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:692 — The interpreter is resolved before the prompt is assembled, so a reviewer update in that interval can change which interpreter runs while both digest checks pass against the previously resolved interpreter."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1118 — Splitting macOS `ps` output on whitespace breaks script paths containing spaces, allowing a recognized agent under Node to be missed by the overrule check."
+    },
+    {
+      "level": "blocking",
+      "text": "tests/cli.rs:93 — The fixture’s Git commands inherit repository and index overrides from the caller, so running this test from a Git hook can make its `git add` or `git commit` operate on the caller’s repository or index."
+    },
+    {
+      "level": "blocking",
+      "text": "build.rs:87 — Git status still omits ignored files, so an ignored Rust module compiled into the binary can leave `--version` reporting a clean commit."
+    },
+    {
+      "level": "blocking",
+      "text": "build.rs:128 — Dropping absent watch paths can leave Cargo reporting the old commit after a packed branch advances when reflogs are disabled, because the newly created loose ref was never watched."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:1267 — The branch status JSON reference omits the `reviewer.interpreter` field that the command emits."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796213643,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
