@@ -329,6 +329,39 @@ pub(crate) fn command(remote: &str, branch: Option<&str>, why: &str) -> std::pro
     }
 }
 
+/// The paths that differ between the trees of commits `from` and `to`, as
+/// one `git diff-tree` lists them: added, changed and removed alike (a
+/// rename is both its paths), from the repository's root.
+#[cfg(unix)]
+pub(crate) fn changed(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+    let output = crate::repo::git_command()
+        .current_dir(root)
+        .args([
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--ignore-submodules=none",
+            from,
+            to,
+        ])
+        .output()
+        .map_err(|error| format!("could not start git: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git diff-tree {from} {to}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect())
+}
+
 /// The first twelve characters of an object id, for messages.
 #[cfg(unix)]
 pub(crate) fn short(id: &str) -> &str {

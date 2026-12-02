@@ -8666,6 +8666,38 @@ impl ContractNames {
         answer(answers, &self.contract).is_some()
     }
 
+    /// The `land` of the contract the answers to `names()` give: None where
+    /// the commit carries no contract there, or one without `land`; an error
+    /// where it carries one that cannot be read.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn land(&self, answers: &Answers) -> Result<Option<sykli::Land>, String> {
+        let mut found = None;
+        for (path, name) in std::iter::once((&self.path, &self.contract))
+            .chain(self.fallback.iter().map(|(path, name)| (path, name)))
+        {
+            match answer(answers, name) {
+                Some(object) if object.kind == "blob" => {
+                    found = Some((path, object.bytes.clone()));
+                    break;
+                }
+                Some(_) => return Err(format!("{name} is not a file")),
+                None => {}
+            }
+        }
+        let Some((path, bytes)) = found else {
+            return Ok(None);
+        };
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        {
+            return Err(format!("{} is not a JSON contract", path.display()));
+        }
+        parse_contract(&bytes)
+            .map(|(contract, _, _)| contract.land)
+            .map_err(|error| format!("{}: {error}", path.display()))
+    }
+
     /// The contract the answers to `names()` give, judged as `verify --commit`
     /// judges it, with the errors it has always given.
     pub(crate) fn judged(&self, answers: &Answers, commit: &str) -> Result<Judged, String> {

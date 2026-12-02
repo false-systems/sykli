@@ -82,6 +82,11 @@ fn commit(root: &Path, message: &str) -> String {
 
 impl World {
     fn new(name: &str, change: &str) -> Self {
+        Self::with(name, CONTRACT, change)
+    }
+
+    /// `new`, with `contract` as main's `sykli.json`.
+    fn with(name: &str, contract: &str, change: &str) -> Self {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -109,7 +114,7 @@ impl World {
         git(&work, &["init", "--quiet", "-b", "main"]);
         identify(&work);
         git(&work, &["remote", "add", "origin", "../origin.git"]);
-        fs::write(work.join("sykli.json"), CONTRACT).unwrap();
+        fs::write(work.join("sykli.json"), contract).unwrap();
         fs::write(work.join("file.txt"), "ok one\n").unwrap();
         let world = World {
             dir,
@@ -206,6 +211,43 @@ impl World {
         );
         let note: serde_json::Value = serde_json::from_str(&note).unwrap();
         note["reviewer_program"].clone()
+    }
+
+    /// What `sykli approve` records when a person runs it at a terminal with
+    /// this commit checked out, against `base`.
+    fn approve_as_a_person(&self, base: &str) {
+        let note = serde_json::json!({
+            "schema": "sykli-approval.v1", "tree": self.tree(), "head": self.head(),
+            "base": base, "why": "read it", "by": "Widget Test <widget@example.invalid>",
+            "at": 1,
+        });
+        let file = self.dir.join("approval.json");
+        fs::write(&file, note.to_string()).unwrap();
+        git(
+            &self.work,
+            &[
+                "notes",
+                "--ref",
+                APPROVALS,
+                "add",
+                "-f",
+                "-F",
+                file.to_str().unwrap(),
+                &self.tree(),
+            ],
+        );
+    }
+
+    /// Commit `contract` as `sykli.json`, locked, with `files` written.
+    fn commit_with(&self, contract: &str, files: &[(&str, &str)], message: &str) -> String {
+        fs::write(self.work.join("sykli.json"), contract).unwrap();
+        for (path, content) in files {
+            let path = self.work.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        exit(&self.sykli(&["lock", "sykli.json"], &[]), 0);
+        commit(&self.work, message)
     }
 
     /// `PATH` with `dir` first.
@@ -1337,6 +1379,147 @@ fn status_shows_what_is_cooking_on_each_branch() {
         said.lines().next().unwrap().contains("origin/main"),
         "{said}"
     );
+    world.done();
+}
+
+/// A contract whose `land` names a person path, and the same rules with the
+/// review turned off.
+const PERSON: &str = r#"{"schema":"sykli-contract.v1","tasks":[{"name":"check","run":"grep -q ok file.txt","inputs":["file.txt"]}],"land":{"person":["AGENTS.md",".github/**"]}}"#;
+const PROOF_ONLY: &str = r#"{"schema":"sykli-contract.v1","tasks":[{"name":"check","run":"grep -q ok file.txt","inputs":["file.txt"]}],"land":{"review":"off"}}"#;
+
+/// A change to a path the contract's `land.person` names waits for a
+/// person's approval of exactly its tree against exactly the tip: proof and
+/// a review are not enough, an approval against another tip does not
+/// count, and one that counts goes to the remote with the other evidence.
+#[test]
+fn a_change_to_a_person_path_waits_for_a_persons_approval() {
+    let world = World::with("person", PERSON, "ok two\n");
+    let tip = world.remote_main();
+    fs::create_dir_all(world.work.join(".github/workflows")).unwrap();
+    fs::write(world.work.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    fs::write(world.work.join("AGENTS.md"), "# Rules\n").unwrap();
+    commit(&world.work, "rules");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    exit(&world.sykli(&["review"], &[]), 0);
+    let said = refused(&world.push(&MAIN));
+    let line = said
+        .lines()
+        .find(|line| line.contains("wait for a person"))
+        .unwrap_or_else(|| panic!("{said}"));
+    for word in [
+        "refusing to push",
+        ".github/workflows/ci.yml, AGENTS.md",
+        "land.person",
+        "no person has approved",
+        "sykli approve \"<why>\"",
+        "at a terminal",
+    ] {
+        assert!(line.contains(word), "{word}: {said}");
+    }
+    assert!(!said.contains("not reviewed"), "the review counts: {said}");
+    assert_eq!(world.remote_main(), tip);
+
+    // Against another tip, it is another change.
+    world.approve_as_a_person(&world.head());
+    let said = refused(&world.push(&MAIN));
+    assert!(
+        said.contains("approval kept for its tree is against"),
+        "{said}"
+    );
+
+    world.approve_as_a_person(&tip);
+    let out = world.push(&MAIN);
+    exit(&out, 0);
+    let said = text(&out.stderr);
+    assert!(
+        said.contains("is approved against origin's main") && said.contains("by Widget Test"),
+        "{said}"
+    );
+    assert_eq!(world.remote_main(), world.head());
+    let notes = world.remote_notes();
+    assert!(
+        notes.contains(APPROVALS) && notes.contains(REVIEWS) && notes.contains(RECEIPTS),
+        "{notes}"
+    );
+    world.done();
+}
+
+/// With `land.person` declared, a change that touches none of it lands on
+/// its proof and review alone, and the hook reads no approval.
+#[test]
+fn a_change_that_touches_no_person_path_needs_no_approval() {
+    let world = World::with("person-untouched", PERSON, "ok two\n");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    exit(&world.sykli(&["review"], &[]), 0);
+    let out = world.push(&MAIN);
+    exit(&out, 0);
+    assert!(!text(&out.stderr).contains("approv"), "{out:?}");
+    assert!(!world.remote_notes().contains(APPROVALS));
+    world.done();
+}
+
+/// Without `land`, a push is judged exactly as before: proof and a review,
+/// whatever it touches, and no approval is asked or shared.
+#[test]
+fn without_land_a_push_needs_proof_and_a_review_as_before() {
+    let world = World::new("no-land", "ok two\n");
+    fs::write(world.work.join("AGENTS.md"), "# Rules\n").unwrap();
+    commit(&world.work, "rules");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("not reviewed"), "{said}");
+    assert!(!said.contains("person"), "{said}");
+    exit(&world.sykli(&["review"], &[]), 0);
+    let out = world.push(&MAIN);
+    exit(&out, 0);
+    assert!(!text(&out.stderr).contains("approv"), "{out:?}");
+    assert_eq!(world.remote_main(), world.head());
+    assert!(!world.remote_notes().contains(APPROVALS));
+    world.done();
+}
+
+/// `land.review: off` on the branch: a push lands on its proof alone, and
+/// no reviewer is ever started.
+#[test]
+fn review_off_lands_on_proof_alone() {
+    let world = World::with("proof-only", PROOF_ONLY, "ok two\n");
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("sykli run sykli.json"), "{said}");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let out = world.push(&MAIN);
+    exit(&out, 0);
+    let said = text(&out.stderr);
+    assert!(said.contains("land.review is off"), "{said}");
+    assert_eq!(world.remote_main(), world.head());
+    assert_eq!(world.reviews(), 0);
+    world.done();
+}
+
+/// A push that changes the landing workflow itself, here turning the review
+/// off, is judged by the stricter of the two and waits for a person: the
+/// hook names both, the review first.
+#[test]
+fn a_push_that_changes_the_landing_workflow_waits_for_a_person() {
+    let world = World::new("workflow", "ok two\n");
+    let tip = world.remote_main();
+    world.commit_with(PROOF_ONLY, &[], "no more reviews");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let said = refused(&world.push(&MAIN));
+    let review = said
+        .find("not reviewed")
+        .unwrap_or_else(|| panic!("{said}"));
+    let person = said
+        .find("landing workflow")
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(review < person, "the review is named first: {said}");
+    assert!(said.contains("sykli approve"), "{said}");
+    world.approve_as_a_person(&tip);
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("not reviewed"), "{said}");
+    assert!(!said.contains("landing workflow"), "{said}");
+    exit(&world.sykli(&["review"], &[]), 0);
+    exit(&world.push(&MAIN), 0);
+    assert_eq!(world.remote_main(), world.head());
     world.done();
 }
 

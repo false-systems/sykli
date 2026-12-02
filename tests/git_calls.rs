@@ -834,6 +834,79 @@ fn a_reviewed_push_and_the_hooks_own_notes_push_stay_within_their_budgets() {
     assert!(!trace.exists(), "a push of notes alone started git");
 }
 
+/// A contract whose `land.person` covers what a push changes costs the push
+/// two git processes more, and no more: the paths it changes (`diff-tree`)
+/// and the approval kept for its tree (`notes show`). Without `land`, the
+/// budgets above are unchanged.
+#[cfg(unix)]
+#[test]
+fn a_push_that_waits_for_a_person_costs_a_diff_and_a_note_more() {
+    let scratch = Scratch::new("approved");
+    let url = scratch.origin_url();
+    let contract = CONTRACT.replace("]}]}", r#"]}],"land":{"person":["file.txt"]}}"#);
+    assert!(contract.contains("land"), "{contract}");
+    fs::write(scratch.repo.join("sykli.json"), &contract).unwrap();
+    let lock = Command::new(env!("CARGO_BIN_EXE_sykli"))
+        .args(["lock", "sykli.json"])
+        .current_dir(&scratch.repo)
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{}", text(&lock.stderr));
+    let tip = scratch.commit("contract");
+    scratch.git(&["push", "--quiet", "--no-verify", "origin", "main"]);
+    fs::write(scratch.repo.join("file.txt"), "one\n\n").unwrap();
+    let head = scratch.commit("change");
+    let (out, _) = scratch.counted(&["run", "sykli.json"], None);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let tree = scratch.git(&["rev-parse", "HEAD^{tree}"]);
+    for (notes, note) in [
+        (
+            "refs/notes/sykli/review",
+            serde_json::json!({
+                "schema": "sykli-review.v1", "tree": tree, "head": head, "base": tip,
+                "level": "fine", "findings": [], "reviewer": "codex", "authors": [],
+                "independent": "unknown", "at": 1, "overruled": null,
+                "reviewer_program": {"path": "/opt/agents/codex", "sha256": "0".repeat(64)},
+            }),
+        ),
+        (
+            "refs/notes/sykli/approval",
+            serde_json::json!({
+                "schema": "sykli-approval.v1", "tree": tree, "head": head, "base": tip,
+                "why": "read it", "by": "Widget Test <widget@example.invalid>", "at": 1,
+            }),
+        ),
+    ] {
+        let file = scratch.base.join("note.json");
+        fs::write(&file, note.to_string()).unwrap();
+        scratch.git(&[
+            "notes",
+            "--ref",
+            notes,
+            "add",
+            "-F",
+            file.to_str().unwrap(),
+            &tree,
+        ]);
+    }
+    let line = format!("refs/heads/main {head} refs/heads/main {tip}\n");
+    let (out, started) = scratch.counted(&["hook", "pre-push", "origin", &url], Some(&line));
+    assert!(
+        text(&out.stderr).contains("is approved against"),
+        "{}",
+        text(&out.stderr)
+    );
+    within(
+        "pre-push, approved",
+        (out, started),
+        0,
+        &and(
+            &and(PRE_PUSH, &["merge-base", "diff-tree", "notes", "notes"]),
+            SHARE,
+        ),
+    );
+}
+
 /// A receipt written before per-task input records has its inputs digest
 /// recomputed from the commit's blobs, read in the second round of the same
 /// `cat-file` that read the entries: it costs what a new receipt costs.

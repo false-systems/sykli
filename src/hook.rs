@@ -397,6 +397,12 @@ fn questions(
                 if let Ok(inside) = crate::ContractNames::new(sha, contract) {
                     names.extend(inside.names());
                 }
+                // The tip's, for the landing workflow it had.
+                if !absent(&update.remote_sha) {
+                    if let Ok(tip) = crate::ContractNames::new(&update.remote_sha, contract) {
+                        names.extend(tip.names());
+                    }
+                }
             }
             None => {
                 for root in ROOT_CONTRACTS {
@@ -587,10 +593,10 @@ struct Accepted {
 #[cfg(unix)]
 pub(crate) const RECEIPTS: &str = "refs/notes/sykli/receipt";
 
-/// The notes a push to a gated branch shares: one review and one receipt
-/// per tree.
+/// The notes a push to a gated branch shares: one review, one receipt and
+/// one person's approval per tree, those this clone holds.
 #[cfg(unix)]
-const SHARED: [&str; 2] = [crate::review::NOTES, RECEIPTS];
+const SHARED: [&str; 3] = [crate::review::NOTES, RECEIPTS, crate::land::NOTES];
 
 /// How long a push waits while another push of the same clone shares its
 /// evidence: a fetch and a push of notes, at the network's pace.
@@ -603,14 +609,152 @@ fn short_id(id: &str) -> &str {
     &id[..id.len().min(12)]
 }
 
-/// Whether the review kept for the pushed commit's tree lets it onto the
-/// branch: the tip the push replaces (the remote sha git named) is an
-/// ancestor of the commit, and the commit's tree was reviewed against
-/// exactly that tip, with the reviewer's evidence `sykli review` records
-/// (`review::unproven`), not blocking or overruled. A branch new on the
-/// remote has no tip to review against. `Ok(Ok(said))` lets it by,
-/// `Ok(Err(why))` refuses it with what is missing and the command that
+/// What a push to a gated branch is judged against beyond its receipt: the
+/// pushed commit's `land` and the tip's, and the contract they are in.
+#[cfg(unix)]
+struct Landing<'a> {
+    pushed: Option<&'a sykli::Land>,
+    base: crate::land::Base<'a>,
+    contract: &'a Path,
+}
+
+/// Whether the pushed commit may land on the branch beyond its receipt: the
+/// tip the push replaces (the remote sha git named) is an ancestor of the
+/// commit; then what `land::needs` asks, in order: a review of the commit's
+/// tree against exactly that tip (`reviewed`), and a person's approval of it
+/// against exactly that tip (`approved`). A branch new on the remote has no
+/// tip to judge against. `Ok(Ok(said))` lets it by, `Ok(Err(missing))`
+/// refuses it with everything that is missing, each with the command that
 /// supplies it, and `Err` is what could not be told.
+#[cfg(unix)]
+fn landed(
+    repository: &repo::Repository,
+    update: &Update,
+    tree: &str,
+    answers: &crate::Answers,
+    remote: Option<&str>,
+    branch_named: bool,
+    landing: &Landing<'_>,
+) -> Result<Result<Vec<String>, Vec<String>>, String> {
+    let root = repository.root.as_path();
+    let short = short_id(&update.local_sha);
+    let (named_remote, branch, on) = pushed_to(update, remote);
+    let tip = update.remote_sha.as_str();
+    if absent(tip) {
+        return Ok(Ok(vec![format!(
+            "{on} is new: there is no tip to review {short} against, so no review is asked"
+        )]));
+    }
+    if tip == update.local_sha {
+        return Ok(Ok(vec![format!("{on} is already {short}")]));
+    }
+    let tip_short = short_id(tip);
+    if crate::answer(answers, &format!("{tip}^{{commit}}")).is_none() {
+        return Ok(Err(vec![format!(
+            "{on} is at {tip_short}, which this clone does not have: fetch it (git fetch \
+             {named_remote}), merge it in, then prove and review the result"
+        )]));
+    }
+    if !is_ancestor(root, tip, &update.local_sha)? {
+        return Ok(Err(vec![format!(
+            "{on} ({tip_short}) has commits {short} lacks: merge it in, then prove and review \
+             the result"
+        )]));
+    }
+    let needs = crate::land::needs(landing.pushed, landing.base, || {
+        crate::land::changed(root, tip, &update.local_sha)
+    })?;
+    let (mut said, mut missing) = (Vec::new(), Vec::new());
+    if needs.review {
+        match reviewed(repository, update, tree, answers, remote, branch_named)? {
+            Ok(fine) => said.push(fine),
+            Err(why) => missing.push(why),
+        }
+    } else {
+        said.push(format!(
+            "{short}: the contract asks for no review (land.review is off)"
+        ));
+    }
+    if let Some(waits) = &needs.person {
+        let mut approve = "sykli approve".to_string();
+        if named_remote != "origin" {
+            approve.push_str(&format!(" --remote {named_remote}"));
+        }
+        if branch_named {
+            approve.push_str(&format!(" --branch {branch}"));
+        }
+        let waiting = waiting(waits, landing.contract);
+        let run =
+            format!("a person runs, at a terminal with {short} checked out: {approve} \"<why>\"");
+        let note = crate::review::read_note(root, crate::land::NOTES, tree)?;
+        match crate::land::kept(note.as_deref(), tree, tip) {
+            crate::land::Kept::Approved(approval) => said.push(format!(
+                "{short} is approved against {on} ({tip_short}) by {}: {}",
+                approval.by, approval.why
+            )),
+            crate::land::Kept::None => missing.push(format!(
+                "{waiting}, and no person has approved {short} against {on} ({tip_short}): {run}"
+            )),
+            crate::land::Kept::Elsewhere(approval) => missing.push(format!(
+                "{waiting}, and the approval kept for its tree is against {}, not {on} as it is \
+                 now ({tip_short}): {run}",
+                short_id(&approval.base)
+            )),
+            crate::land::Kept::Unreadable(why) => {
+                missing.push(format!("{waiting}, and {why}: {run}"))
+            }
+        }
+    }
+    Ok(if missing.is_empty() {
+        Ok(said)
+    } else {
+        Err(missing)
+    })
+}
+
+/// Why a push waits for a person, as the refusal says it.
+#[cfg(unix)]
+fn waiting(waits: &crate::land::Waits, contract: &Path) -> String {
+    let mut why = Vec::new();
+    if !waits.paths.is_empty() {
+        why.push(format!(
+            "touches {}, which this repository's contract (land.person) says {} for a person",
+            listing(&waits.paths),
+            if waits.paths.len() == 1 {
+                "waits"
+            } else {
+                "wait"
+            }
+        ));
+    }
+    if waits.workflow {
+        why.push(format!(
+            "changes the landing workflow itself (land in {}), which always waits for a person",
+            contract.display()
+        ));
+    }
+    format!("the change {}", why.join(", and "))
+}
+
+/// The remote as named in messages (`REMOTE` when git named none), the
+/// branch pushed to, and the two as `REMOTE's BRANCH`.
+#[cfg(unix)]
+fn pushed_to<'a>(update: &'a Update, remote: Option<&'a str>) -> (&'a str, &'a str, String) {
+    let branch = update
+        .remote_ref
+        .strip_prefix("refs/heads/")
+        .unwrap_or(&update.remote_ref);
+    let named_remote = remote.unwrap_or("REMOTE");
+    (named_remote, branch, format!("{named_remote}'s {branch}"))
+}
+
+/// Whether the review kept for the pushed commit's tree lets it onto the
+/// branch, once the tip it replaces is known to be its ancestor (`landed`):
+/// the commit's tree was reviewed against exactly that tip, with the
+/// reviewer's evidence `sykli review` records (`review::unproven`), not
+/// blocking or overruled. `Ok(Ok(said))` lets it by, `Ok(Err(why))` refuses
+/// it with what is missing and the command that supplies it, and `Err` is
+/// what could not be told.
 #[cfg(unix)]
 fn reviewed(
     repository: &repo::Repository,
@@ -623,34 +767,9 @@ fn reviewed(
     use crate::review;
     let root = repository.root.as_path();
     let short = short_id(&update.local_sha);
-    let branch = update
-        .remote_ref
-        .strip_prefix("refs/heads/")
-        .unwrap_or(&update.remote_ref);
-    let named_remote = remote.unwrap_or("REMOTE");
-    let on = format!("{named_remote}'s {branch}");
+    let (named_remote, branch, on) = pushed_to(update, remote);
     let tip = update.remote_sha.as_str();
-    if absent(tip) {
-        return Ok(Ok(format!(
-            "{on} is new: there is no tip to review {short} against, so no review is asked"
-        )));
-    }
-    if tip == update.local_sha {
-        return Ok(Ok(format!("{on} is already {short}")));
-    }
     let tip_short = short_id(tip);
-    if crate::answer(answers, &format!("{tip}^{{commit}}")).is_none() {
-        return Ok(Err(format!(
-            "{on} is at {tip_short}, which this clone does not have: fetch it (git fetch \
-             {named_remote}), merge it in, then prove and review the result"
-        )));
-    }
-    if !is_ancestor(root, tip, &update.local_sha)? {
-        return Ok(Err(format!(
-            "{on} ({tip_short}) has commits {short} lacks: merge it in, then prove and review \
-             the result"
-        )));
-    }
     // `sykli review` reviews against this clone's copy of the branch: when
     // that is not the tip git named, it is fetched first.
     let current = tracking(update, remote)
@@ -1197,18 +1316,60 @@ pub(crate) fn pre_push(
                     continue;
                 }
                 #[cfg(unix)]
-                match reviewed(repository, update, &tree, &answers, remote, branch_named) {
-                    Ok(Ok(said)) => eprintln!("sykli hook {HOOK}: {said}"),
-                    Ok(Err(refusal)) => {
+                {
+                    // The tip's own workflow, which a push may not change on
+                    // its own say; a contract outside the repository judges
+                    // both alike.
+                    let base_land = (!outside && !absent(&update.remote_sha)).then(|| {
+                        crate::ContractNames::new(&update.remote_sha, &contract)
+                            .and_then(|names| names.land(&answers))
+                    });
+                    if let Some(Err(error)) = &base_land {
                         eprintln!(
-                            "sykli hook {HOOK}: refusing to push {short} to {}: {refusal}",
-                            update.remote_ref
+                            "sykli hook {HOOK}: the landing workflow of {} at {} cannot be read \
+                             ({error}), so this push is taken to change it",
+                            update.remote_ref,
+                            short_id(&update.remote_sha)
                         );
-                        return ExitCode::from(REFUSED);
                     }
-                    Err(error) => {
-                        eprintln!("sykli hook {HOOK}: cannot judge the review of {short}: {error}");
-                        return ExitCode::from(CANNOT_EVALUATE);
+                    let landing = Landing {
+                        pushed: judged.ok().and_then(|judged| judged.contract.land.as_ref()),
+                        base: match &base_land {
+                            None => crate::land::Base::Same,
+                            Some(Ok(land)) => crate::land::Base::Declared(land.as_ref()),
+                            Some(Err(_)) => crate::land::Base::Unknown,
+                        },
+                        contract: &contract,
+                    };
+                    match landed(
+                        repository,
+                        update,
+                        &tree,
+                        &answers,
+                        remote,
+                        branch_named,
+                        &landing,
+                    ) {
+                        Ok(Ok(said)) => {
+                            for said in said {
+                                eprintln!("sykli hook {HOOK}: {said}");
+                            }
+                        }
+                        Ok(Err(missing)) => {
+                            for refusal in missing {
+                                eprintln!(
+                                    "sykli hook {HOOK}: refusing to push {short} to {}: {refusal}",
+                                    update.remote_ref
+                                );
+                            }
+                            return ExitCode::from(REFUSED);
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "sykli hook {HOOK}: cannot judge the review or approval of {short}: {error}"
+                            );
+                            return ExitCode::from(CANNOT_EVALUATE);
+                        }
                     }
                 }
                 accepted.push(Accepted {
