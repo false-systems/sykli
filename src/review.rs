@@ -187,11 +187,17 @@ pub(crate) struct Installed {
 /// Where no reviewer may be: a program there was put there for the
 /// occasion, by the change or by whoever asks for the review, not
 /// installed. The repository under review is every worktree of the clone
-/// and its git directory; the temporary directories are the system's
+/// and its git directory, and any checkout whose `.git` leads to that
+/// directory (`clone`: a main checkout whose git directory is separate is
+/// recorded nowhere git keeps); the temporary directories are the system's
 /// (`TMPDIR`, `/tmp`, `/var/tmp`, and macOS's `/var/folders`), each also as
 /// it resolves.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Forbidden(Vec<(PathBuf, &'static str)>);
+pub(crate) struct Forbidden {
+    places: Vec<(PathBuf, &'static str)>,
+    /// The clone's common git directory, resolved.
+    clone: Option<PathBuf>,
+}
 
 pub(crate) const REPOSITORY: &str = "the repository under review";
 pub(crate) const TEMPORARY: &str = "a temporary directory";
@@ -210,7 +216,19 @@ impl Forbidden {
             }
             all.push((place, what));
         }
-        Forbidden(all)
+        Forbidden {
+            places: all,
+            clone: None,
+        }
+    }
+
+    /// Also every checkout of the clone whose common git directory is
+    /// `common`, wherever it is.
+    pub(crate) fn with_clone(self, common: &Path) -> Self {
+        Forbidden {
+            clone: Some(fs::canonicalize(common).unwrap_or_else(|_| common.to_path_buf())),
+            ..self
+        }
     }
 
     /// The places of `repository` and of this machine. Read from the file
@@ -259,16 +277,54 @@ impl Forbidden {
                 .filter(|place| place.is_absolute())
                 .map(|place| (place, TEMPORARY)),
         );
-        Forbidden::new(places)
+        Forbidden::new(places).with_clone(common)
     }
 
     /// Which forbidden place holds `path`, if one does.
     pub(crate) fn holding(&self, path: &Path) -> Option<&'static str> {
-        self.0
+        if self
+            .clone
+            .as_deref()
+            .is_some_and(|common| in_checkout_of(path, common))
+        {
+            return Some(REPOSITORY);
+        }
+        self.places
             .iter()
             .find(|(place, _)| path.starts_with(place))
             .map(|(_, what)| *what)
     }
+}
+
+/// Whether `path` is in the clone whose common git directory is `common`
+/// (resolved): in that directory, or in a checkout whose nearest `.git`
+/// leads to it (the directory itself, or a `gitdir:` file naming it or one
+/// of its worktree entries). Read from the file system; no git runs.
+fn in_checkout_of(path: &Path, common: &Path) -> bool {
+    if path.starts_with(common) {
+        return true;
+    }
+    for dir in path.ancestors().skip(1) {
+        let dot = dir.join(".git");
+        let Ok(meta) = fs::symlink_metadata(&dot) else {
+            continue;
+        };
+        let leads_to = if meta.is_file() {
+            fs::read_to_string(&dot).ok().and_then(|text| {
+                text.lines()
+                    .next()
+                    .and_then(|line| line.strip_prefix("gitdir:"))
+                    .map(|target| dir.join(target.trim()))
+            })
+        } else {
+            Some(dot)
+        };
+        // The nearest repository decides: one nested in another is its own.
+        return leads_to
+            .and_then(|target| fs::canonicalize(target).ok())
+            .is_some_and(|target| target.starts_with(common));
+    }
+    false
 }
 
 /// What the reviewer's reply says. The verdict is its one line `REVIEW
@@ -2308,6 +2364,67 @@ pub(crate) mod tests {
         }
         assert_eq!(installed(&path(&[]), &forbidden).unwrap(), Found::default());
         assert_eq!(reviewers(Found::default()).unwrap(), []);
+    }
+
+    /// A main checkout whose git directory is elsewhere (`git init
+    /// --separate-git-dir`) is recorded nowhere git keeps: from a linked
+    /// worktree it is found by where a program is, a checkout whose `.git`
+    /// leads to this clone.
+    #[test]
+    fn a_main_checkout_with_a_separate_git_directory_is_the_repository_too() {
+        let base = Fixture::new("review-separate");
+        fs::create_dir_all(&*base).unwrap();
+        let base = fs::canonicalize(&*base).unwrap();
+        let store = base.join("store.git");
+        let main = base.join("main");
+        run_git(
+            &base,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                "--separate-git-dir",
+                store.to_str().unwrap(),
+                main.to_str().unwrap(),
+            ],
+        );
+        identify(&main);
+        run_git(&main, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+        let linked = base.join("linked");
+        run_git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "linked",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let forbidden = Forbidden::of(&repo::Repository::at(linked.clone(), store.clone()));
+        fs::create_dir_all(main.join("bin")).unwrap();
+        fs::write(main.join("bin/codex"), "#!/bin/sh\n").unwrap();
+        for inside in [
+            main.join("bin/codex"),
+            linked.join("bin/codex"),
+            store.join("codex"),
+        ] {
+            assert_eq!(
+                forbidden.holding(&inside),
+                Some(REPOSITORY),
+                "{}",
+                inside.display()
+            );
+        }
+        // Another repository's checkout beside it is not this one.
+        let other = base.join("other");
+        fs::create_dir_all(other.join("bin")).unwrap();
+        run_git(&other, &["init", "-q"]);
+        let outside = Forbidden::new(vec![(linked.clone(), REPOSITORY)]).with_clone(&store);
+        assert_eq!(outside.holding(&other.join("bin/codex")), None);
+        assert_eq!(outside.holding(&main.join("bin/codex")), Some(REPOSITORY));
     }
 
     #[test]

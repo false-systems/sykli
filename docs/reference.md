@@ -995,7 +995,9 @@ own with reading tools only, and hands it the commit messages and the diff.
 Each is the file the first `PATH` entry that has it leads to, every symbolic
 link resolved, and that file is what starts. One in a temporary directory
 (`$TMPDIR`, `/tmp`, `/var/tmp`, `/var/folders`) or inside the repository under
-review (any worktree of the clone, or its git directory) was put there for
+review (any worktree of the clone, its git directory, or any checkout whose
+`.git` leads to that directory, such as a main checkout whose git directory
+is separate) was put there for
 the occasion, not installed: it is never started, `review: not a reviewer:`
 on stderr says why, and the other agent reviews if it is installed; with none
 left, no review happens (exit 2). The note records the reviewer's evidence, the file's canonical
