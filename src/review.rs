@@ -2103,7 +2103,7 @@ pub(crate) mod tests {
         let forbidden = Forbidden::new(vec![(planted.to_path_buf(), TEMPORARY)]);
         let program = |dir: &Path, name: &str, mode: u32| {
             fs::create_dir_all(dir).unwrap();
-            fs::write(dir.join(name), "#!/bin/sh\necho REVIEW: fine\n").unwrap();
+            fs::write(dir.join(name), "#!/bin/sh\nexit 0\n").unwrap();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
