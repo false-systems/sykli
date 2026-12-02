@@ -72,13 +72,39 @@ pub fn describe(package: &Path) -> Build {
     let Some(commit) = git(package, &["rev-parse", "--short", "HEAD"]) else {
         return unknown();
     };
-    let mut status = vec!["status", "--porcelain", "--"];
+    // Settings that would hide a change are overridden: untracked files
+    // shown (an untracked module is compiled in), no file system monitor or
+    // untracked cache to trust, submodules not ignored.
+    let mut status = vec![
+        "-c",
+        "status.showUntrackedFiles=normal",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+        "--",
+    ];
     status.extend(CODE);
+    // Files git is told not to look at (assume-unchanged, a lowercase tag;
+    // skip-worktree, `S`) may hold anything.
+    let mut listed = vec!["ls-files", "-v", "--"];
+    listed.extend(CODE);
+    let hidden = git(package, &listed).map(|files| {
+        files.lines().any(|line| {
+            line.chars()
+                .next()
+                .is_some_and(|tag| tag.is_ascii_lowercase() || tag == 'S')
+        })
+    });
     // A status git could not give is not a clean one.
-    let commit = match git(package, &status) {
-        Some(changes) if changes.is_empty() => commit,
-        Some(_) => format!("{commit}, dirty"),
-        None => format!("{commit}, maybe dirty"),
+    let commit = match (git(package, &status), hidden) {
+        (Some(changes), _) if !changes.is_empty() => format!("{commit}, dirty"),
+        (Some(_), Some(false)) => commit,
+        _ => format!("{commit}, maybe dirty"),
     };
     // HEAD moves: HEAD itself, the branch it names, where refs are kept when
     // the branch's own file is not (packed-refs, a reftable), and HEAD's

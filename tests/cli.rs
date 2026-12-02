@@ -125,6 +125,28 @@ fn a_build_names_only_its_own_repositorys_commit() {
     // A file outside the code changes nothing; the code does.
     fs::write(package.join("notes.txt"), "x\n").unwrap();
     assert_eq!(build_script::describe(&package).commit, head);
+    // An untracked module is code too, whatever the repository's settings
+    // would hide.
+    git(&package, &["config", "status.showUntrackedFiles", "no"]);
+    fs::write(package.join("src/new.rs"), "pub fn f() {}\n").unwrap();
+    assert_eq!(
+        build_script::describe(&package).commit,
+        format!("{head}, dirty")
+    );
+    fs::remove_file(package.join("src/new.rs")).unwrap();
+    assert_eq!(build_script::describe(&package).commit, head);
+    // A file git is told not to look at (skip-worktree, assume-unchanged)
+    // may hold anything: never said to be clean.
+    git(&package, &["update-index", "--skip-worktree", "src/lib.rs"]);
+    fs::write(package.join("src/lib.rs"), "// hidden edit\n").unwrap();
+    assert_eq!(
+        build_script::describe(&package).commit,
+        format!("{head}, maybe dirty")
+    );
+    git(
+        &package,
+        &["update-index", "--no-skip-worktree", "src/lib.rs"],
+    );
     fs::write(package.join("src/lib.rs"), "// edited\n").unwrap();
     assert_eq!(
         build_script::describe(&package).commit,
