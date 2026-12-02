@@ -39,6 +39,7 @@ exit "${FAKE_EXIT:-0}"
 
 const RECEIPTS: &str = "refs/notes/sykli/receipt";
 const REVIEWS: &str = "refs/notes/sykli/review";
+const APPROVALS: &str = "refs/notes/sykli/approval";
 
 /// A bare `origin.git` whose `main` holds the contract and a passing
 /// `file.txt`, and a clone of it on branch `work` with one commit more, which
@@ -1336,6 +1337,41 @@ fn status_shows_what_is_cooking_on_each_branch() {
         said.lines().next().unwrap().contains("origin/main"),
         "{said}"
     );
+    world.done();
+}
+
+/// `sykli approve` is refused where sykli can tell it is not a person at a
+/// terminal, as `review --overrule` is, and records nothing.
+#[test]
+fn only_a_person_at_a_terminal_approves() {
+    let world = World::new("approve-refused", "ok two\n");
+    let out = world.sykli(&["approve", "read it"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("only a person approves a change"), "{said}");
+    assert!(said.contains("nothing was recorded"), "{said}");
+    let out = world.sykli(&["approve", "  "], &[]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("the reason, in words"),
+        "{out:?}"
+    );
+    assert_eq!(
+        git(&world.work, &["notes", "--ref", APPROVALS, "list"]),
+        "",
+        "nothing is recorded"
+    );
+    let out = world.sykli(&["approve", "--help"], &[]);
+    exit(&out, 0);
+    let help = text(&out.stdout);
+    for word in [
+        "--remote",
+        "--branch",
+        "Exit codes:",
+        "refs/notes/sykli/approval",
+    ] {
+        assert!(help.contains(word), "approve --help: {help}");
+    }
     world.done();
 }
 

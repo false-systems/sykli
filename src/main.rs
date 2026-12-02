@@ -558,6 +558,41 @@ enum Command {
         #[arg(long, value_name = "WHY")]
         overrule: Option<String>,
     },
+    /// Record a person's approval of the commit checked out, for a change the contract's
+    /// land.person says waits for one
+    #[cfg(unix)]
+    #[command(after_help = "Exit codes:\n  \
+        0  recorded\n  \
+        2  nothing was recorded: not a person at a terminal (as sykli can tell), no reason,\n     \
+           uncommitted or untracked files, git names no user.name, an unknown default branch,\n     \
+           or the commit is already in it\n\n\
+        A contract's land.person lists path patterns whose change waits for a person, and a\n\
+        change to land itself always does. The pre-push hook then lets a push to the default\n\
+        branch through only with an approval of the pushed commit's tree against exactly the\n\
+        tip it replaces, beside the proof and the review the contract asks for: an approval\n\
+        never replaces either, and a blocking review still needs `sykli review --overrule`.\n\n\
+        The approval is of HEAD's tree, against the merge base with refs/remotes/REMOTE/BRANCH\n\
+        (BRANCH as `sykli review` finds it, or --branch); nothing is fetched. It is kept as a\n\
+        git note on the tree under refs/notes/sykli/approval (JSON, sykli-approval.v1: tree,\n\
+        head, base, why, by as git's user.name <user.email>, at in seconds), replacing one\n\
+        kept there, and the hook shares it with the remote with the review and the receipt.\n\
+        A new commit is a new tree and needs a new approval, and so does the same tree on\n\
+        another tip.\n\n\
+        Refused, as `review --overrule` is, to the agent sessions sykli recognises: an agent\n\
+        session's or `toimija run`'s marker in the environment, an agent CLI (claude, codex,\n\
+        pi, opencode, gemini, cursor-agent) or `toimija run` among the processes above this\n\
+        one, or stdin or stderr not a terminal. That is not proof of a person: a process\n\
+        running as you can get past it, and write the note itself.")]
+    Approve {
+        /// Why the change may land, in words
+        why: String,
+        /// The remote whose default branch the change is against
+        #[arg(long, default_value = "origin", value_name = "NAME")]
+        remote: String,
+        /// Approve against this branch of the remote instead of its default branch
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2445,6 +2480,12 @@ fn main() -> ExitCode {
             branch,
             overrule,
         } => review::command(&remote, branch.as_deref(), overrule.as_deref()),
+        #[cfg(unix)]
+        Command::Approve {
+            why,
+            remote,
+            branch,
+        } => land::command(&remote, branch.as_deref(), &why),
         Command::Plan {
             contract,
             changed,

@@ -13,6 +13,10 @@
 //! as are an empty pattern, a leading or trailing `/`, an empty, `.` or `..`
 //! segment, and `**` inside a segment.
 
+#[cfg(unix)]
+use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::path::Path;
 use sykli::{Land, Review};
 
 /// One `land.person` pattern, read by `pattern`.
@@ -201,6 +205,179 @@ pub(crate) fn needs(
     };
     let person = (workflow || !paths.is_empty()).then_some(Waits { paths, workflow });
     Ok(Needs { review, person })
+}
+
+/// Where a person's approvals are kept: one note per tree, beside reviews
+/// and receipts, and shared by the pre-push hook the same way.
+#[cfg(unix)]
+pub(crate) const NOTES: &str = "refs/notes/sykli/approval";
+#[cfg(unix)]
+const SCHEMA: &str = "sykli-approval.v1";
+
+/// `sykli-approval.v1`: a person's word that one tree may land on one base.
+/// `by` is who git names as the user where it was given (`Name <email>`):
+/// a record, not proof of a person.
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Approval {
+    pub(crate) schema: String,
+    pub(crate) tree: String,
+    pub(crate) head: String,
+    pub(crate) base: String,
+    pub(crate) why: String,
+    pub(crate) by: String,
+    pub(crate) at: u64,
+}
+
+/// What the note kept for a tree says to a push onto `tip`.
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kept {
+    /// No note.
+    None,
+    /// Approved against exactly the tip.
+    Approved(Approval),
+    /// Approved, against another base: the same tree on another base is
+    /// another change.
+    Elsewhere(Approval),
+    /// A note that is not an approval of this tree, and why.
+    Unreadable(String),
+}
+
+/// Judge the approval note kept for `tree` (its bytes, if any) for a push
+/// that replaces `tip`.
+#[cfg(unix)]
+pub(crate) fn kept(note: Option<&[u8]>, tree: &str, tip: &str) -> Kept {
+    let Some(bytes) = note else {
+        return Kept::None;
+    };
+    let approval: Approval = match serde_json::from_slice(bytes) {
+        Ok(approval) => approval,
+        Err(error) => {
+            return Kept::Unreadable(format!(
+                "the note on {tree} in {NOTES} is not an approval: {error}"
+            ));
+        }
+    };
+    if approval.schema != SCHEMA {
+        return Kept::Unreadable(format!(
+            "the approval of {tree} has schema `{}`, not {SCHEMA}",
+            approval.schema
+        ));
+    }
+    if approval.tree != tree {
+        return Kept::Unreadable(format!(
+            "the approval kept on {tree} is of another tree, {}",
+            approval.tree
+        ));
+    }
+    if approval.why.trim().is_empty() {
+        return Kept::Unreadable(format!("the approval of {tree} gives no reason"));
+    }
+    if approval.by.trim().is_empty() {
+        return Kept::Unreadable(format!("the approval of {tree} was given by no one"));
+    }
+    if approval.base != tip {
+        return Kept::Elsewhere(approval);
+    }
+    Kept::Approved(approval)
+}
+
+/// `sykli approve WHY [--remote NAME] [--branch NAME]`: a person's word
+/// that the commit checked out may land on the remote's default branch, as
+/// it stands now. Exit 0 when recorded, 2 when nothing was.
+#[cfg(unix)]
+pub(crate) fn command(remote: &str, branch: Option<&str>, why: &str) -> std::process::ExitCode {
+    use crate::{repo, review};
+    use std::io::IsTerminal;
+    let outcome = repo::repository()
+        .map_err(|_| "not inside a git repository".to_string())
+        .and_then(|repository| {
+            if why.trim().is_empty() {
+                return Err("approve takes the reason, in words".to_string());
+            }
+            review::person_at_terminal_to(
+                "approves a change",
+                &|name| std::env::var_os(name).is_some(),
+                review::processes_above(std::process::id())
+                    .and_then(|processes| review::agent_among(&processes, std::process::id())),
+                std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+            )?;
+            let root = repository.root.as_path();
+            let branch = review::default_branch(root, remote, branch)?;
+            let approval = approve(root, &format!("refs/remotes/{remote}/{branch}"), why)?;
+            println!(
+                "approved: tree {} (commit {}) against {remote}/{branch} ({}) by {}: {}",
+                short(&approval.tree),
+                short(&approval.head),
+                short(&approval.base),
+                approval.by,
+                approval.why
+            );
+            eprintln!(
+                "approve: next: git push {remote} HEAD:{branch} (an approval never replaces the \
+                 proof or a review the contract asks for)"
+            );
+            Ok(())
+        });
+    match outcome {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("approve: nothing was recorded: {error}");
+            std::process::ExitCode::from(2)
+        }
+    }
+}
+
+/// The first twelve characters of an object id, for messages.
+#[cfg(unix)]
+pub(crate) fn short(id: &str) -> &str {
+    &id[..id.len().min(12)]
+}
+
+/// Record a person's approval of the commit checked out at `root`, against
+/// its merge base with `base_ref`. The caller has made the person check.
+#[cfg(unix)]
+pub(crate) fn approve(root: &Path, base_ref: &str, why: &str) -> Result<Approval, String> {
+    use crate::review::{git, now, uncommitted, write_note};
+    if uncommitted(root)? {
+        return Err(
+            "uncommitted or untracked files here: an approval is of a commit, so commit first"
+                .into(),
+        );
+    }
+    let name = git(root, &["config", "user.name"])
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .ok_or(
+            "an approval records who gave it, and git names no user here: set user.name \
+             (git config user.name), then approve",
+        )?;
+    let by = match git(root, &["config", "user.email"]) {
+        Ok(email) if !email.trim().is_empty() => format!("{name} <{email}>"),
+        _ => name,
+    };
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    let tree = git(root, &["rev-parse", "HEAD^{tree}"])?;
+    let base = git(root, &["merge-base", base_ref, "HEAD"])
+        .map_err(|error| format!("no common ancestor with {base_ref} ({error}): fetch it first"))?;
+    if base == head {
+        return Err(format!(
+            "nothing to approve: this commit is already in {base_ref}"
+        ));
+    }
+    let approval = Approval {
+        schema: SCHEMA.to_string(),
+        tree,
+        head,
+        base,
+        why: why.to_string(),
+        by,
+        at: now(),
+    };
+    let text = serde_json::to_string_pretty(&approval).map_err(|error| error.to_string())? + "\n";
+    write_note(root, NOTES, &approval.tree, text.as_bytes())?;
+    Ok(approval)
 }
 
 #[cfg(test)]
@@ -421,5 +598,155 @@ mod tests {
         let person = land(Review::Required, &["AGENTS.md"]);
         let error = needs(Some(&person), Base::Same, || Err("no diff".to_string())).unwrap_err();
         assert_eq!(error, "no diff");
+    }
+
+    #[cfg(unix)]
+    mod approvals {
+        use super::super::*;
+        use crate::review::tests::{branch_repo, run_git};
+
+        const TREE: &str = "1111111111111111111111111111111111111111";
+        const TIP: &str = "2222222222222222222222222222222222222222";
+
+        fn note(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+            let mut value = serde_json::json!({
+                "schema": "sykli-approval.v1", "tree": TREE,
+                "head": "3333333333333333333333333333333333333333", "base": TIP,
+                "why": "the person read it", "by": "Widget Test <widget@example.invalid>",
+                "at": 1,
+            });
+            edit(&mut value);
+            value.to_string().into_bytes()
+        }
+
+        #[test]
+        fn an_approval_counts_only_for_its_tree_against_exactly_the_tip() {
+            assert_eq!(kept(None, TREE, TIP), Kept::None);
+            let good = note(|_| {});
+            let Kept::Approved(approval) = kept(Some(&good), TREE, TIP) else {
+                panic!("{:?}", kept(Some(&good), TREE, TIP));
+            };
+            assert_eq!(approval.why, "the person read it");
+            let elsewhere = note(|value| value["base"] = "4444".into());
+            assert!(matches!(
+                kept(Some(&elsewhere), TREE, TIP),
+                Kept::Elsewhere(_)
+            ));
+            for (label, bytes, said) in [
+                ("not JSON", b"approved".to_vec(), "not an approval"),
+                (
+                    "another schema",
+                    note(|value| value["schema"] = "sykli-review.v1".into()),
+                    "schema",
+                ),
+                (
+                    "another tree",
+                    note(|value| value["tree"] = "5555".into()),
+                    "another tree",
+                ),
+                (
+                    "no reason",
+                    note(|value| value["why"] = " ".into()),
+                    "no reason",
+                ),
+                ("no one", note(|value| value["by"] = "".into()), "no one"),
+                (
+                    "a field missing",
+                    note(|value| {
+                        value.as_object_mut().unwrap().remove("base");
+                    }),
+                    "not an approval",
+                ),
+            ] {
+                match kept(Some(&bytes), TREE, TIP) {
+                    Kept::Unreadable(why) => assert!(why.contains(said), "{label}: {why}"),
+                    other => panic!("{label}: {other:?}"),
+                }
+            }
+        }
+
+        #[test]
+        fn approve_keeps_a_note_on_the_tree_with_every_field() {
+            let root = branch_repo("approve-note");
+            let record = approve(&root, "refs/remotes/origin/main", "read it, fine").unwrap();
+            let git = |args: &[&str]| crate::review::git(&root, args).unwrap();
+            let tree = git(&["rev-parse", "HEAD^{tree}"]);
+            let note = git(&["notes", "--ref", NOTES, "show", &tree]);
+            let note: serde_json::Value = serde_json::from_str(&note).unwrap();
+            assert_eq!(note["schema"], "sykli-approval.v1");
+            assert_eq!(note["tree"], tree.as_str());
+            assert_eq!(note["head"], git(&["rev-parse", "HEAD"]).as_str());
+            assert_eq!(
+                note["base"],
+                git(&["rev-parse", "refs/remotes/origin/main"]).as_str()
+            );
+            assert_eq!(note["why"], "read it, fine");
+            assert_eq!(note["by"], "Widget Test <widget@example.invalid>");
+            assert!(note["at"].as_u64().unwrap() > 0);
+            assert_eq!(serde_json::to_value(&record).unwrap(), note);
+            assert_eq!(
+                kept(
+                    Some(note.to_string().as_bytes()),
+                    &tree,
+                    &git(&["rev-parse", "refs/remotes/origin/main"])
+                ),
+                Kept::Approved(record)
+            );
+        }
+
+        #[test]
+        fn approve_refuses_what_is_not_a_commit_to_approve() {
+            let root = branch_repo("approve-refusals");
+            std::fs::write(root.join("new.txt"), "edited\n").unwrap();
+            let error = approve(&root, "refs/remotes/origin/main", "why").unwrap_err();
+            assert!(error.contains("commit first"), "{error}");
+            run_git(&root, &["checkout", "--quiet", "--", "new.txt"]);
+            // Empty, so the person's own settings cannot name one.
+            run_git(&root, &["config", "user.name", ""]);
+            let error = approve(&root, "refs/remotes/origin/main", "why").unwrap_err();
+            assert!(error.contains("user.name"), "{error}");
+            run_git(&root, &["config", "user.name", "Widget Test"]);
+            run_git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            let error = approve(&root, "refs/remotes/origin/main", "why").unwrap_err();
+            assert!(error.contains("nothing to approve"), "{error}");
+            let error = approve(&root, "refs/remotes/origin/gone", "why").unwrap_err();
+            assert!(error.contains("fetch it first"), "{error}");
+        }
+
+        #[test]
+        fn only_a_person_approves() {
+            let error = crate::review::person_at_terminal_to(
+                "approves a change",
+                &|name| name == "CLAUDECODE",
+                Ok(None),
+                true,
+            )
+            .unwrap_err();
+            assert!(error.contains("only a person approves a change"), "{error}");
+            assert!(error.contains("CLAUDECODE"), "{error}");
+            let above = Ok(Some("codex (pid 7)".to_string()));
+            let error =
+                crate::review::person_at_terminal_to("approves a change", &|_| false, above, true)
+                    .unwrap_err();
+            assert!(error.contains("codex (pid 7)"), "{error}");
+            assert!(
+                crate::review::person_at_terminal_to(
+                    "approves a change",
+                    &|_| false,
+                    Ok(None),
+                    false
+                )
+                .is_err()
+            );
+            assert!(
+                crate::review::person_at_terminal_to(
+                    "approves a change",
+                    &|_| false,
+                    Ok(None),
+                    true
+                )
+                .is_ok()
+            );
+        }
     }
 }
