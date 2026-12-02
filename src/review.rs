@@ -663,9 +663,10 @@ pub(crate) fn overrule(
     Ok(record)
 }
 
-/// What an agent session sets in its environment. None of them reaches the
-/// reviewer, and none may be set where a review is overruled.
-const AGENT_MARKERS: [&str; 10] = [
+/// What an agent session sets in its environment, and what `toimija run`
+/// sets for the agent it starts. None of them reaches the reviewer, and
+/// none may be set where a review is overruled.
+const AGENT_MARKERS: [&str; 13] = [
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_CODE_SESSION_ID",
@@ -676,19 +677,231 @@ const AGENT_MARKERS: [&str; 10] = [
     "OPENCODE",
     "OPENCODE_SESSION_ID",
     "AI_AGENT",
+    "TOIMIJA_SESSION",
+    "TOIMIJA_RUN",
+    "TOIMIJA_RUN_ID",
 ];
 
-/// Only a person at a terminal overrules: an agent session is refused.
-pub(crate) fn person_at_terminal(env: &dyn Fn(&str) -> bool, terminal: bool) -> Result<(), String> {
+/// Agent CLIs, by the name their process goes by (`ps -o comm`, the first
+/// word of its command line, or the script an interpreter runs). `toimija
+/// run`, which starts agents, is recognised by its first argument.
+const AGENT_PROGRAMS: [&str; 6] = [
+    "claude",
+    "codex",
+    "pi",
+    "opencode",
+    "gemini",
+    "cursor-agent",
+];
+
+/// Programs that run an agent CLI written as a script, named by the script.
+const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
+
+/// Overruling is refused to the agent sessions sykli can recognise: one
+/// whose marker is in the environment (`AGENT_MARKERS`), one with an agent
+/// CLI or `toimija run` among the processes that started this one
+/// (`agent_above`: what `agent_among` found, or why the processes could not
+/// be read), and anything not at a terminal. It is not proof of a person:
+/// a process can unset the markers, start this one detached from its own
+/// ancestry, and give it a terminal.
+pub(crate) fn person_at_terminal(
+    env: &dyn Fn(&str) -> bool,
+    agent_above: Result<Option<String>, String>,
+    terminal: bool,
+) -> Result<(), String> {
     if let Some(marker) = AGENT_MARKERS.iter().find(|name| env(name)) {
         return Err(format!(
             "only a person overrules a review: this is an agent session ({marker} is set)"
         ));
     }
+    match agent_above {
+        Ok(None) => {}
+        Ok(Some(agent)) => {
+            return Err(format!(
+                "only a person overrules a review: this was started by an agent session \
+                 ({agent} is among the processes above this one)"
+            ));
+        }
+        Err(error) => {
+            return Err(format!(
+                "only a person overrules a review: the processes above this one cannot be \
+                 read, so an agent among them cannot be ruled out ({error})"
+            ));
+        }
+    }
     if !terminal {
         return Err("only a person overrules a review: run this at a terminal".into());
     }
     Ok(())
+}
+
+/// One process, as the overrule check reads it: its id, its parent's, the
+/// name the system gives it, and its command line, word by word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Process {
+    pub(crate) pid: u32,
+    pub(crate) ppid: u32,
+    pub(crate) name: String,
+    pub(crate) args: Vec<String>,
+}
+
+/// The first process from `start` up through its parents that is an agent
+/// CLI or `toimija run`, as `NAME (pid N)`, or None when none is. The walk
+/// ends at a process that is its own parent, or whose parent is 0 or 1 (the
+/// system's). A process missing from `processes` on the way is an error:
+/// what started it cannot be judged.
+pub(crate) fn agent_among(processes: &[Process], start: u32) -> Result<Option<String>, String> {
+    let mut at = start;
+    let mut seen = BTreeSet::new();
+    loop {
+        let process = processes
+            .iter()
+            .find(|process| process.pid == at)
+            .ok_or_else(|| format!("process {at} is not in the list of processes"))?;
+        if let Some(agent) = agent_named(process) {
+            return Ok(Some(format!("{agent} (pid {})", process.pid)));
+        }
+        if !seen.insert(at) || process.ppid == at || process.ppid <= 1 {
+            return Ok(None);
+        }
+        at = process.ppid;
+    }
+}
+
+/// Which agent CLI, or `toimija run`, a process is, if it is one.
+fn agent_named(process: &Process) -> Option<&'static str> {
+    let base = |word: &str| -> String {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        name.trim_start_matches('-').to_string()
+    };
+    let agent = |name: &str| AGENT_PROGRAMS.iter().copied().find(|agent| *agent == name);
+    let names = [
+        Some(base(&process.name)),
+        process.args.first().map(|word| base(word)),
+    ];
+    for name in names.iter().flatten() {
+        if let Some(found) = agent(name) {
+            return Some(found);
+        }
+        // `toimija run`, with any global option before it (`-v`,
+        // `--log-format json`). Its other commands start no process that
+        // could ask for an overrule.
+        if name == "toimija" && process.args.iter().skip(1).any(|arg| arg == "run") {
+            return Some("toimija run");
+        }
+        if INTERPRETERS.contains(&name.as_str()) {
+            // `bun run SCRIPT`, `deno run SCRIPT`: the script follows `run`.
+            let script = process
+                .args
+                .iter()
+                .skip(1)
+                .find(|arg| !arg.starts_with('-') && *arg != "run")
+                .map(|arg| base(arg))
+                .unwrap_or_default();
+            let stem = [".js", ".mjs", ".cjs", ".ts"]
+                .iter()
+                .find_map(|extension| script.strip_suffix(extension))
+                .unwrap_or(&script);
+            if let Some(found) = agent(stem) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The processes from `start` up to the system's, as the system lists them:
+/// on Linux from `/proc`, elsewhere from `/bin/ps` (by its path: a `ps` on
+/// PATH could leave itself out).
+#[cfg(target_os = "linux")]
+pub(crate) fn processes_above(start: u32) -> Result<Vec<Process>, String> {
+    let mut found = Vec::new();
+    let mut at = start;
+    while at > 1 && !found.iter().any(|process: &Process| process.pid == at) {
+        let stat = fs::read_to_string(format!("/proc/{at}/stat"))
+            .map_err(|error| format!("/proc/{at}/stat: {error}"))?;
+        // `PID (NAME) STATE PPID ...`, where NAME may hold spaces and `)`.
+        let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
+            return Err(format!("/proc/{at}/stat is not a process's: {stat:?}"));
+        };
+        let name = stat[open + 1..close].to_string();
+        let ppid = stat[close + 1..]
+            .split_whitespace()
+            .nth(1)
+            .and_then(|ppid| ppid.parse().ok())
+            .ok_or_else(|| format!("/proc/{at}/stat names no parent: {stat:?}"))?;
+        let args = fs::read(format!("/proc/{at}/cmdline"))
+            .map(|line| {
+                line.split(|byte| *byte == 0)
+                    .filter(|word| !word.is_empty())
+                    .map(|word| String::from_utf8_lossy(word).into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.push(Process {
+            pid: at,
+            ppid,
+            name,
+            args,
+        });
+        at = ppid;
+    }
+    Ok(found)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(crate) fn processes_above(_start: u32) -> Result<Vec<Process>, String> {
+    let ps = |columns: &str| -> Result<String, String> {
+        let output = Command::new("/bin/ps")
+            .args(["-A", "-o", columns])
+            .env("LC_ALL", "C")
+            .output()
+            .map_err(|error| format!("/bin/ps: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "/bin/ps: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    // The name is the rest of its line, so it may hold spaces; the command
+    // line is read separately, word by word.
+    let mut found = Vec::new();
+    for line in ps("pid=,ppid=,comm=")?.lines() {
+        let mut fields = line.trim_start().splitn(2, char::is_whitespace);
+        let pid = fields.next().and_then(|pid| pid.parse().ok());
+        let mut rest = fields
+            .next()
+            .unwrap_or("")
+            .trim_start()
+            .splitn(2, char::is_whitespace);
+        let ppid = rest.next().and_then(|ppid| ppid.parse().ok());
+        let (Some(pid), Some(ppid)) = (pid, ppid) else {
+            continue;
+        };
+        found.push(Process {
+            pid,
+            ppid,
+            name: rest.next().unwrap_or("").trim().to_string(),
+            args: Vec::new(),
+        });
+    }
+    for line in ps("pid=,args=")?.lines() {
+        let mut words = line.split_whitespace();
+        let Some(pid) = words.next().and_then(|pid| pid.parse::<u32>().ok()) else {
+            continue;
+        };
+        if let Some(process) = found.iter_mut().find(|process| process.pid == pid) {
+            process.args = words.map(str::to_string).collect();
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn processes_above(_start: u32) -> Result<Vec<Process>, String> {
+    Err("processes are read on Linux and macOS only".into())
 }
 
 pub(crate) fn summary(record: &Record) -> String {
@@ -1253,6 +1466,8 @@ pub(crate) fn command(remote: &str, branch: Option<&str>, overrule_why: Option<&
                 }
                 Some(why) => person_at_terminal(
                     &|name| std::env::var_os(name).is_some(),
+                    processes_above(std::process::id())
+                        .and_then(|processes| agent_among(&processes, std::process::id())),
                     std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
                 )
                 .and_then(|()| overrule(root, &base_ref, why, &Forbidden::of(repository)))
@@ -1411,11 +1626,186 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_toimija_session_cannot_overrule_with_the_agents_own_markers_unset() {
+        for marker in ["TOIMIJA_SESSION", "TOIMIJA_RUN", "TOIMIJA_RUN_ID"] {
+            let error = person_at_terminal(&|name| name == marker, Ok(None), true).unwrap_err();
+            assert!(error.contains(marker), "{error}");
+        }
+    }
+
+    #[test]
     fn an_agent_or_a_pipe_cannot_overrule() {
-        let error = person_at_terminal(&|name| name == "CLAUDECODE", true).unwrap_err();
+        let error = person_at_terminal(&|name| name == "CLAUDECODE", Ok(None), true).unwrap_err();
         assert!(error.contains("CLAUDECODE"), "{error}");
-        assert!(person_at_terminal(&|_| false, false).is_err());
-        assert!(person_at_terminal(&|_| false, true).is_ok());
+        assert!(person_at_terminal(&|_| false, Ok(None), false).is_err());
+        assert!(person_at_terminal(&|_| false, Ok(None), true).is_ok());
+    }
+
+    /// The audit's way past the markers: unset them, and give the command a
+    /// terminal (`script`). The agent is still among the processes above.
+    #[test]
+    fn an_agent_above_this_process_cannot_overrule_with_its_markers_unset() {
+        let above = Ok(Some("claude (pid 58209)".to_string()));
+        let error = person_at_terminal(&|_| false, above, true).unwrap_err();
+        assert!(error.contains("claude (pid 58209)"), "{error}");
+        assert!(error.contains("only a person overrules"), "{error}");
+        // Unreadable is not "no agent".
+        let error = person_at_terminal(&|_| false, Err("no /bin/ps".into()), true).unwrap_err();
+        assert!(error.contains("cannot be read"), "{error}");
+        assert!(error.contains("no /bin/ps"), "{error}");
+    }
+
+    fn process(pid: u32, ppid: u32, name: &str, args: &str) -> Process {
+        Process {
+            pid,
+            ppid,
+            name: name.into(),
+            args: args.split_whitespace().map(str::to_string).collect(),
+        }
+    }
+
+    #[test]
+    fn the_agents_and_launchers_above_a_process_are_found() {
+        // As macOS listed a real session: sykli under a shell under claude
+        // under `toimija run claude`, in a terminal.
+        let session = [
+            process(90, 85, "sykli", "sykli review --overrule ok"),
+            process(
+                85,
+                70,
+                "/usr/bin/script",
+                "script -q /dev/null sykli review",
+            ),
+            process(70, 58, "/bin/zsh", "/bin/zsh -c sykli"),
+            process(58, 57, "claude", "claude You are in a toimija session"),
+            process(57, 16, "toimija", "toimija run claude"),
+            process(16, 15, "-/bin/zsh", "-zsh"),
+            process(
+                15,
+                1,
+                "/Applications/Ghostty.app/Contents/MacOS/ghostty",
+                "ghostty",
+            ),
+        ];
+        assert_eq!(
+            agent_among(&session, 90).unwrap(),
+            Some("claude (pid 58)".into())
+        );
+        assert_eq!(
+            agent_among(&session, 57).unwrap(),
+            Some("toimija run (pid 57)".into())
+        );
+        assert_eq!(agent_among(&session, 16).unwrap(), None, "a person's shell");
+
+        for (name, args, agent) in [
+            // codex lists its binary's full path.
+            (
+                "/opt/homebrew/lib/node_modules/@openai/codex/vendor/bin/codex",
+                "/opt/homebrew/lib/node_modules/@openai/codex/vendor/bin/codex -c x",
+                "codex",
+            ),
+            // A script run by node, named by the script.
+            (
+                "node",
+                "node /opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js exec",
+                "codex",
+            ),
+            (
+                "node",
+                "node --no-warnings /Users/x/.pi/agent/node_modules/.bin/pi",
+                "pi",
+            ),
+            ("bun", "bun run /x/opencode.ts", "opencode"),
+            ("opencode", "opencode", "opencode"),
+            ("pi", "pi", "pi"),
+            ("gemini", "gemini -p x", "gemini"),
+            ("cursor-agent", "cursor-agent", "cursor-agent"),
+            // The name ps gives may differ from the command line's.
+            ("2.1.334", "claude -p", "claude"),
+            // A script that names itself, under its interpreter's name.
+            ("node", "claude", "claude"),
+            (
+                "claude",
+                "/Users/x/.local/share/claude/versions/2.1.334 -p",
+                "claude",
+            ),
+            (
+                "toimija",
+                "/Users/x/.cargo/bin/toimija run --intent why -- codex",
+                "toimija run",
+            ),
+            (
+                "toimija",
+                "toimija --log-format json run claude",
+                "toimija run",
+            ),
+        ] {
+            let chain = [process(9, 8, "sykli", "sykli"), process(8, 1, name, args)];
+            assert_eq!(
+                agent_among(&chain, 9).unwrap(),
+                Some(format!("{agent} (pid 8)")),
+                "{name} {args}"
+            );
+        }
+        for (name, args) in [
+            // toimija's other commands start no agent.
+            ("toimija", "toimija side"),
+            ("toimija", "toimija graph --follow"),
+            ("node", "node server.js"),
+            ("node", "node"),
+            ("piano", "piano"),
+            ("claude-sync", "claude-sync"),
+            ("/usr/bin/codexx", "codexx"),
+            ("zsh", "zsh -c codex"),
+        ] {
+            let chain = [process(9, 8, "sykli", "sykli"), process(8, 1, name, args)];
+            assert_eq!(agent_among(&chain, 9).unwrap(), None, "{name} {args}");
+        }
+    }
+
+    #[test]
+    fn a_broken_chain_of_processes_is_an_error_and_a_loop_ends() {
+        let error = agent_among(&[process(5, 4, "sykli", "sykli")], 5).unwrap_err();
+        assert!(error.contains("process 4"), "{error}");
+        assert!(agent_among(&[], 5).is_err());
+        let looped = [process(5, 4, "sh", "sh"), process(4, 5, "sh", "sh")];
+        assert_eq!(agent_among(&looped, 5).unwrap(), None);
+        assert_eq!(agent_among(&[process(5, 5, "sh", "sh")], 5).unwrap(), None);
+    }
+
+    /// The system's own list: this process and its parents, and a process
+    /// started for the test under an agent CLI's name (`sleep`, linked as
+    /// `codex`) is recognised from what the system says of it.
+    #[cfg(unix)]
+    #[test]
+    fn the_processes_above_one_are_read_from_the_system() {
+        let own = std::process::id();
+        let listed = processes_above(own).unwrap();
+        let me = listed.iter().find(|process| process.pid == own).unwrap();
+        assert!(me.ppid > 0, "{me:?}");
+        assert!(
+            me.ppid == 1 || listed.iter().any(|process| process.pid == me.ppid),
+            "{listed:?}"
+        );
+        assert!(!me.args.is_empty(), "{me:?}");
+
+        let dir = Fixture::new("processes");
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink("/bin/sleep", dir.join("codex")).unwrap();
+        let mut agent = Command::new(dir.join("codex")).arg("30").spawn().unwrap();
+        let found = (|| {
+            for _ in 0..50 {
+                let listed = processes_above(agent.id())?;
+                if let Some(found) = agent_among(&listed, agent.id())? {
+                    return Ok::<_, String>(Some(found));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None)
+        })();
+        let _ = agent.kill();
+        let _ = agent.wait();
+        assert_eq!(found.unwrap(), Some(format!("codex (pid {})", agent.id())));
     }
 
     #[test]

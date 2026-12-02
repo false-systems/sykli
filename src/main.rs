@@ -533,9 +533,11 @@ enum Command {
         /// Review against this branch of the remote instead of its default branch
         #[arg(long, value_name = "BRANCH")]
         branch: Option<String>,
-        /// Let the kept blocking review of this commit cross, with the reason. Only a
-        /// person at a terminal: stdin and stderr are terminals and no agent session's
-        /// marker is in the environment. Who cannot be known, so the reason and the
+        /// Let the kept blocking review of this commit cross, with the reason. Refused
+        /// to the agent sessions sykli recognises: an agent session's or `toimija run`'s
+        /// marker in the environment, an agent CLI (claude, codex, pi, opencode, gemini,
+        /// cursor-agent) or `toimija run` among the processes above this one, or stdin or
+        /// stderr not a terminal. That is not proof of a person, so the reason and the
         /// time are recorded
         #[arg(long, value_name = "WHY")]
         overrule: Option<String>,
