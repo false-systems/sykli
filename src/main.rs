@@ -289,8 +289,8 @@ enum Command {
         a fixed number of times, however many branches there are. With --json, one\n\
         sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
         branches (branch, current, commit, tree, proof, review, reviewer {agent, path,\n\
-        sha256}, ahead, behind; null where unknown, and reviewer null where no review is\n\
-        kept) and warnings.\n\n\
+        sha256, interpreter}, ahead, behind; null where unknown, and reviewer null where\n\
+        no review is kept) and warnings.\n\n\
         --run ID reads a run's journal (sykli-run-status.v1): its state (requested, running,\n\
         completed, interrupted, or lost when its coordinator ended without concluding it),\n\
         its subject and contract, each task's state (pending, running, passed, failed,\n\
@@ -497,13 +497,17 @@ enum Command {
         names one). Each is the file the first PATH entry that has it leads to, every\n\
         symbolic link resolved, and that file is what starts. One in a temporary directory\n\
         ($TMPDIR, /tmp, /var/tmp, /var/folders) or inside the repository under review (any\n\
-        worktree of the clone, or its git directory) was put there for the occasion: it\n\
+        worktree of the clone, its git directory, or a checkout whose .git leads there)\n\
+        was put there for the occasion: it\n\
         is never started, a line on stderr says so, and the other agent reviews if it is\n\
-        installed; with none left, no review happens. The review records the file's path\n\
-        and the sha256 of its bytes (reviewer_program), read just before it starts and\n\
-        again once it has answered (a file that changed between is no review), and the\n\
-        summary line prints both: compare them with the agent CLI you installed. It is\n\
-        started in a session of its own with reading tools only (codex:\n\
+        installed; with none left, no review happens. A script's interpreter (#!) is\n\
+        found on the PATH the reviewer starts with, which has none of those places, and\n\
+        is judged the same way. The review records the file's path and the sha256 of its\n\
+        bytes (reviewer_program; its interpreter's too, unless that is the system's),\n\
+        read just before it starts and again once it has answered (a file that changed\n\
+        between is no review), and the summary line prints them: compare them with the\n\
+        agent CLI you installed. It is started in a session of its own with reading tools\n\
+        only (codex:\n\
         a read-only sandbox and no user config.toml; claude: Read, Grep and Glob, no\n\
         settings, hooks or configured servers), is handed the commits and the diff (cut\n\
         at 300000 characters, and told so), and has 20 minutes for all of it. An agent\n\
@@ -3433,10 +3437,12 @@ fn branch_status() -> Result<serde_json::Value, String> {
                         .ok_or_else(|| format!("its note {blob} cannot be read"))
                         .and_then(|note| review::record_of(&note.bytes, &branch.tree));
                     if let Ok(record) = &read {
+                        let program = record.reviewer_program.as_ref();
                         reviewer = json!({
                             "agent": record.reviewer,
-                            "path": record.reviewer_program.as_ref().map(|program| &program.path),
-                            "sha256": record.reviewer_program.as_ref().map(|program| &program.sha256),
+                            "path": program.map(|program| &program.path),
+                            "sha256": program.map(|program| &program.sha256),
+                            "interpreter": program.and_then(|program| program.interpreter.as_ref()),
                         });
                     }
                     match read {
@@ -3525,9 +3531,16 @@ fn describe_branches(status: &serde_json::Value) -> String {
                 .map_or_else(|| "?".to_string(), |count| count.to_string())
         };
         let reviewer = &branch["reviewer"];
+        let interpreter = match reviewer["interpreter"]["path"].as_str() {
+            Some(path) => format!(
+                "; interpreter {path}, sha256 {}",
+                reviewer["interpreter"]["sha256"].as_str().unwrap_or("?")
+            ),
+            None => String::new(),
+        };
         let by = match (reviewer["agent"].as_str(), reviewer["path"].as_str()) {
             (Some(agent), Some(path)) => format!(
-                "  by {agent} ({path}, sha256 {})",
+                "  by {agent} ({path}, sha256 {}{interpreter})",
                 reviewer["sha256"].as_str().unwrap_or("?")
             ),
             (Some(agent), None) => format!("  by {agent} (no reviewer evidence recorded)"),

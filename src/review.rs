@@ -169,19 +169,38 @@ pub(crate) struct Record {
 /// resolved), and `sha256` the hex digest of that file's bytes, read just
 /// before it started. A person compares them with the agent CLI they
 /// installed; sykli refuses one in a temporary directory or in the
-/// repository under review (`Forbidden`).
+/// repository under review (`Forbidden`). When the file is a script whose
+/// interpreter is not the system's (`SYSTEM`), that interpreter is recorded
+/// the same way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Program {
     pub(crate) path: String,
     pub(crate) sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) interpreter: Option<Interpreter>,
 }
 
+/// The interpreter a reviewer script ran under, as `Program` records it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Interpreter {
+    pub(crate) path: String,
+    pub(crate) sha256: String,
+}
+
+/// Where the system's own programs are: they are not recorded as a
+/// script's interpreter, since a person cannot write there.
+const SYSTEM: [&str; 4] = ["/bin", "/sbin", "/usr/bin", "/usr/sbin"];
+
 /// An agent CLI on PATH, as the file that would start: canonical, so the
-/// file hashed and the file started are the one PATH led to.
+/// file hashed and the file started are the one PATH led to. A script's
+/// interpreter is resolved too, from `search`, the PATH the reviewer starts
+/// with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Installed {
     pub(crate) agent: Agent,
     pub(crate) path: PathBuf,
+    pub(crate) interpreter: Option<PathBuf>,
+    pub(crate) search: std::ffi::OsString,
 }
 
 /// Where no reviewer may be: a program there was put there for the
@@ -670,19 +689,47 @@ pub(crate) fn review(
             .to_string(),
         sha256: crate::sha256_file(&chosen.path)
             .map_err(|error| format!("{agent} cannot be read to record what it is: {error}"))?,
+        interpreter: match chosen
+            .interpreter
+            .as_deref()
+            .filter(|interpreter| !SYSTEM.iter().any(|dir| interpreter.starts_with(dir)))
+        {
+            None => None,
+            Some(interpreter) => Some(Interpreter {
+                path: interpreter
+                    .to_str()
+                    .ok_or_else(|| {
+                        format!(
+                            "{agent}'s interpreter is at a path that is not UTF-8: {}",
+                            interpreter.display()
+                        )
+                    })?
+                    .to_string(),
+                sha256: crate::sha256_file(interpreter).map_err(|error| {
+                    format!("{agent}'s interpreter cannot be read to record what it is: {error}")
+                })?,
+            }),
+        },
     };
     let reply = reviewer(chosen, &prompt, root)?;
     // And again once it has answered: a program replaced meanwhile (an update
     // landing during a review) leaves the note unable to say which ran. One
     // swapped out and back between the two reads is not caught.
-    let after = crate::sha256_file(&chosen.path)
-        .map_err(|error| format!("{agent} cannot be read after its review: {error}"))?;
-    if after != program.sha256 {
-        return Err(format!(
-            "{agent} at {} changed while it reviewed (sha256 {} before, {after} after): nothing \
-             was recorded",
-            program.path, program.sha256
-        ));
+    let files = std::iter::once((&program.path, &program.sha256)).chain(
+        program
+            .interpreter
+            .iter()
+            .map(|interpreter| (&interpreter.path, &interpreter.sha256)),
+    );
+    for (path, before) in files {
+        let after = crate::sha256_file(Path::new(path))
+            .map_err(|error| format!("{agent}: {path} cannot be read after its review: {error}"))?;
+        if after != *before {
+            return Err(format!(
+                "{agent}: {path} changed while it reviewed (sha256 {before} before, {after} \
+                 after): nothing was recorded"
+            ));
+        }
     }
     let verdict = parse_verdict(&reply, &tokens.verdict)?;
     if git(root, &["rev-parse", "HEAD^{tree}"])? != tree || uncommitted(root)? {
@@ -1153,44 +1200,65 @@ pub(crate) fn unproven(record: &Record, forbidden: &Forbidden) -> Option<String>
                 .to_string(),
         );
     };
+    file_unproven("its reviewer", &program.path, &program.sha256, forbidden).or_else(|| {
+        program.interpreter.as_ref().and_then(|interpreter| {
+            file_unproven(
+                "its reviewer's interpreter",
+                &interpreter.path,
+                &interpreter.sha256,
+                forbidden,
+            )
+        })
+    })
+}
+
+/// Why one file of the evidence (`what`, at `path`, with `sha256`) does
+/// not count, or None when it does.
+fn file_unproven(what: &str, path: &str, sha256: &str, forbidden: &Forbidden) -> Option<String> {
     // Spelled as it resolves: absolute, no `..`, and nothing that reading
     // the path back would drop (`/./`, `//`, a trailing `/`).
-    let path = Path::new(&program.path);
-    let canonical = path.is_absolute()
-        && path
+    let file = Path::new(path);
+    let canonical = file.is_absolute()
+        && file
             .components()
             .all(|part| part != std::path::Component::ParentDir)
-        && path.components().collect::<PathBuf>().as_os_str() == path.as_os_str();
+        && file.components().collect::<PathBuf>().as_os_str() == file.as_os_str();
     if !canonical {
         return Some(format!(
-            "names its reviewer by a path that is not canonical and absolute: {:?}",
-            program.path
+            "names {what} by a path that is not canonical and absolute: {path:?}"
         ));
     }
-    if let Some(place) = forbidden.holding(path) {
+    if let Some(place) = forbidden.holding(file) {
         return Some(format!(
-            "names a reviewer in {place}, which is never one: {}",
-            program.path
+            "names {what} in {place}, which is never one: {path}"
         ));
     }
-    let digest = program.sha256.len() == 64
-        && program
-            .sha256
+    let digest = sha256.len() == 64
+        && sha256
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
     if !digest {
         return Some(format!(
-            "gives its reviewer's sha256 as {:?}, which is not 64 hex digits",
-            program.sha256
+            "gives {what}'s sha256 as {sha256:?}, which is not 64 hex digits"
         ));
     }
     None
 }
 
-/// The reviewer's evidence as a person reads it: `PATH, sha256 HEX`.
+/// The reviewer's evidence as a person reads it: `PATH, sha256 HEX`, and
+/// `; interpreter PATH, sha256 HEX` where one is recorded.
 pub(crate) fn evidence(record: &Record) -> String {
     match &record.reviewer_program {
-        Some(program) => format!("{}, sha256 {}", program.path, program.sha256),
+        Some(program) => {
+            let mut said = format!("{}, sha256 {}", program.path, program.sha256);
+            if let Some(interpreter) = &program.interpreter {
+                said.push_str(&format!(
+                    "; interpreter {}, sha256 {}",
+                    interpreter.path, interpreter.sha256
+                ));
+            }
+            said
+        }
         None => "no reviewer evidence recorded".to_string(),
     }
 }
@@ -1409,10 +1477,13 @@ pub(crate) struct Found {
 
 /// The agents on `path` (a PATH value), in the order reviewers are tried,
 /// each as the file the first directory that has it leads to, every link
-/// resolved. One that leads into a forbidden place is refused, with why: it
-/// was put there for the occasion, and is never started.
+/// resolved, with the interpreter a script names, found on `path` without
+/// its forbidden entries (`search_path`), the PATH it will start with. One
+/// that leads into a forbidden place, or whose interpreter does, or whose
+/// interpreter cannot be found, is refused, with why, and never started.
 pub(crate) fn installed(path: &std::ffi::OsStr, forbidden: &Forbidden) -> Result<Found, String> {
     let mut found = Found::default();
+    let search = search_path(path, forbidden);
     for agent in Agent::ALL {
         let Some(listed) = std::env::split_paths(path)
             .map(|dir| dir.join(agent.program()))
@@ -1436,13 +1507,97 @@ pub(crate) fn installed(path: &std::ffi::OsStr, forbidden: &Forbidden) -> Result
                     )
                 }
             )),
-            None => found.installed.push(Installed {
-                agent,
-                path: resolved,
-            }),
+            None => match interpreter_of(&resolved, &search) {
+                Err(why) => found.refused.push(format!(
+                    "`{agent}` on PATH is {}: {why}",
+                    resolved.display()
+                )),
+                Ok(Some(interpreter)) if forbidden.holding(&interpreter).is_some() => {
+                    found.refused.push(format!(
+                        "`{agent}` on PATH is {}, whose interpreter {} is in {}",
+                        resolved.display(),
+                        interpreter.display(),
+                        forbidden.holding(&interpreter).unwrap_or(TEMPORARY)
+                    ))
+                }
+                Ok(interpreter) => found.installed.push(Installed {
+                    agent,
+                    path: resolved,
+                    interpreter,
+                    search: search.clone(),
+                }),
+            },
         }
     }
     Ok(found)
+}
+
+/// `path` (a PATH value) without the entries a reviewer must not find a
+/// program in: those in a forbidden place, and relative ones, which name
+/// the repository the review runs in.
+pub(crate) fn search_path(path: &std::ffi::OsStr, forbidden: &Forbidden) -> std::ffi::OsString {
+    let kept = std::env::split_paths(path).filter(|dir| {
+        dir.is_absolute()
+            && forbidden
+                .holding(&fs::canonicalize(dir).unwrap_or_else(|_| dir.clone()))
+                .is_none()
+    });
+    std::env::join_paths(kept.collect::<Vec<_>>()).unwrap_or_default()
+}
+
+/// The interpreter `script` starts under, resolved as the system resolves
+/// it: the program its first line `#!` names, or, through `env`, the first
+/// program of that name on `search`; canonical. None for a file that is
+/// not a script. An error when the line names nothing that can be found.
+fn interpreter_of(script: &Path, search: &std::ffi::OsStr) -> Result<Option<PathBuf>, String> {
+    let mut head = [0u8; 512];
+    let read = fs::File::open(script)
+        .and_then(|mut file| file.read(&mut head))
+        .map_err(|error| format!("cannot be read: {error}"))?;
+    let Some(line) = head[..read].strip_prefix(b"#!") else {
+        return Ok(None);
+    };
+    let line = String::from_utf8_lossy(line.split(|byte| *byte == b'\n').next().unwrap_or(&[]))
+        .into_owned();
+    let mut words = line.split_whitespace();
+    let named = words
+        .next()
+        .ok_or("its first line `#!` names no interpreter")?;
+    let named = PathBuf::from(named);
+    if !named.is_absolute() {
+        return Err(format!(
+            "its interpreter {} is not an absolute path",
+            named.display()
+        ));
+    }
+    let named = fs::canonicalize(&named)
+        .map_err(|error| format!("its interpreter {}: {error}", named.display()))?;
+    if named.file_name().is_some_and(|name| name == "env") {
+        // `env [-S] [-i] [NAME=VALUE ...] PROGRAM`: the program is found on
+        // the PATH the reviewer starts with.
+        let program = words
+            .find(|word| !word.starts_with('-') && !word.contains('='))
+            .ok_or("its first line runs `env` with no program")?;
+        if program.contains('/') {
+            let program = PathBuf::from(program);
+            return fs::canonicalize(&program)
+                .map(Some)
+                .map_err(|error| format!("its interpreter {}: {error}", program.display()));
+        }
+        let listed = std::env::split_paths(search)
+            .map(|dir| dir.join(program))
+            .find(|candidate| executable(candidate))
+            .ok_or_else(|| {
+                format!(
+                    "its interpreter `{program}` is on no PATH entry outside a temporary \
+                     directory and the repository under review"
+                )
+            })?;
+        return fs::canonicalize(&listed)
+            .map(Some)
+            .map_err(|error| format!("its interpreter {}: {error}", listed.display()));
+    }
+    Ok(Some(named))
 }
 
 /// What `review` may start, from what is on PATH: each refused program is
@@ -1625,6 +1780,9 @@ fn reviewer_command(reviewer: &Installed, last: &Path) -> Command {
     let mut command = Command::new(&reviewer.path);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::arg0(&mut command, agent.program());
+    // Neither its interpreter nor anything it starts by name comes from a
+    // temporary directory or the repository.
+    command.env("PATH", &reviewer.search);
     for marker in AGENT_MARKERS {
         command.env_remove(marker);
     }
@@ -2289,6 +2447,7 @@ pub(crate) mod tests {
             reviewer_program: Some(Program {
                 path: path.into(),
                 sha256: sha256.into(),
+                interpreter: None,
             }),
             ..record.clone()
         };
@@ -2461,6 +2620,8 @@ pub(crate) mod tests {
         let codex = Installed {
             agent: Agent::Codex,
             path: fs::canonicalize(bin.join("codex")).unwrap(),
+            interpreter: Some(fs::canonicalize("/bin/sh").unwrap()),
+            search: path(&[&bin]),
         };
         assert_eq!(found.installed, std::slice::from_ref(&codex));
         assert_eq!(found.refused, Vec::<String>::new());
@@ -2565,6 +2726,173 @@ pub(crate) mod tests {
         let outside = Forbidden::new(vec![(linked.clone(), REPOSITORY)]).with_clone(&store);
         assert_eq!(outside.holding(&other.join("bin/codex")), None);
         assert_eq!(outside.holding(&main.join("bin/codex")), Some(REPOSITORY));
+    }
+
+    #[test]
+    fn a_reviewer_starts_with_a_path_without_the_forbidden_places() {
+        let allowed = Fixture::new("search-allowed");
+        let planted = Fixture::new("search-planted");
+        fs::create_dir_all(&*allowed).unwrap();
+        fs::create_dir_all(&*planted).unwrap();
+        let forbidden = Forbidden::new(vec![(planted.to_path_buf(), TEMPORARY)]);
+        let path = std::env::join_paths([
+            planted.join("bin"),
+            allowed.to_path_buf(),
+            PathBuf::from("relative/bin"),
+            PathBuf::from("/usr/bin"),
+        ])
+        .unwrap();
+        assert_eq!(
+            search_path(&path, &forbidden),
+            std::env::join_paths([allowed.to_path_buf(), PathBuf::from("/usr/bin")]).unwrap()
+        );
+        let installed = Installed {
+            agent: Agent::Codex,
+            path: PathBuf::from("/opt/agents/codex"),
+            interpreter: None,
+            search: search_path(&path, &forbidden),
+        };
+        let command = super::reviewer_command(&installed, Path::new("/tmp/last.txt"));
+        let set = command
+            .get_envs()
+            .find(|(name, _)| *name == "PATH")
+            .and_then(|(_, value)| value.map(ToOwned::to_owned));
+        assert_eq!(set, Some(search_path(&path, &forbidden)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scripts_interpreter_is_resolved_as_the_system_resolves_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Fixture::new("interpreter");
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let file = |name: &str, text: &[u8]| {
+            let path = dir.join(name);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        file("bin/fake-node", b"#!/bin/sh\n");
+        let search = std::env::join_paths([bin.as_path(), Path::new("/usr/bin")]).unwrap();
+        let node = fs::canonicalize(bin.join("fake-node")).unwrap();
+        let sh = fs::canonicalize("/bin/sh").unwrap();
+        for (script, expected) in [
+            ("#!/bin/sh\necho\n", Some(sh.clone())),
+            ("#! /bin/sh -e\n", Some(sh.clone())),
+            ("#!/usr/bin/env fake-node\n", Some(node.clone())),
+            (
+                "#!/usr/bin/env -S fake-node --no-warnings\n",
+                Some(node.clone()),
+            ),
+            ("#!/usr/bin/env A=1 fake-node\n", Some(node.clone())),
+            ("\x7fELF binary", None),
+            ("// not a script\n", None),
+        ] {
+            let path = file("script", script.as_bytes());
+            assert_eq!(
+                interpreter_of(&path, &search).unwrap(),
+                expected,
+                "{script:?}"
+            );
+        }
+        for (script, said) in [
+            ("#!/usr/bin/env missing-node\n", "on no PATH entry"),
+            ("#!relative/sh\n", "not an absolute path"),
+            ("#!\n", "names no interpreter"),
+            ("#!/usr/bin/env\n", "no program"),
+        ] {
+            let path = file("script", script.as_bytes());
+            let error = interpreter_of(&path, &search).unwrap_err();
+            assert!(error.contains(said), "{script:?}: {error}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reviewer_whose_interpreter_is_in_a_forbidden_place_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let allowed = Fixture::new("interpreter-allowed");
+        let planted = Fixture::new("interpreter-planted");
+        fs::create_dir_all(&*planted).unwrap();
+        fs::create_dir_all(&*allowed).unwrap();
+        let forbidden = Forbidden::new(vec![(planted.to_path_buf(), TEMPORARY)]);
+        let program = |path: &Path, text: String| {
+            fs::write(path, text).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        program(&planted.join("sh"), "#!/bin/sh\n".into());
+        let planted_sh = fs::canonicalize(planted.join("sh")).unwrap();
+        program(
+            &allowed.join("codex"),
+            format!("#!{}\nexit 0\n", planted_sh.display()),
+        );
+        let path = std::env::join_paths([allowed.to_path_buf()]).unwrap();
+        let found = installed(&path, &forbidden).unwrap();
+        assert_eq!(found.installed, []);
+        assert!(found.refused[0].contains("interpreter"), "{found:?}");
+        assert!(
+            found.refused[0].contains("a temporary directory"),
+            "{found:?}"
+        );
+    }
+
+    /// A non-system interpreter is recorded beside the script, checked
+    /// again after the review, and judged like the script by the hook.
+    #[test]
+    fn a_scripts_own_interpreter_is_recorded_and_judged() {
+        let root = branch_repo("review-interpreter");
+        let mut installed = found(&root, &[Agent::Codex]);
+        let interpreter = root.join(".git/fake-node");
+        fs::write(&interpreter, "fake node\n").unwrap();
+        installed[0].interpreter = Some(fs::canonicalize(&interpreter).unwrap());
+        let fine = |_: &Installed, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        let record = super::review(&root, BASE, &|| Ok(installed.clone()), &nowhere(), &fine)
+            .unwrap()
+            .unwrap();
+        let recorded = record
+            .reviewer_program
+            .as_ref()
+            .and_then(|program| program.interpreter.clone())
+            .unwrap();
+        assert_eq!(
+            Path::new(&recorded.path),
+            fs::canonicalize(&interpreter).unwrap()
+        );
+        assert_eq!(recorded.sha256, crate::sha256(b"fake node\n"));
+        assert!(
+            summary(&record).contains("; interpreter "),
+            "{}",
+            summary(&record)
+        );
+        // Judged like the script: in a forbidden place, it does not count.
+        let here = Forbidden::new(vec![(root.to_path_buf(), REPOSITORY)]);
+        let mut only_interpreter = record.clone();
+        if let Some(program) = only_interpreter.reviewer_program.as_mut() {
+            program.path = "/opt/agents/codex".into();
+        }
+        let why = unproven(&only_interpreter, &here).unwrap();
+        assert!(why.contains("interpreter"), "{why}");
+        // A system interpreter is not recorded.
+        let mut system = installed.clone();
+        system[0].interpreter = Some(fs::canonicalize("/bin/sh").unwrap());
+        fs::write(root.join("new.txt"), "again\n").unwrap();
+        run_git(&root, &["commit", "-q", "-am", "again"]);
+        let record = super::review(&root, BASE, &|| Ok(system.clone()), &nowhere(), &fine)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.reviewer_program.unwrap().interpreter, None);
+        // Replaced while it reviews: no review.
+        fs::write(root.join("new.txt"), "once more\n").unwrap();
+        run_git(&root, &["commit", "-q", "-am", "once more"]);
+        let swaps = |_: &Installed, prompt: &str, _: &Path| {
+            fs::write(&interpreter, "another node\n").unwrap();
+            Ok(tokened(prompt, "REVIEW: fine\n"))
+        };
+        let error =
+            super::review(&root, BASE, &|| Ok(installed.clone()), &nowhere(), &swaps).unwrap_err();
+        assert!(error.contains("changed while"), "{error}");
+        assert!(error.contains("fake-node"), "{error}");
     }
 
     #[test]
@@ -3241,6 +3569,8 @@ pub(crate) mod tests {
         Installed {
             agent,
             path: PathBuf::from(format!("/opt/agents/{agent}")),
+            interpreter: None,
+            search: "/usr/bin:/bin".into(),
         }
     }
 
@@ -3256,6 +3586,8 @@ pub(crate) mod tests {
                 Installed {
                     agent: *agent,
                     path: fs::canonicalize(file).unwrap(),
+                    interpreter: None,
+                    search: std::ffi::OsString::new(),
                 }
             })
             .collect()

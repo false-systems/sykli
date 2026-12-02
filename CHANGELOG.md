@@ -63,8 +63,11 @@ contract consumer can observe; internal refactors are not listed.
   into a temporary directory (`$TMPDIR`, `/tmp`, `/var/tmp`, `/var/folders`)
   or into the repository under review (any worktree of the clone, or its git
   directory): it says so on stderr and the other agent reviews if installed,
-  else no review happens (exit 2). It starts the resolved file it hashed, and
-  a file that changed while it reviewed is no review. Before,
+  else no review happens (exit 2). A script's interpreter is found on a PATH
+  without those places, which the reviewer also starts with, and a
+  non-system interpreter's digest is recorded too. It starts the resolved
+  file it hashed, and a file that changed while it reviewed is no review.
+  Before,
   any program of that name was the reviewer: a four-line script in a
   temporary directory that echoed the verdict was recorded as "fine".
 - The pre-push hook refuses a review note without the reviewer's evidence (a

@@ -461,6 +461,58 @@ fn a_reviewer_planted_on_path_for_the_occasion_is_refused() {
     world.done();
 }
 
+/// A reviewer that is a script starts the interpreter its first line names,
+/// through `env` by name. That name is looked up on the reviewer's PATH,
+/// which has no entry in a temporary directory or the repository: a planted
+/// interpreter of that name never runs. With none left to run it, the
+/// reviewer is not used.
+#[test]
+fn a_reviewer_scripts_interpreter_is_never_taken_from_a_planted_path() {
+    let world = World::new("interpreter", "ok two\n");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let script = REVIEWER.replacen("#!/bin/sh", "#!/usr/bin/env sykli-test-shell", 1);
+    fs::write(world.bin.join("codex"), script).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", world.bin.join("sykli-test-shell")).unwrap();
+    let planted = world.dir.join("planted-shell");
+    fs::create_dir_all(&planted).unwrap();
+    let marker = world.dir.join("planted-ran");
+    fs::write(
+        planted.join("sykli-test-shell"),
+        format!(
+            "#!/bin/sh\necho planted >> '{}'\nexec /bin/sh \"$@\"\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(
+        planted.join("sykli-test-shell"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let path = world.path_with_first(&planted);
+    let out = world.sykli(&["review"], &[("PATH", path.as_str())]);
+    exit(&out, 0);
+    assert!(!marker.exists(), "the planted interpreter ran: {out:?}");
+    assert_eq!(world.reviews(), 1);
+    // A system interpreter is recorded by nothing more than the script.
+    assert_eq!(
+        world.reviewer_program()["interpreter"],
+        serde_json::Value::Null
+    );
+
+    // With its interpreter only in a planted place, the reviewer is not used.
+    fs::remove_file(world.bin.join("sykli-test-shell")).unwrap();
+    fs::write(world.work.join("file.txt"), "ok three\n").unwrap();
+    commit(&world.work, "again");
+    let out = world.sykli(&["review"], &[("PATH", path.as_str())]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("sykli-test-shell"), "{said}");
+    assert!(said.contains("interpreter"), "{said}");
+    assert!(!marker.exists(), "the planted interpreter ran: {said}");
+    world.done();
+}
+
 /// A review note counts only with the reviewer's evidence that `sykli
 /// review` records. One written by hand (`git notes add`, no reviewer run)
 /// is refused by the hook, as is one whose evidence names a reviewer in a
@@ -1203,7 +1255,12 @@ fn status_shows_what_is_cooking_on_each_branch() {
     let sha256 = sha256_hex(REVIEWER.as_bytes());
     assert_eq!(
         branch(&now, "work")["reviewer"],
-        serde_json::json!({"agent": "codex", "path": program.to_str().unwrap(), "sha256": sha256})
+        serde_json::json!({
+            "agent": "codex",
+            "path": program.to_str().unwrap(),
+            "sha256": sha256,
+            "interpreter": null,
+        })
     );
     assert_eq!(branch(&now, "failing")["reviewer"], serde_json::Value::Null);
     assert_eq!(branch(&now, "failing")["proof"], "failed");

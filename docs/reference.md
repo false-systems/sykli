@@ -996,18 +996,29 @@ Each is the file the first `PATH` entry that has it leads to, every symbolic
 link resolved, and that file is what starts. One in a temporary directory
 (`$TMPDIR`, `/tmp`, `/var/tmp`, `/var/folders`) or inside the repository under
 review (any worktree of the clone, its git directory, or any checkout whose
-`.git` leads to that directory, such as a main checkout whose git directory
-is separate) was put there for
-the occasion, not installed: it is never started, `review: not a reviewer:`
-on stderr says why, and the other agent reviews if it is installed; with none
-left, no review happens (exit 2). The note records the reviewer's evidence, the file's canonical
-path and the sha256 of its bytes (`reviewer_program`), and the summary line
-prints both, so a person can compare them with the agent CLI they installed.
-The digest is read just before the reviewer starts and again once it has
-answered: a file that changed in between (an update landing mid-review) is
-no review (exit 2). One swapped out and back between the two reads is not
-caught. The reviewers on `PATH` are looked for only when a review must run,
-so a kept review, or nothing to review, never depends on them.
+`.git` leads to that directory, such as a main checkout whose git directory is
+separate) was put there for the occasion, not installed: it is never started,
+`review: not a reviewer:` on stderr says why, and the other agent reviews if
+it is installed; with none left, no review happens (exit 2).
+
+A reviewer that is a script (`codex` is a Node script) runs under the
+interpreter its first line names. One named through `env` is found on the
+PATH the reviewer starts with: `PATH` without its entries in a temporary
+directory or the repository, and without relative ones, so a planted `node`
+never runs. A script whose interpreter is in such a place, or is found
+nowhere else, is not used either.
+
+The note records the reviewer's evidence: the file's canonical path and the
+sha256 of its bytes (`reviewer_program`), and its interpreter's the same way
+(`reviewer_program.interpreter`) unless that is the system's (`/bin`,
+`/sbin`, `/usr/bin`, `/usr/sbin`). The summary line prints them, so a person
+can compare them with the agent CLI they installed. The digests are read just
+before the reviewer starts and again once it has answered: a file that
+changed in between (an update landing mid-review) is no review (exit 2). One
+swapped out and back between the two reads is not caught. The reviewers on
+`PATH` are looked for only when a review must run, so a kept review, or
+nothing to review, never depends on them.
+
 The reply is one line per finding, `- [blocking] ...` or `- [look] ...`, and
 one verdict line, `REVIEW <token>: fine`, `REVIEW <token>: look` or
 `REVIEW <token>: blocking`, where the token is a random word of this run
