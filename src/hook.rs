@@ -334,10 +334,10 @@ fn named_branches(branches: &[String]) -> Result<Vec<String>, String> {
 /// The root contracts a commit may carry, as the hook gates on them:
 /// `sykli.json`, else `sykli.rs` (which `verify --commit` cannot read, so it
 /// refuses).
-const ROOT_CONTRACTS: [&str; 2] = ["sykli.json", "sykli.rs"];
+pub(crate) const ROOT_CONTRACTS: [&str; 2] = ["sykli.json", "sykli.rs"];
 
 /// The root contract `commit` carries, from the batch's answers.
-fn contract_in(answers: &crate::Answers, commit: &str) -> Option<PathBuf> {
+pub(crate) fn contract_in(answers: &crate::Answers, commit: &str) -> Option<PathBuf> {
     ROOT_CONTRACTS
         .into_iter()
         .find(|name| crate::answer(answers, &format!("{commit}:{name}")).is_some())

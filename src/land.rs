@@ -279,6 +279,30 @@ fn describe(contract: &str, declared: bool, land: &Land) -> String {
     text
 }
 
+/// Where a branch stands against the base, as `status` judges it from how
+/// far ahead and behind it is: the hook judges what a push needs only for
+/// commits the base lacks (`Judged`), refuses one behind the base until it
+/// is merged in, and `status` claims nothing where git cannot count.
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// Nothing the base lacks.
+    Nothing,
+    Judged,
+    Behind,
+    Unknown,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn standing(ahead: Option<u64>, behind: Option<u64>) -> Standing {
+    match (ahead, behind) {
+        (Some(0), _) => Standing::Nothing,
+        (Some(_), Some(0)) => Standing::Judged,
+        (Some(_), Some(_)) => Standing::Behind,
+        _ => Standing::Unknown,
+    }
+}
+
 /// Where a person's approvals are kept: one note per tree, beside reviews
 /// and receipts, and shared by the pre-push hook the same way.
 #[cfg(unix)]
@@ -832,6 +856,24 @@ mod tests {
                 read_changed(output.as_bytes(), &commits).is_err(),
                 "{output:?} was read"
             );
+        }
+    }
+
+    /// `status` judges what a branch needs only where the hook would: with
+    /// commits the base lacks and none of the base's missing. Where git
+    /// cannot count them, it claims nothing.
+    #[test]
+    fn status_judges_a_branch_only_where_the_hook_would() {
+        for (ahead, behind, expected) in [
+            (Some(0), Some(0), Standing::Nothing),
+            (Some(0), Some(3), Standing::Nothing),
+            (Some(2), Some(0), Standing::Judged),
+            (Some(2), Some(1), Standing::Behind),
+            (None, None, Standing::Unknown),
+            (Some(2), None, Standing::Unknown),
+            (None, Some(0), Standing::Unknown),
+        ] {
+            assert_eq!(standing(ahead, behind), expected, "{ahead:?} {behind:?}");
         }
     }
 

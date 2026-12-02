@@ -1380,7 +1380,7 @@ at once, against origin's default branch as this clone last fetched it
 $ sykli status
 against origin/main at 3c1d9e0a7b21, as this clone last fetched it
 * cut/one-job  9f8e7d6c5b4a  proven    review fine        person needed      3 ahead  0 behind  waits for a person: AGENTS.md  by codex (/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js, sha256 3f1c…)
-  docs/notes   1a2b3c4d5e6f  none      review stale       person not-needed  1 ahead  2 behind  by claude (/Users/me/.local/share/claude/versions/2.1.334, sha256 9a0b…)
+  docs/notes   1a2b3c4d5e6f  none      review stale       person behind      1 ahead  2 behind  by claude (/Users/me/.local/share/claude/versions/2.1.334, sha256 9a0b…)
   main         3c1d9e0a7b21  proven    review -           person -           0 ahead  0 behind
 ```
 
@@ -1404,10 +1404,13 @@ The branch checked out is marked `*`. For each branch:
 - **person** is whether a person's approval (`sykli approve`) of its tree
   against the base is `not-needed`, `needed`, `approved`, `stale` (kept
   against another tip: approve again), `unreadable` (a note that is not an
-  approval of the tree; a warning says why), `unknown`, `behind` when the
-  branch lacks commits of the base (the hook asks to merge them in first,
-  so nothing else is claimed), or `-` when the branch has no commit the
-  base lacks. Where one is needed and not kept,
+  approval of the tree; a warning says why), `behind` when the branch lacks
+  commits of the base (the hook asks to merge them in first, so nothing
+  else is claimed), `unknown` when git cannot count how far it is from the
+  base (git older than 2.41: nothing is claimed either), or `-` when the
+  branch has no commit the base lacks. The base's workflow is read as the
+  hook reads a tip: from the root contract the base commit carries, never
+  from the checkout. Where one is needed and not kept,
   the line says what waits for a person: the paths the branch changes that a
   `land.person` pattern covers, and `land itself` when it changes what
   `land` means.
@@ -1434,7 +1437,7 @@ where its commit's contract cannot be read:
 |---|---|
 | `review` | `"required"` or `"off"`, as the branch's commit declares it (`"required"` without `land`) |
 | `person` | Its `land.person` patterns (`[]` when none) |
-| `needs` | What a push of it onto the base would need beyond its proof, as the pre-push hook decides it: `review` (bool), `person` (bool: an approval), `touched` (the changed paths a pattern of either side covers), `changes_land` (bool); null when the base or the change is unknown, nothing is ahead, or the branch is behind |
+| `needs` | What a push of it onto the base would need beyond its proof, as the pre-push hook decides it: `review` (bool), `person` (bool: an approval), `touched` (the changed paths a pattern of either side covers), `changes_land` (bool); null when the base, the change or how far it is from the base is unknown, nothing is ahead, or the branch is behind |
 | `approval` | `"-"`, `"behind"`, `"not-needed"`, `"needed"`, `"approved"`, `"stale"`, `"unreadable"` or `"unknown"`, as in the text; null when the base is unknown |
 | `approved_by` | The approval's `by` when `approval` is `"approved"`, else null |
 

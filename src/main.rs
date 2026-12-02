@@ -293,8 +293,9 @@ enum Command {
         workflow, as its commit's land declares it against the base's: review off where\n\
         neither asks for one, and person: whether a person's approval (sykli approve) of its\n\
         tree against that branch is not-needed, needed, approved, stale (against another\n\
-        tip) or unreadable, behind when the branch must merge it in first, - when nothing\n\
-        is ahead, and what waits for a person. It reads\n\
+        tip) or unreadable, behind when the branch must merge it in first, unknown when\n\
+        git cannot count that, - when nothing is ahead, and what waits for a person. The\n\
+        base's workflow is read from the base commit, as the hook reads a tip. It reads\n\
         this clone's refs, notes, receipts and runs and nothing else: nothing is fetched. Git\n\
         is asked a fixed number of times, however many branches there are. With --json, one\n\
         sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
@@ -3455,14 +3456,20 @@ fn branch_status() -> Result<serde_json::Value, String> {
     let mut session = repository.session(Vec::new());
     // The base's landing workflow, which each branch is judged against, as
     // the pre-push hook judges a push against the tip it replaces.
+    // Read as the hook reads a tip: the root contract the base commit
+    // carries (sykli.json, else sykli.rs, which cannot be read), whatever
+    // the checkout holds.
     let base_land = match &base {
-        Some((_, commit)) => Some(match ContractNames::new(commit, &contract) {
-            Ok(names) => {
-                let answers = ask_in(&mut session, names.names())?;
-                names.land(&answers)
-            }
-            Err(error) => Err(error),
-        }),
+        Some((_, commit)) => {
+            let names = hook::ROOT_CONTRACTS.map(|name| format!("{commit}:{name}"));
+            let answers = ask_in(&mut session, names.to_vec())?;
+            Some(match hook::contract_in(&answers, commit) {
+                None => Ok(None),
+                Some(path) => {
+                    ContractNames::new(commit, &path).and_then(|names| names.land(&answers))
+                }
+            })
+        }
         None => None,
     };
     let facts = commits_facts(&mut session, &revs, &contract)?;
@@ -3634,14 +3641,22 @@ fn branch_status() -> Result<serde_json::Value, String> {
             Err(_) => serde_json::Value::Null,
             Ok((judged, _)) => {
                 let declared = judged.contract.land.clone().unwrap_or_default();
-                let (needs, approval, approved_by) = match (&base, &base_land) {
-                    _ if ahead == Some(0) => (json!(null), json!("-"), json!(null)),
+                let (needs, approval, approved_by) = match (
+                    &base,
+                    &base_land,
+                    land::standing(ahead, behind),
+                ) {
+                    (_, _, land::Standing::Nothing) => (json!(null), json!("-"), json!(null)),
                     // The hook asks a branch behind the base to merge it in
-                    // first; nothing else is claimed for it until then.
-                    _ if behind.is_some_and(|behind| behind > 0) => {
+                    // first; nothing else is claimed for it until then, nor
+                    // where git cannot count how far it is.
+                    (Some(_), Some(_), land::Standing::Behind) => {
                         (json!(null), json!("behind"), json!(null))
                     }
-                    (Some((_, tip)), Some(base_land)) => {
+                    (Some(_), Some(_), land::Standing::Unknown) => {
+                        (json!(null), json!("unknown"), json!(null))
+                    }
+                    (Some((_, tip)), Some(base_land), land::Standing::Judged) => {
                         let against = match base_land {
                             Ok(land) => land::Base::Declared(land.as_ref()),
                             Err(_) => land::Base::Unknown,

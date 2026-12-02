@@ -1642,6 +1642,20 @@ fn a_tip_whose_contract_cannot_be_read_is_taken_as_a_change_of_workflow() {
     assert!(said.contains("cannot be read"), "{said}");
     assert!(said.contains("landing workflow itself"), "{said}");
     assert!(said.contains("sykli approve"), "{said}");
+    // `status` reads the base's contract as the hook does, from the base
+    // commit, whatever the checkout holds: it says what the hook says.
+    let out = world.sykli(&["status", "--json"], &[]);
+    exit(&out, 0);
+    let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let back = status["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["branch"] == "back")
+        .cloned()
+        .unwrap_or_else(|| panic!("{status}"));
+    assert_eq!(back["land"]["approval"], "needed", "{status}");
+    assert_eq!(back["land"]["needs"]["changes_land"], true, "{status}");
     world.done();
 }
 
