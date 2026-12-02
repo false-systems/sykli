@@ -55,7 +55,8 @@ contract consumer can observe; internal refactors are not listed.
   (null where no review is kept). Older readers ignore the new field.
 - `sykli --version` names the commit the binary was built from:
   `sykli 0.9.0 (a1b2c3d)`, `, dirty` when the code differs from it,
-  `unknown commit` outside its own repository.
+  `, maybe dirty` when git cannot say, `unknown commit` outside its own
+  repository.
 
 ### Security
 - `sykli review` refuses (exit 2) a `codex` or `claude` on `PATH` that

@@ -33,7 +33,8 @@ fn action_gate_requires_verification_unless_explicitly_disabled() {
 
 /// `--version` names the commit the binary was built from, so two builds of
 /// one version number can be told apart: `sykli 0.9.0 (a1b2c3d)`, with
-/// `, dirty` when the code built differs from that commit.
+/// `, dirty` when the code built differs from that commit, and `, maybe
+/// dirty` when git could not say.
 #[test]
 fn version_names_the_commit_it_was_built_from() {
     let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
@@ -129,6 +130,17 @@ fn a_build_names_only_its_own_repositorys_commit() {
         build_script::describe(&package).commit,
         format!("{head}, dirty")
     );
+
+    // Whether the code differs cannot be told (git status fails on a
+    // corrupt index): never said to be clean.
+    let index = package.join(".git/index");
+    let kept = fs::read(&index).unwrap();
+    fs::write(&index, b"not an index").unwrap();
+    assert_eq!(
+        build_script::describe(&package).commit,
+        format!("{head}, maybe dirty")
+    );
+    fs::write(&index, kept).unwrap();
 
     // With the branch's ref packed, HEAD's reflog is what a commit moves.
     git(&package, &["pack-refs", "--all"]);

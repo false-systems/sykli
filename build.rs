@@ -1,6 +1,7 @@
 //! Names the commit a binary was built from, for `sykli --version`:
 //! `sykli 0.9.0 (a1b2c3d)`, or `(a1b2c3d, dirty)` when the code that went
-//! into the binary differs from that commit. Two builds of one version
+//! into the binary differs from that commit, or `(a1b2c3d, maybe dirty)`
+//! when git cannot say whether it does. Two builds of one version
 //! number are then told apart. Read with git when the build runs. A build
 //! from a tree that is not its own repository's root (a source archive,
 //! unpacked inside some other repository or none) says `unknown commit`,
@@ -73,9 +74,11 @@ pub fn describe(package: &Path) -> Build {
     };
     let mut status = vec!["status", "--porcelain", "--"];
     status.extend(CODE);
+    // A status git could not give is not a clean one.
     let commit = match git(package, &status) {
-        Some(changes) if !changes.is_empty() => format!("{commit}, dirty"),
-        _ => commit,
+        Some(changes) if changes.is_empty() => commit,
+        Some(_) => format!("{commit}, dirty"),
+        None => format!("{commit}, maybe dirty"),
     };
     // HEAD moves: HEAD itself, the branch it names, where refs are kept when
     // the branch's own file is not (packed-refs, a reftable), and HEAD's
