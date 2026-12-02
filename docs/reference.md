@@ -875,8 +875,12 @@ the hooks, and `sykli` must be on `PATH` wherever git runs. It does not replace
 a hook it did not write, or one of its own that was edited, unless you pass
 `--force`, which keeps the old hook as `NAME.pre-sykli`. Running it again is
 safe. `install --share` writes the pre-push hook as `sykli hook pre-push
---share`; a plain install and `--share` replace each other's script without
-`--force`, since both are sykli's own.
+--share` (alone, it selects only that hook); a plain install and `--share`
+replace each other's script without `--force`, since both are sykli's own,
+and say so: a plain install over a `--share` hook takes sharing off. A hook
+written with `--share` needs a sykli that knows the flag on `PATH`: an older
+one refuses every push the hook sees, tags too, until sykli is updated or the
+hook is installed again without it.
 
 <a id="share-a-branchs-run"></a>**Share a branch's run.** With `--share`, a
 push to a branch that is not gated also shares a receipt: when this worktree
@@ -893,8 +897,12 @@ git notes --ref sykli/receipt show "$(git rev-parse 'HEAD^{tree}')" > receipt.js
 ```
 
 Such a push is never refused and asks for no review: with no receipt that
-verifies, or notes that cannot be shared, the hook says so and the branch
-moves. A shared receipt is a claim like any other ([what a receipt
+verifies, inputs that cannot be read, or notes that cannot be shared, the hook
+says so and the branch moves. Only receipt notes go: a review this clone made
+but has not shared stays here. In one push that also moves a gated branch,
+the gated branch's evidence is shared first, by its own rules, and a failure
+on the other branch's receipt only warns. On Windows, `--share` shares nothing
+and says so. A shared receipt is a claim like any other ([what a receipt
 proves](#what-a-receipt-proves-and-what-it-doesnt)): a CI that accepts it
 trusts whoever can push notes, so keep a run of every task somewhere it is
 observed, such as a scheduled run on the default branch.

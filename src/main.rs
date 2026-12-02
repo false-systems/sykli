@@ -617,7 +617,9 @@ enum Hook {
         #!/bin/sh\n  \
         exec sykli hook <name> \"$@\"\n\
         so `sykli` must be on PATH wherever git runs (with --share, the pre-push hook calls\n\
-        `sykli hook pre-push --share`). With neither --pre-commit nor --pre-push, both hooks.")]
+        `sykli hook pre-push --share`). With none of --pre-commit, --pre-push and --share,\n\
+        both hooks; --share alone selects only the pre-push hook. A plain install over a\n\
+        --share hook takes --share off, and says so.")]
     Install {
         /// Install the pre-commit hook
         #[arg(long)]

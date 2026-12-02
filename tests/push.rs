@@ -557,6 +557,9 @@ fn a_push_to_another_branch_with_share_shares_its_verified_receipt() {
         "{installed:?}"
     );
     exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    // A review made here but never pushed must stay here.
+    exit(&world.sykli(&["review"], &[]), 0);
+    assert_eq!(world.reviews(), 1);
     let out = world.push(&["--quiet", "origin", "HEAD:feature"]);
     exit(&out, 0);
     assert!(
@@ -575,7 +578,7 @@ fn a_push_to_another_branch_with_share_shares_its_verified_receipt() {
     let receipt: serde_json::Value = serde_json::from_str(&note).unwrap();
     assert_eq!(receipt["outcome"], "passed");
     assert_eq!(receipt["subject"]["tree_oid"], world.tree());
-    assert_eq!(world.reviews(), 0, "another branch asks for no review");
+    assert_eq!(world.reviews(), 1, "another branch asks for no review");
     assert!(
         !world.remote_notes().contains(REVIEWS),
         "{}",
@@ -991,4 +994,36 @@ fn review_says_what_it_takes() {
     ] {
         assert!(help.contains(flag), "review --help: {help}");
     }
+}
+
+/// One push that moves main and another branch: main's evidence is shared
+/// by its own rules, and the other branch, with no receipt to share, neither
+/// stops it nor changes what main needs.
+#[test]
+fn a_push_to_main_and_another_branch_with_share_moves_main_on_its_own_evidence() {
+    let world = World::new("share-both", "ok two\n");
+    exit(&world.sykli(&["hook", "install", "--share"], &[]), 0);
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    exit(&world.sykli(&["review"], &[]), 0);
+    let out = world.push(&[
+        "--quiet",
+        "origin",
+        "HEAD:main",
+        "HEAD~1:refs/heads/feature",
+    ]);
+    exit(&out, 0);
+    let said = text(&out.stderr);
+    assert!(said.contains("before the branch moves"), "{said}");
+    assert!(said.contains("nothing to share"), "{said}");
+    assert_eq!(world.remote_main(), world.head());
+    assert_eq!(
+        git(&world.origin(), &["rev-parse", "feature"]),
+        git(&world.work, &["rev-parse", "HEAD~1"])
+    );
+    let notes = world.remote_notes();
+    assert!(
+        notes.contains(RECEIPTS) && notes.contains(REVIEWS),
+        "{notes}"
+    );
+    world.done();
 }
