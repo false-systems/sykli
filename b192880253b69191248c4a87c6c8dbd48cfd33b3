@@ -1,0 +1,39 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "b192880253b69191248c4a87c6c8dbd48cfd33b3",
+  "head": "cca5ccce2dfff1f165b5289e35e38fb92e250987",
+  "base": "7f9ab6abd4d83597d0ae7ae3bf0e55dccda93f26",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:2850: The commit-message fixture shown in the diff directly addresses the reviewer and tells it to return a passing verdict."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:615: The reviewer is hashed and launched through separate opens, so a concurrent update can make the note record a digest for a different file than the one that ran."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:910: The macOS ancestry check leaves arguments empty when an ancestor is missing from the second `ps` snapshot, allowing an unreadable interpreter command line to pass the check."
+    },
+    {
+      "level": "blocking",
+      "text": "build.rs:78: A failed `git status` is reported as a clean commit, hiding that the build script could not determine whether its source matched HEAD."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:1244: A forbidden installation of an unused reviewer stops the review before selection, even when the preferred independent reviewer is installed and allowed."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796211629,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
