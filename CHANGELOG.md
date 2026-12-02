@@ -30,7 +30,7 @@ contract consumer can observe; internal refactors are not listed.
 - `sykli plan --land` prints the declared landing workflow; `--json` prints
   `sykli-land.v1` (`contract`, `declared`, `review`, `person`).
 - `sykli status` shows each branch's landing workflow and where it stands
-  (`review off`, `person not-needed|needed|approved|stale|unreadable|-`, and
+  (`review off`, `person not-needed|needed|approved|stale|unreadable|behind|-`, and
   what waits for a person); `--json` adds `land` to each branch of
   `sykli-branch-status.v1`. Older readers ignore it.
 - `sykli hook pre-push --share` (installed by `sykli hook install --share`)

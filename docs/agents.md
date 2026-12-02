@@ -413,5 +413,6 @@ nothing the base lacks; null when the base is unknown), `reviewer` (`agent`,
 `ahead`/`behind` (null when unknown) and `land`: the branch's declared
 `review` and `person`, `needs` (`review`, `person`, `touched`,
 `changes_land`) and `approval` (`not-needed`, `needed`, `approved`, `stale`,
-`unreadable`, `unknown`, `-`) with `approved_by`. It reads local state only
+`unreadable`, `unknown`, `behind`: merge the base in first, `-`) with
+`approved_by`. It reads local state only
 and fetches nothing: `git fetch` first.

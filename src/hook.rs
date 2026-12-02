@@ -603,10 +603,11 @@ const SHARED: [&str; 3] = [crate::review::NOTES, RECEIPTS, crate::land::NOTES];
 #[cfg(unix)]
 const SHARE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// The first twelve characters of an object id, for messages.
+/// The first twelve characters of an object id, for messages; of text
+/// that is no id (a note's), never a character cut in two.
 #[cfg(unix)]
 fn short_id(id: &str) -> &str {
-    &id[..id.len().min(12)]
+    crate::land::short(id)
 }
 
 /// What a push to a gated branch is judged against beyond its receipt: the
@@ -1321,8 +1322,18 @@ pub(crate) fn pre_push(
                     // its own say; a contract outside the repository judges
                     // both alike.
                     let base_land = (!outside && !absent(&update.remote_sha)).then(|| {
-                        crate::ContractNames::new(&update.remote_sha, &contract)
-                            .and_then(|names| names.land(&answers))
+                        // The tip's own contract: the one named, or the root
+                        // contract the tip carries, which need not be the
+                        // pushed commit's (a `sykli.rs` cannot be read).
+                        let at_tip = match &gate {
+                            Some(_) => Some(contract.clone()),
+                            None => contract_in(&answers, &update.remote_sha),
+                        };
+                        match at_tip {
+                            None => Ok(None),
+                            Some(path) => crate::ContractNames::new(&update.remote_sha, &path)
+                                .and_then(|names| names.land(&answers)),
+                        }
                     });
                     if let Some(Err(error)) = &base_land {
                         eprintln!(

@@ -1601,6 +1601,47 @@ fn status_shows_each_branchs_landing_workflow() {
     let rules = branch(&status(), "rules")["land"].clone();
     assert_eq!(rules["approval"], "approved");
     assert_eq!(rules["approved_by"], "Widget Test <widget@example.invalid>");
+
+    // The base moves on: a branch behind it must merge it in before the
+    // hook judges anything else, so nothing else is claimed for it.
+    let other = world.clone("other");
+    fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+    commit(&other, "theirs");
+    git(
+        &other,
+        &["push", "--quiet", "--no-verify", "origin", "HEAD:main"],
+    );
+    git(&world.work, &["fetch", "--quiet", "origin"]);
+    let rules = branch(&status(), "rules")["land"].clone();
+    assert_eq!(rules["approval"], "behind", "{rules}");
+    assert_eq!(rules["needs"], serde_json::Value::Null, "{rules}");
+    world.done();
+}
+
+/// A tip whose contract cannot be judged (an emitter, `sykli.rs`) has a
+/// workflow that cannot be read: a push that replaces it with a
+/// `sykli.json` is taken to change it, and waits for a person.
+#[test]
+fn a_tip_whose_contract_cannot_be_read_is_taken_as_a_change_of_workflow() {
+    let world = World::new("rs-tip", "ok two\n");
+    git(&world.work, &["checkout", "--quiet", "main"]);
+    fs::remove_file(world.work.join("sykli.json")).unwrap();
+    fs::write(world.work.join("sykli.rs"), "fn main() {}\n").unwrap();
+    commit(&world.work, "emitter");
+    git(
+        &world.work,
+        &["push", "--quiet", "--no-verify", "origin", "main"],
+    );
+    git(&world.work, &["fetch", "--quiet", "origin"]);
+    git(&world.work, &["checkout", "--quiet", "-b", "back", "main"]);
+    fs::remove_file(world.work.join("sykli.rs")).unwrap();
+    world.commit_with(CONTRACT, &[("file.txt", "ok three\n")], "back to json");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    exit(&world.sykli(&["review"], &[]), 0);
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("cannot be read"), "{said}");
+    assert!(said.contains("landing workflow itself"), "{said}");
+    assert!(said.contains("sykli approve"), "{said}");
     world.done();
 }
 

@@ -1404,8 +1404,10 @@ The branch checked out is marked `*`. For each branch:
 - **person** is whether a person's approval (`sykli approve`) of its tree
   against the base is `not-needed`, `needed`, `approved`, `stale` (kept
   against another tip: approve again), `unreadable` (a note that is not an
-  approval of the tree; a warning says why), `unknown`, or `-` when the
-  branch has no commit the base lacks. Where one is needed and not kept,
+  approval of the tree; a warning says why), `unknown`, `behind` when the
+  branch lacks commits of the base (the hook asks to merge them in first,
+  so nothing else is claimed), or `-` when the branch has no commit the
+  base lacks. Where one is needed and not kept,
   the line says what waits for a person: the paths the branch changes that a
   `land.person` pattern covers, and `land itself` when it changes what
   `land` means.
@@ -1432,8 +1434,8 @@ where its commit's contract cannot be read:
 |---|---|
 | `review` | `"required"` or `"off"`, as the branch's commit declares it (`"required"` without `land`) |
 | `person` | Its `land.person` patterns (`[]` when none) |
-| `needs` | What a push of it onto the base would need beyond its proof, as the pre-push hook decides it: `review` (bool), `person` (bool: an approval), `touched` (the changed paths a pattern of either side covers), `changes_land` (bool); null when the base or the change is unknown, or nothing is ahead |
-| `approval` | `"-"`, `"not-needed"`, `"needed"`, `"approved"`, `"stale"`, `"unreadable"` or `"unknown"`, as in the text; null when the base is unknown |
+| `needs` | What a push of it onto the base would need beyond its proof, as the pre-push hook decides it: `review` (bool), `person` (bool: an approval), `touched` (the changed paths a pattern of either side covers), `changes_land` (bool); null when the base or the change is unknown, nothing is ahead, or the branch is behind |
+| `approval` | `"-"`, `"behind"`, `"not-needed"`, `"needed"`, `"approved"`, `"stale"`, `"unreadable"` or `"unknown"`, as in the text; null when the base is unknown |
 | `approved_by` | The approval's `by` when `approval` is `"approved"`, else null |
 
 Older readers of `sykli-branch-status.v1` ignore `land`.

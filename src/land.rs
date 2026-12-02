@@ -337,6 +337,19 @@ pub(crate) fn kept(note: Option<&[u8]>, tree: &str, tip: &str) -> Kept {
             approval.schema
         ));
     }
+    let object_id =
+        |id: &str| matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    for (field, id) in [
+        ("tree", &approval.tree),
+        ("head", &approval.head),
+        ("base", &approval.base),
+    ] {
+        if !object_id(id) {
+            return Kept::Unreadable(format!(
+                "the approval of {tree} names a {field} that is no object id: {id:?}"
+            ));
+        }
+    }
     if approval.tree != tree {
         return Kept::Unreadable(format!(
             "the approval kept on {tree} is of another tree, {}",
@@ -528,7 +541,7 @@ fn read_changed(
 /// The first twelve characters of an object id, for messages.
 #[cfg(unix)]
 pub(crate) fn short(id: &str) -> &str {
-    &id[..id.len().min(12)]
+    id.char_indices().nth(12).map_or(id, |(at, _)| &id[..at])
 }
 
 /// Record a person's approval of the commit checked out at `root`, against
@@ -865,7 +878,7 @@ mod tests {
                 panic!("{:?}", kept(Some(&good), TREE, TIP));
             };
             assert_eq!(approval.why, "the person read it");
-            let elsewhere = note(|value| value["base"] = "4444".into());
+            let elsewhere = note(|value| value["base"] = "4".repeat(40).into());
             assert!(matches!(
                 kept(Some(&elsewhere), TREE, TIP),
                 Kept::Elsewhere(_)
@@ -879,7 +892,7 @@ mod tests {
                 ),
                 (
                     "another tree",
-                    note(|value| value["tree"] = "5555".into()),
+                    note(|value| value["tree"] = "5".repeat(40).into()),
                     "another tree",
                 ),
                 (
@@ -888,6 +901,16 @@ mod tests {
                     "no reason",
                 ),
                 ("no one", note(|value| value["by"] = "".into()), "no one"),
+                (
+                    "a base that is no object id",
+                    note(|value| value["base"] = "ab".repeat(10).replace('b', "\u{e9}").into()),
+                    "object id",
+                ),
+                (
+                    "a head that is no object id",
+                    note(|value| value["head"] = "HEAD".into()),
+                    "object id",
+                ),
                 (
                     "a field missing",
                     note(|value| {
@@ -901,6 +924,18 @@ mod tests {
                     other => panic!("{label}: {other:?}"),
                 }
             }
+        }
+
+        /// Ids are shortened for messages by characters, so text that is
+        /// no id cannot cut a character in two.
+        #[test]
+        fn a_short_id_never_splits_a_character() {
+            assert_eq!(short(&"a".repeat(40)), "a".repeat(12));
+            assert_eq!(short("abc"), "abc");
+            let wide = "\u{e9}".repeat(20);
+            assert_eq!(short(&wide), "\u{e9}".repeat(12));
+            let mixed = format!("{}\u{e9}", "a".repeat(11));
+            assert_eq!(short(&format!("{mixed}tail")), mixed);
         }
 
         #[test]
