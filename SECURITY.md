@@ -20,7 +20,7 @@ a review note with complete evidence, or start an overrule detached from its
 agent ancestry. Receipts and review notes are records, not signatures.
 
 A contract's `land` can make a change to named paths, and any change to
-`land` itself, wait for a person's `sykli approve`. An approval has the
+what `land` means, wait for a person's `sykli approve`. An approval has the
 limits an overrule has: it refuses the agent sessions sykli recognises and
 anything not at a terminal, and it is not proof of a person. A process
 running as the same user can get past that check, or write an approval note

@@ -1288,7 +1288,7 @@ ancestor:
 1. a review, unless both the pushed commit's `land` and the tip's turn it
    off;
 2. a person's approval, when the change touches a path a `land.person`
-   pattern of either covers, or changes `land` itself.
+   pattern of either covers, or changes what `land` means.
 
 It names everything that is missing, the review first, each with the
 command that supplies it, and refuses (exit 1):
@@ -1299,11 +1299,14 @@ sykli hook pre-push: 1a2b3c4d5e6f to refs/heads/main: .sykli/receipts/rcpt_….j
 sykli hook pre-push: refusing to push 1a2b3c4d5e6f to refs/heads/main: the change touches AGENTS.md, which this repository's contract (land.person) says waits for a person, and no person has approved 1a2b3c4d5e6f against origin's main (9f8e7d6c5b4a): a person runs, at a terminal with 1a2b3c4d5e6f checked out: sykli approve "<why>"
 ```
 
-A push cannot relax the workflow on its own say. Whatever the change to
-`land` (turning the review off, dropping a pattern, adding `land` where
-there was none), it waits for a person, and the review is asked if either
-side asks for it; a pattern of the tip's still covers what the push
-changes. A tip whose contract cannot be read is taken as a change of
+A push cannot relax the workflow on its own say. Any change to what
+`land` means (turning the review off, dropping or adding a pattern, a
+`land` that asks for something where there was none, or none where there
+was one) waits for a person, and the review is asked if either side asks
+for it; a pattern of the tip's still covers what the push changes. The two
+sides are compared as they apply, defaults filled in, so a change that
+keeps the meaning (adding `"land": {}`, writing out `"review": "required"`)
+does not. A tip whose contract cannot be read is taken as a change of
 workflow. With `--contract` naming a contract outside the repository, that
 one contract judges both sides, so its `land` never changes with a push.
 The paths a push changes are read only when some pattern could cover one
@@ -1325,8 +1328,9 @@ recorded). It is kept as a git note on the tree under
 
 `by` is git's `user.name <user.email>` where it was given, `at` seconds
 since the epoch. The hook counts it only for that tree against exactly the
-tip the push replaces: a new commit, or the same tree on a moved tip, needs
-a new one. It never replaces the proof, and never a review: a required
+tip the push replaces: a changed tree, or the same tree on a moved tip,
+needs a new one, while a new commit with the same tree (a reworded message)
+keeps it, as a review does. It never replaces the proof, and never a review: a required
 review must still be kept and not blocking, or overruled. The hook shares it
 with the review and the receipt before the branch moves. An approval has
 the limits an overrule has: it refuses the agents sykli recognises, and it
@@ -1350,7 +1354,7 @@ sykli.json lands on the default branch with:
   3. a person's approval of its tree against that tip (sykli approve) when the change touches
        AGENTS.md
        .github/**
-     or edits land itself
+     or changes what land means
 ```
 
 With `--json` it prints one `sykli-land.v1` document, for tools that show
@@ -1403,7 +1407,8 @@ The branch checked out is marked `*`. For each branch:
   approval of the tree; a warning says why), `unknown`, or `-` when the
   branch has no commit the base lacks. Where one is needed and not kept,
   the line says what waits for a person: the paths the branch changes that a
-  `land.person` pattern covers, and `land itself` when it changes `land`.
+  `land.person` pattern covers, and `land itself` when it changes what
+  `land` means.
 - **ahead** and **behind** count commits against the base (git 2.41 or later;
   `?` otherwise).
 
@@ -1820,7 +1825,7 @@ entry costs a re-run, never a result.
 | `verify` | Check a receipt against the current tree and contract; `--commit` ties it to a commit; `--json` |
 | `hook` | Git hook entrypoints that gate what is committed and pushed; pre-push decides whether a push may move the default branch and shares its receipt and review |
 | `review` | Have a fresh agent review the commit checked out against the default branch; the verdict is kept as a note on its tree, and the pre-push hook asks for it |
-| `approve` | Record a person's approval of the commit checked out, for a change the contract's `land.person` (or a change to `land`) says waits for one |
+| `approve` | Record a person's approval of the commit checked out, for a change the contract's `land.person` (or a change to what `land` means) says waits for one |
 
 Every command documents its flags and exit codes in `sykli <command> --help`.
 

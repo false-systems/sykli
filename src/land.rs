@@ -264,7 +264,7 @@ fn describe(contract: &str, declared: bool, land: &Land) -> String {
     });
     if land.person.is_empty() {
         text.push_str(
-            "  3. a person's approval (sykli approve) only when a change edits land itself\n",
+            "  3. a person's approval (sykli approve) only when a change changes what land means\n",
         );
     } else {
         text.push_str(
@@ -274,7 +274,7 @@ fn describe(contract: &str, declared: bool, land: &Land) -> String {
         for pattern in &land.person {
             text.push_str(&format!("       {pattern}\n"));
         }
-        text.push_str("     or edits land itself\n");
+        text.push_str("     or changes what land means\n");
     }
     text
 }
@@ -452,7 +452,7 @@ pub(crate) fn changed_from(
             "--stdin",
             "-r",
             "-z",
-            "--name-only",
+            "--name-status",
             "--no-renames",
             "--ignore-submodules=none",
         ])
@@ -479,38 +479,50 @@ pub(crate) fn changed_from(
         ));
     }
     written.map_err(|error| format!("git diff-tree: {error}"))?;
-    Ok(read_changed(&output.stdout, commits))
+    read_changed(&output.stdout, commits)
 }
 
-/// What `git diff-tree --stdin -z --name-only` printed for `commits`, in
-/// the order they were asked: each commit that changes anything, then its
-/// paths. A commit that changes nothing prints nothing, so a commit's id
-/// starts its section only where it comes next in that order.
+/// What `git diff-tree --stdin -z --name-status` printed for `commits`, in
+/// the order they were asked: each commit that changes anything, then a
+/// status and a path for each path it changes. A commit that changes
+/// nothing prints nothing. A path always follows its status, so a path
+/// named like a commit is still a path; anything else is an error, never
+/// "nothing changed".
 #[cfg_attr(not(unix), allow(dead_code))]
 fn read_changed(
     output: &[u8],
     commits: &[String],
-) -> std::collections::HashMap<String, Vec<String>> {
+) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
     let mut found = commits
         .iter()
         .map(|commit| (commit.clone(), Vec::new()))
         .collect::<std::collections::HashMap<_, _>>();
-    let (mut next, mut current) = (0, None);
-    for token in output
+    let mut tokens = output
         .split(|byte| *byte == 0)
         .filter(|token| !token.is_empty())
-    {
-        let token = String::from_utf8_lossy(token);
-        if let Some(at) = commits[next..].iter().position(|commit| *commit == token) {
-            current = Some(commits[next + at].clone());
-            next += at + 1;
+        .map(String::from_utf8_lossy);
+    let (mut next, mut current) = (0, None);
+    while let Some(token) = tokens.next() {
+        let status = token.len() == 1 && token.bytes().all(|byte| byte.is_ascii_uppercase());
+        if status {
+            let path = tokens
+                .next()
+                .ok_or_else(|| format!("git diff-tree gave status {token} and no path"))?;
+            let paths = current
+                .as_ref()
+                .and_then(|commit| found.get_mut(commit))
+                .ok_or_else(|| format!("git diff-tree listed {path} before any commit"))?;
+            paths.push(path.into_owned());
             continue;
         }
-        if let Some(paths) = current.as_ref().and_then(|commit| found.get_mut(commit)) {
-            paths.push(token.into_owned());
-        }
+        let at = commits[next..]
+            .iter()
+            .position(|commit| *commit == token)
+            .ok_or_else(|| format!("git diff-tree printed {token:?} where a commit was due"))?;
+        current = Some(commits[next + at].clone());
+        next += at + 1;
     }
-    found
+    Ok(found)
 }
 
 /// The first twelve characters of an object id, for messages.
@@ -523,13 +535,22 @@ pub(crate) fn short(id: &str) -> &str {
 /// its merge base with `base_ref`. The caller has made the person check.
 #[cfg(unix)]
 pub(crate) fn approve(root: &Path, base_ref: &str, why: &str) -> Result<Approval, String> {
-    use crate::review::{git, now, uncommitted, write_note};
+    use crate::review::{git, uncommitted};
     if uncommitted(root)? {
         return Err(
             "uncommitted or untracked files here: an approval is of a commit, so commit first"
                 .into(),
         );
     }
+    // HEAD is resolved once: the tree and the base are that commit's.
+    let head = git(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    approve_commit(root, &head, base_ref, why)
+}
+
+/// `approve` for the commit `head`, as resolved.
+#[cfg(unix)]
+fn approve_commit(root: &Path, head: &str, base_ref: &str, why: &str) -> Result<Approval, String> {
+    use crate::review::{git, now, write_note};
     let name = git(root, &["config", "user.name"])
         .ok()
         .filter(|name| !name.trim().is_empty())
@@ -541,10 +562,13 @@ pub(crate) fn approve(root: &Path, base_ref: &str, why: &str) -> Result<Approval
         Ok(email) if !email.trim().is_empty() => format!("{name} <{email}>"),
         _ => name,
     };
-    let head = git(root, &["rev-parse", "HEAD"])?;
-    let tree = git(root, &["rev-parse", "HEAD^{tree}"])?;
-    let base = git(root, &["merge-base", base_ref, "HEAD"])
+    let tree = git(
+        root,
+        &["rev-parse", "--verify", &format!("{head}^{{tree}}")],
+    )?;
+    let base = git(root, &["merge-base", base_ref, head])
         .map_err(|error| format!("no common ancestor with {base_ref} ({error}): fetch it first"))?;
+    let head = head.to_string();
     if base == head {
         return Err(format!(
             "nothing to approve: this commit is already in {base_ref}"
@@ -771,13 +795,31 @@ mod tests {
     #[test]
     fn each_commits_paths_are_read_from_one_listing() {
         let [a, b, c] = ["a".repeat(40), "b".repeat(40), "c".repeat(40)];
+        let commits = [a.clone(), b.clone(), c.clone()];
         // `b` changes nothing, so it prints nothing.
-        let output = format!("{a}\0AGENTS.md\0src/x.rs\0{c}\0{b}x.rs\0");
-        let found = read_changed(output.as_bytes(), &[a.clone(), b.clone(), c.clone()]);
+        let output = format!("{a}\0M\0AGENTS.md\0D\0src/x.rs\0{c}\0A\0{b}x.rs\0");
+        let found = read_changed(output.as_bytes(), &commits).unwrap();
         assert_eq!(found[&a], ["AGENTS.md", "src/x.rs"]);
         assert!(found[&b].is_empty());
         assert_eq!(found[&c], [format!("{b}x.rs")]);
-        assert!(read_changed(b"", std::slice::from_ref(&a))[&a].is_empty());
+        assert!(read_changed(b"", std::slice::from_ref(&a)).unwrap()[&a].is_empty());
+        // A path named like a later commit is a path: it follows its status.
+        let output = format!("{a}\0A\0{c}\0{c}\0M\0AGENTS.md\0");
+        let found = read_changed(output.as_bytes(), &commits).unwrap();
+        assert_eq!(found[&a], std::slice::from_ref(&c));
+        assert_eq!(found[&c], ["AGENTS.md"]);
+        // Anything else is not read as nothing changed.
+        for output in [
+            format!("{a}\0M\0"),
+            format!("{b}\0{a}\0M\0x\0"),
+            "M\0x\0".to_string(),
+            format!("{a}\0AGENTS.md\0"),
+        ] {
+            assert!(
+                read_changed(output.as_bytes(), &commits).is_err(),
+                "{output:?} was read"
+            );
+        }
     }
 
     #[test]
@@ -887,6 +929,31 @@ mod tests {
                     &git(&["rev-parse", "refs/remotes/origin/main"])
                 ),
                 Kept::Approved(record)
+            );
+        }
+
+        /// What is approved is one commit, resolved once: its tree and its
+        /// merge base are that commit's, wherever HEAD goes meanwhile.
+        #[test]
+        fn an_approval_is_of_one_commit_resolved_once() {
+            let root = branch_repo("approve-one-commit");
+            let git = |args: &[&str]| crate::review::git(&root, args).unwrap();
+            let approved = git(&["rev-parse", "HEAD"]);
+            run_git(&root, &["checkout", "--quiet", "-b", "other", "HEAD~1"]);
+            std::fs::write(root.join("other.txt"), "other\n").unwrap();
+            run_git(&root, &["add", "-A"]);
+            run_git(&root, &["commit", "-q", "-m", "other"]);
+            let record =
+                approve_commit(&root, &approved, "refs/remotes/origin/main", "read it").unwrap();
+            assert_eq!(record.head, approved);
+            assert_eq!(
+                record.tree,
+                git(&["rev-parse", &format!("{approved}^{{tree}}")])
+            );
+            assert_ne!(record.tree, git(&["rev-parse", "HEAD^{tree}"]));
+            assert_eq!(
+                record.base,
+                git(&["merge-base", "refs/remotes/origin/main", &approved])
             );
         }
 

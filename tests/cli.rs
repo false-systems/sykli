@@ -463,7 +463,7 @@ fn plan_land_shows_the_declared_landing_workflow() {
         "sykli approve",
         "AGENTS.md",
         ".github/**",
-        "land itself",
+        "what land means",
     ] {
         assert!(said.contains(word), "{word}: {said}");
     }

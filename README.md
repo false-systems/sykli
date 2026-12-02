@@ -127,7 +127,7 @@ notes, before the branch moves. On Windows it judges the receipt alone.
 What a push needs beyond its proof is the repository's to declare, in the
 contract's optional `land`: `"review": "off"` lands on proof alone, and
 `"person": ["AGENTS.md", ".github/**"]` makes a change to those paths, or to
-`land` itself, wait for a person's `sykli approve "<why>"` of exactly that
+what `land` means, wait for a person's `sykli approve "<why>"` of exactly that
 tree. `sykli plan --land` prints the workflow, and `sykli status` shows where
 each branch stands ([reference](docs/reference.md#the-landing-workflow)).
 

@@ -393,7 +393,7 @@ no terminal); that is not proof of a person, and an agent never runs it.
 The contract's optional `land` declares the rest of the way
 (`sykli plan --land --json` prints it as `sykli-land.v1`: `declared`,
 `review`, `person`): `"review": "off"` lands on proof alone, and a change to
-a path a `land.person` pattern covers, or any change to `land` itself, waits
+a path a `land.person` pattern covers, or any change to what `land` means, waits
 for a person's approval of exactly that tree against exactly that tip. The
 refusal names the paths and `sykli approve "<why>"`. That is the person's
 command, refused to agents as `--overrule` is: stop and ask the person to run

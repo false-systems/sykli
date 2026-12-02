@@ -576,7 +576,7 @@ enum Command {
            uncommitted or untracked files, git names no user.name, an unknown default branch,\n     \
            or the commit is already in it\n\n\
         A contract's land.person lists path patterns whose change waits for a person, and a\n\
-        change to land itself always does. The pre-push hook then lets a push to the default\n\
+        change to what land means always does. The pre-push hook then lets a push to the default\n\
         branch through only with an approval of the pushed commit's tree against exactly the\n\
         tip it replaces, beside the proof and the review the contract asks for: an approval\n\
         never replaces either, and a blocking review still needs `sykli review --overrule`.\n\n\
@@ -585,8 +585,8 @@ enum Command {
         git note on the tree under refs/notes/sykli/approval (JSON, sykli-approval.v1: tree,\n\
         head, base, why, by as git's user.name <user.email>, at in seconds), replacing one\n\
         kept there, and the hook shares it with the remote with the review and the receipt.\n\
-        A new commit is a new tree and needs a new approval, and so does the same tree on\n\
-        another tip.\n\n\
+        A changed tree needs a new approval, and so does the same tree on another tip; a\n\
+        new commit with the same tree (a reworded message) keeps it, as a review does.\n\n\
         Refused, as `review --overrule` is, to the agent sessions sykli recognises: an agent\n\
         session's or `toimija run`'s marker in the environment, an agent CLI (claude, codex,\n\
         pi, opencode, gemini, cursor-agent) or `toimija run` among the processes above this\n\
@@ -665,8 +665,8 @@ enum Hook {
         the remote has no tip, and no review is asked.\n\n\
         The contract's optional land declares the rest (`sykli plan --land` prints it):\n\
         \"review\": \"off\" asks no review where both the pushed commit's land and the tip's\n\
-        say so, and land.person names path patterns whose change, like any change to land\n\
-        itself, also needs a person's approval of the tree against exactly that tip: the\n\
+        say so, and land.person names path patterns whose change, like a change to what land\n\
+        means, also needs a person's approval of the tree against exactly that tip: the\n\
         note `sykli approve` keeps under refs/notes/sykli/approval (sykli-approval.v1).\n\
         Everything missing is named, the review first. Then, before the branch moves, the\n\
         receipt is attached to the tree as a note under refs/notes/sykli/receipt, the\n\

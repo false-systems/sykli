@@ -16,7 +16,7 @@ contract consumer can observe; internal refactors are not listed.
   to a gated branch (Linux and macOS): a review unless both the pushed
   commit's `land` and the tip's turn it off, and a person's approval of the
   pushed tree against exactly the tip when the change touches a covered path
-  or changes `land` itself; it names everything missing, the review first.
+  or changes what `land` means; it names everything missing, the review first.
   Unknown keys, a bad `review`, a `land` that is not an object and a
   malformed pattern make the contract invalid. A contract without `land` is
   judged, hashed and written as before; one with it needs a sykli that knows

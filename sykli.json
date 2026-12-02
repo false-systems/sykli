@@ -193,6 +193,7 @@
       "SECURITY.md",
       "src/hook.rs",
       "src/land.rs",
+      "src/lib.rs",
       "src/review.rs",
       ".github/**"
     ]
