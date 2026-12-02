@@ -40,7 +40,10 @@
   ],
   "independent": "yes",
   "at": 1796213643,
-  "overruled": null,
+  "overruled": {
+    "why": "Same-account edge cases only after 4 review rounds; SECURITY.md says the gate does not stop them (sykli#124)",
+    "at": 1796214499
+  },
   "prompt": "sykli-review-prompt.v2",
   "addressed_reviewer": false,
   "verdict_like_lines": 0
