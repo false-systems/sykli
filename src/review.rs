@@ -806,7 +806,7 @@ pub(crate) fn person_at_terminal(
         Err(error) => {
             return Err(format!(
                 "only a person overrules a review: the processes above this one cannot be \
-                 read, so an agent among them cannot be ruled out ({error})"
+                 read or judged, so an agent among them cannot be ruled out ({error})"
             ));
         }
     }
@@ -840,7 +840,9 @@ pub(crate) fn agent_among(processes: &[Process], start: u32) -> Result<Option<St
             .iter()
             .find(|process| process.pid == at)
             .ok_or_else(|| format!("process {at} is not in the list of processes"))?;
-        if let Some(agent) = agent_named(process) {
+        if let Some(agent) =
+            agent_named(process).map_err(|why| format!("process {}: {why}", process.pid))?
+        {
             return Ok(Some(format!("{agent} (pid {})", process.pid)));
         }
         if !seen.insert(at) || process.ppid == at || process.ppid == 0 {
@@ -850,46 +852,131 @@ pub(crate) fn agent_among(processes: &[Process], start: u32) -> Result<Option<St
     }
 }
 
-/// Which agent CLI, or `toimija run`, a process is, if it is one.
-fn agent_named(process: &Process) -> Option<&'static str> {
+/// Options of `node`, `bun` and `deno` that take the next word as their
+/// value, so that word is not the script. (`-c` is `--check` to node, which
+/// runs nothing, and `--config` to the others.)
+const VALUE_OPTIONS: [&str; 24] = [
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+    "--inspect-port",
+    "--debug-port",
+    "--input-type",
+    "--title",
+    "-C",
+    "--conditions",
+    "--env-file",
+    "--watch-path",
+    "--redirect-warnings",
+    "--openssl-config",
+    "--icu-data-dir",
+    "--preload",
+    "--cwd",
+    "-c",
+    "--config",
+    "--tsconfig-override",
+    "--import-map",
+    "--lock",
+    "--location",
+];
+
+/// Options that hand the interpreter code to run inline.
+const INLINE_OPTIONS: [&str; 4] = ["-e", "--eval", "-p", "--print"];
+
+/// Which agent CLI, or `toimija run`, a process is: Some when it is one,
+/// None when it is not, and an error when that cannot be told (inline code
+/// under an interpreter, which can start anything).
+fn agent_named(process: &Process) -> Result<Option<&'static str>, String> {
     let base = |word: &str| -> String {
         let name = word.rsplit('/').next().unwrap_or(word);
         name.trim_start_matches('-').to_string()
     };
-    let agent = |name: &str| AGENT_PROGRAMS.iter().copied().find(|agent| *agent == name);
     let names = [
         Some(base(&process.name)),
         process.args.first().map(|word| base(word)),
     ];
     for name in names.iter().flatten() {
-        if let Some(found) = agent(name) {
-            return Some(found);
+        if let Some(found) = agent_program(name) {
+            return Ok(Some(found));
         }
         // `toimija run`, with any global option before it (`-v`,
         // `--log-format json`). Its other commands start no process that
         // could ask for an overrule.
         if name == "toimija" && process.args.iter().skip(1).any(|arg| arg == "run") {
-            return Some("toimija run");
+            return Ok(Some("toimija run"));
         }
         if INTERPRETERS.contains(&name.as_str()) {
-            // `bun run SCRIPT`, `deno run SCRIPT`: the script follows `run`.
-            let script = process
-                .args
-                .iter()
-                .skip(1)
-                .find(|arg| !arg.starts_with('-') && *arg != "run")
-                .map(|arg| base(arg))
-                .unwrap_or_default();
-            let stem = [".js", ".mjs", ".cjs", ".ts"]
-                .iter()
-                .find_map(|extension| script.strip_suffix(extension))
-                .unwrap_or(&script);
-            if let Some(found) = agent(stem) {
-                return Some(found);
+            if let Some(found) = script_agent(name, &process.args)? {
+                return Ok(Some(found));
             }
         }
     }
-    None
+    Ok(None)
+}
+
+fn agent_program(name: &str) -> Option<&'static str> {
+    AGENT_PROGRAMS.iter().copied().find(|agent| *agent == name)
+}
+
+/// The agent CLI an interpreter's command line (`args`, its own name
+/// first) runs as its script, if it does. The script is the first word
+/// that is neither an option nor the value of one in `VALUE_OPTIONS`
+/// (`bun run` and `deno run` aside). After an option it does not know, the
+/// next word may be that option's value rather than the script, so every
+/// later word is looked at: when unsure, an agent is found rather than
+/// missed. Inline code is an error: what it starts cannot be told.
+fn script_agent(interpreter: &str, args: &[String]) -> Result<Option<&'static str>, String> {
+    let stem = |word: &str| -> String {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        [".js", ".mjs", ".cjs", ".ts"]
+            .iter()
+            .find_map(|extension| name.strip_suffix(extension))
+            .unwrap_or(name)
+            .to_string()
+    };
+    let inline = || format!("{interpreter} runs inline code, which can start any program");
+    let mut words = args.iter().skip(1);
+    let mut uncertain = false;
+    let mut first = true;
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return Ok(words.next().and_then(|script| agent_program(&stem(script))));
+        }
+        if word.len() > 1 && word.starts_with('-') {
+            let option = word
+                .split_once('=')
+                .map_or(word.as_str(), |(option, _)| option);
+            if INLINE_OPTIONS.contains(&option) {
+                return Err(inline());
+            }
+            if !word.contains('=') {
+                if VALUE_OPTIONS.contains(&option) {
+                    words.next();
+                } else {
+                    uncertain = true;
+                }
+            }
+            continue;
+        }
+        if first && interpreter != "node" && word == "run" {
+            first = false;
+            continue;
+        }
+        if first && interpreter == "deno" && word == "eval" {
+            return Err(inline());
+        }
+        first = false;
+        if let Some(found) = agent_program(&stem(word)) {
+            return Ok(Some(found));
+        }
+        if !uncertain {
+            // It was the script, and it is no agent.
+            return Ok(None);
+        }
+    }
+    Ok(None)
 }
 
 /// The processes from `start` up to the system's, as the system lists them:
@@ -1842,6 +1929,33 @@ pub(crate) mod tests {
                 "pi",
             ),
             ("bun", "bun run /x/opencode.ts", "opencode"),
+            // Options that take a value as the next word, before the script.
+            (
+                "node",
+                "node --require /x/hook.js /opt/codex/bin/codex.js exec",
+                "codex",
+            ),
+            (
+                "node",
+                "node -r tsx /x/.pi/agent/node_modules/.bin/pi",
+                "pi",
+            ),
+            ("node", "node --import tsx /x/opencode.ts", "opencode"),
+            ("node", "node --loader ts-node/esm /x/claude.mjs", "claude"),
+            (
+                "node",
+                "node --experimental-loader l.mjs /x/claude.mjs",
+                "claude",
+            ),
+            ("node", "node --inspect-port 9229 /x/codex.js", "codex"),
+            ("node", "node --input-type module /x/codex.js", "codex"),
+            ("node", "node --title agent /x/codex.js", "codex"),
+            ("node", "node --require=/x/hook.js -- /x/codex.js", "codex"),
+            // An option it does not know may have taken the next word: every
+            // later word is looked at.
+            ("node", "node --stack-size 900 /x/codex.js", "codex"),
+            ("bun", "bun --preload ./p.ts run /x/opencode.ts", "opencode"),
+            ("deno", "deno run --config deno.json /x/claude.ts", "claude"),
             ("opencode", "opencode", "opencode"),
             ("pi", "pi", "pi"),
             ("gemini", "gemini -p x", "gemini"),
@@ -1882,6 +1996,8 @@ pub(crate) mod tests {
             ("toimija", "toimija side"),
             ("toimija", "toimija graph --follow"),
             ("node", "node server.js"),
+            ("node", "node --require /x/hook.js server.js"),
+            ("node", "node --no-warnings server.js"),
             ("node", "node"),
             ("piano", "piano"),
             ("claude-sync", "claude-sync"),
@@ -1956,6 +2072,30 @@ pub(crate) mod tests {
 
     /// In a container the agent can be the first process: it is judged
     /// like any other.
+    /// Inline code (`node -e`, `-p`, `deno eval`) can start anything: what it
+    /// runs cannot be told, so it is never taken for "no agent".
+    #[test]
+    fn inline_code_under_an_interpreter_cannot_be_judged() {
+        for args in [
+            "node -e require('/x/codex.js')",
+            "node --eval=x",
+            "node -p 1",
+            "node --print 1",
+            "bun -e x",
+            "deno eval x",
+        ] {
+            let name = args.split_whitespace().next().unwrap();
+            let chain = [
+                process(9, 8, "sykli", "sykli"),
+                process(8, 1, name, args),
+                process(1, 0, "/sbin/launchd", "/sbin/launchd"),
+            ];
+            let error = agent_among(&chain, 9).unwrap_err();
+            assert!(error.contains("inline code"), "{args}: {error}");
+            assert!(error.contains("process 8"), "{args}: {error}");
+        }
+    }
+
     #[test]
     fn an_agent_that_is_the_first_process_is_found() {
         let container = [

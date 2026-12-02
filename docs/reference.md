@@ -1033,9 +1033,12 @@ A person who accepts a blocking finding runs
 sessions sykli can recognise: an agent session's or `toimija run`'s marker in
 the environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `TOIMIJA_SESSION` and the
 like), an agent CLI (`claude`, `codex`, `pi`, `opencode`, `gemini`,
-`cursor-agent`, or a script of that name under `node`, `bun` or `deno`) or
-`toimija run` among the processes above it (read from `/proc` on Linux and
-`/bin/ps` on macOS; when they cannot be read, it is refused), and stdin or
+`cursor-agent`, or a script of that name under `node`, `bun` or `deno`,
+found past the options that take a value; after an option it does not know,
+every later word is looked at) or `toimija run` among the processes above it
+(read from `/proc` on Linux and `/bin/ps` on macOS; when they cannot be read,
+or an interpreter runs inline code with `-e`, `-p` or `deno eval`, it is
+refused), and stdin or
 stderr that is not a terminal. That is not proof of a person: a process can
 unset the markers, start the command detached from its own ancestry and give
 it a terminal. So it records the reason and the time, never who. Only a
