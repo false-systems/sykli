@@ -81,30 +81,55 @@ pub(crate) fn pattern(text: &str) -> Result<Pattern, String> {
 
 impl Pattern {
     /// Whether `path` (from the repository's root, `/`-separated) is one the
-    /// pattern matches, or is under one.
+    /// pattern matches, or is under one: whether the pattern matches some
+    /// leading run of the path's parts. Worked out one segment at a time
+    /// against every part at once, so each glob is tried on each part at
+    /// most once, however many `**` the pattern has.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn covers(&self, path: &str) -> bool {
         let parts = path.split('/').collect::<Vec<_>>();
-        (1..=parts.len()).any(|leading| matches(&self.segments, &parts[..leading]))
+        // `reached[j]`: the segments read so far match the first `j` parts.
+        let mut reached = vec![false; parts.len() + 1];
+        reached[0] = true;
+        for segment in &self.segments {
+            match segment {
+                // Any number of whole parts: every place from one reached on.
+                Segment::Any => {
+                    let mut any = false;
+                    for at in &mut reached {
+                        any |= *at;
+                        *at = any;
+                    }
+                }
+                // One part the glob matches, after a place reached. Last
+                // place first, so `reached[j - 1]` is still the one before.
+                Segment::Glob(glob) => {
+                    for j in (1..reached.len()).rev() {
+                        reached[j] =
+                            reached[j - 1] && wildcard(glob.as_bytes(), parts[j - 1].as_bytes());
+                    }
+                    reached[0] = false;
+                }
+            }
+        }
+        // Matching no part covers nothing.
+        reached[1..].contains(&true)
     }
 }
 
-/// Whether the segments match the path's parts exactly.
-#[cfg_attr(not(unix), allow(dead_code))]
-fn matches(pattern: &[Segment], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((Segment::Any, rest)) => (0..=path.len()).any(|skip| matches(rest, &path[skip..])),
-        Some((Segment::Glob(glob), rest)) => path.split_first().is_some_and(|(first, tail)| {
-            wildcard(glob.as_bytes(), first.as_bytes()) && matches(rest, tail)
-        }),
-    }
+#[cfg(test)]
+thread_local! {
+    /// How many times `wildcard` ran on this thread, for the test that
+    /// bounds what matching a path costs.
+    static WILDCARDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether `text` (one segment) matches `glob`, where `*` matches any run of
 /// bytes and every other byte itself.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn wildcard(glob: &[u8], text: &[u8]) -> bool {
+    #[cfg(test)]
+    WILDCARDS.with(|ran| ran.set(ran.get() + 1));
     let (mut g, mut t) = (0, 0);
     // The last `*` seen, and where in `text` it is matched up to.
     let mut star = None;
@@ -669,6 +694,88 @@ mod tests {
             let pattern = pattern(text).unwrap_or_else(|error| panic!("{text}: {error}"));
             assert_eq!(pattern.covers(path), covered, "{text:?} covers {path:?}");
         }
+    }
+
+    /// A pattern with many `**` is matched against a deep path segment by
+    /// segment: each of its globs is tried on each of the path's parts at
+    /// most once, never once for every way the `**` could split the path,
+    /// which took 19 s for an 81-part path in `sykli status`.
+    #[test]
+    fn many_double_stars_cost_at_most_globs_times_parts() {
+        let pattern = pattern("**/a/**/a/**/a/**/a/**/a/**/b").unwrap();
+        let globs = pattern
+            .segments
+            .iter()
+            .filter(|segment| matches!(segment, Segment::Glob(_)))
+            .count();
+        for (path, covered) in [
+            (format!("{}/c", ["a"; 24].join("/")), false),
+            (format!("{}/b/c", ["a"; 24].join("/")), true),
+        ] {
+            let parts = path.split('/').count();
+            WILDCARDS.with(|ran| ran.set(0));
+            assert_eq!(pattern.covers(&path), covered, "{path}");
+            let tried = WILDCARDS.with(std::cell::Cell::get);
+            assert!(
+                tried <= globs * parts,
+                "{path}: {tried} segment matches, more than {globs} globs times {parts} parts"
+            );
+        }
+    }
+
+    /// The rule read the plain way, as `covers` once did: try every leading
+    /// run of the path, and every number of parts for each `**`. Right, and
+    /// exponential in the number of `**`.
+    fn covers_plainly(pattern: &Pattern, path: &str) -> bool {
+        fn matches(pattern: &[Segment], path: &[&str]) -> bool {
+            match pattern.split_first() {
+                None => path.is_empty(),
+                Some((Segment::Any, rest)) => {
+                    (0..=path.len()).any(|skip| matches(rest, &path[skip..]))
+                }
+                Some((Segment::Glob(glob), rest)) => {
+                    path.split_first().is_some_and(|(first, tail)| {
+                        wildcard(glob.as_bytes(), first.as_bytes()) && matches(rest, tail)
+                    })
+                }
+            }
+        }
+        let parts = path.split('/').collect::<Vec<_>>();
+        (1..=parts.len()).any(|leading| matches(&pattern.segments, &parts[..leading]))
+    }
+
+    /// Every pattern of up to four segments, against every path of up to
+    /// four parts, over a small alphabet, gets the answer the plain reading
+    /// gives.
+    #[test]
+    fn covers_answers_as_the_plain_reading_does() {
+        fn every(of: &[&str], most: usize) -> Vec<String> {
+            let mut all = of.iter().map(|one| one.to_string()).collect::<Vec<_>>();
+            let mut last = all.clone();
+            for _ in 1..most {
+                last = last
+                    .iter()
+                    .flat_map(|before| of.iter().map(move |one| format!("{before}/{one}")))
+                    .collect();
+                all.extend(last.iter().cloned());
+            }
+            all
+        }
+        // An empty part too, which no pattern has but a path could.
+        let paths = every(&["a", "b", "ab", ""], 4);
+        let mut compared = 0;
+        for text in every(&["**", "*", "a", "a*", "*b", "b"], 4) {
+            let pattern = pattern(&text).unwrap_or_else(|error| panic!("{text}: {error}"));
+            for path in &paths {
+                assert_eq!(
+                    pattern.covers(path),
+                    covers_plainly(&pattern, path),
+                    "{text:?} covers {path:?}"
+                );
+                compared += 1;
+            }
+        }
+        assert_eq!(compared, 1554 * 340);
     }
 
     #[test]
