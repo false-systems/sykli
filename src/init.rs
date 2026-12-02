@@ -519,6 +519,7 @@ fn write(
     let written = Contract {
         schema: "sykli-contract.v1".into(),
         tasks: detected.tasks,
+        land: None,
     };
     // What `validate` and `run` refuse before any task, judged from the same
     // listing: `init` writes no contract they would refuse. In a

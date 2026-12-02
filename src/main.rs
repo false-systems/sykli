@@ -21,6 +21,7 @@ mod hook;
 mod init;
 #[cfg(unix)]
 mod journal;
+mod land;
 mod repo;
 #[cfg(unix)]
 mod review;
@@ -4117,6 +4118,9 @@ fn contract_input_record(path: &Path) -> Option<InputRecord> {
 fn validate(contract: &Contract) -> Result<Vec<Vec<usize>>, String> {
     if contract.schema != "sykli-contract.v1" {
         return Err(format!("unsupported schema {:?}", contract.schema));
+    }
+    if let Some(declared) = &contract.land {
+        land::validate(declared)?;
     }
 
     let mut names = HashMap::with_capacity(contract.tasks.len());
@@ -9290,6 +9294,7 @@ mod tests {
         let contract = Contract {
             schema: "sykli-contract.v1".into(),
             tasks: vec![task("reused", true), task("ships", false)],
+            land: None,
         };
         let offering = Offering(std::cell::Cell::new(0));
         let decided = execute_all(
@@ -9999,6 +10004,7 @@ mod tests {
                 contract_inputs: vec![],
                 reuse: true,
             }],
+            land: None,
         };
         let runtime = shell_runtime().unwrap();
         let cache = LocalCache::new(&root);

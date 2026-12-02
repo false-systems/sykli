@@ -9,6 +9,55 @@ use std::path::PathBuf;
 pub struct Contract {
     pub schema: String,
     pub tasks: Vec<Task>,
+    /// How a change lands on the default branch. None (no `land` key) lands
+    /// as before: a passing receipt and a review.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "land"
+    )]
+    pub land: Option<Land>,
+}
+
+/// `land`: what the pre-push hook asks of a push to the default branch
+/// besides a passing receipt of the pushed commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Land {
+    /// Whether a `sykli review` against the tip the push replaces is asked.
+    #[serde(default)]
+    pub review: Review,
+    /// Path patterns from the repository's root (`*` within a segment, `**`
+    /// across segments; one covers everything under what it matches) whose
+    /// change waits for a person's `sykli approve`.
+    #[serde(default)]
+    pub person: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Review {
+    /// A review is asked, as without `land`.
+    #[default]
+    Required,
+    /// A push lands on its proof alone (and a person's word where `person`
+    /// asks for it).
+    Off,
+}
+
+/// `land` as the contract writes it, with every error saying it is about
+/// `land`: unknown keys, an unknown `review` and anything but an object are
+/// errors, never ignored.
+fn land<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Land>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if !value.is_object() {
+        return Err(serde::de::Error::custom(
+            "land must be an object, such as {\"review\": \"required\", \"person\": [\"AGENTS.md\"]}",
+        ));
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|error| serde::de::Error::custom(format!("land: {error}")))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -63,6 +112,7 @@ impl Pipeline {
             contract: Contract {
                 schema: "sykli-contract.v1".into(),
                 tasks: Vec::new(),
+                land: None,
             },
         }
     }
@@ -174,5 +224,48 @@ mod tests {
         assert_eq!(value["schema"], "sykli-contract.v1");
         assert_eq!(value["tasks"][0]["name"], "test");
         assert!(value["tasks"][0].get("outputs").is_none());
+        // A contract without `land` is written as before it existed.
+        assert!(value.get("land").is_none());
+    }
+
+    fn contract(land: &str) -> Result<Contract, String> {
+        serde_json::from_str(&format!(
+            r#"{{"schema":"sykli-contract.v1","tasks":[],"land":{land}}}"#
+        ))
+        .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn land_is_read_with_its_defaults() {
+        let none: Contract =
+            serde_json::from_str(r#"{"schema":"sykli-contract.v1","tasks":[]}"#).unwrap();
+        assert_eq!(none.land, None);
+        assert_eq!(contract("{}").unwrap().land, Some(Land::default()));
+        assert_eq!(Land::default().review, Review::Required);
+        let declared = contract(r#"{"review":"off","person":["AGENTS.md",".github/**"]}"#)
+            .unwrap()
+            .land
+            .unwrap();
+        assert_eq!(declared.review, Review::Off);
+        assert_eq!(declared.person, ["AGENTS.md", ".github/**"]);
+    }
+
+    #[test]
+    fn a_land_it_cannot_read_is_an_error_that_names_land() {
+        for (land, said) in [
+            (r#"{"reviews":"off"}"#, "unknown field `reviews`"),
+            (r#"{"review":"maybe"}"#, "unknown variant `maybe`"),
+            (r#"{"review":"Required"}"#, "unknown variant `Required`"),
+            (r#"{"person":"AGENTS.md"}"#, "invalid type"),
+            ("null", "land must be an object"),
+            ("[]", "land must be an object"),
+            ("true", "land must be an object"),
+        ] {
+            let error = contract(land)
+                .err()
+                .unwrap_or_else(|| panic!("{land} was read"));
+            assert!(error.contains("land"), "{land}: {error}");
+            assert!(error.contains(said), "{land}: {error}");
+        }
     }
 }
