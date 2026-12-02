@@ -28,7 +28,10 @@
   ],
   "independent": "yes",
   "at": 1796217434,
-  "overruled": null,
+  "overruled": {
+    "why": "One narrow edge left after 4 review rounds: status may show land unknown for a checkout carrying only sykli.rs; never a wrong verdict (sykli#125)",
+    "at": 1796224167
+  },
   "prompt": "sykli-review-prompt.v2",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
