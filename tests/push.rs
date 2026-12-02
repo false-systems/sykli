@@ -220,22 +220,53 @@ impl World {
     }
 }
 
-/// A directory of the test's own under Cargo's target directory, where the
-/// reviewer is installed: an agent CLI lives outside any temporary
-/// directory, and `sykli review` refuses one inside a temporary directory.
+/// A directory of the test's own where the reviewer is installed, outside
+/// every temporary directory, since `sykli review` refuses a reviewer in
+/// one: under Cargo's target directory, or, where that is itself in a
+/// temporary directory (`CARGO_TARGET_DIR=/tmp/...`), under the user's cache
+/// directory. Removed by `World::done`.
 fn installed_bin(name: &str) -> PathBuf {
-    let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sykli-push-bin-{name}"));
-    let temp = fs::canonicalize(std::env::temp_dir()).unwrap();
-    fs::create_dir_all(&bin).unwrap();
-    assert!(
-        !fs::canonicalize(&bin).unwrap().starts_with(&temp)
-            && !bin.starts_with("/tmp")
-            && !bin.starts_with("/private/tmp"),
-        "these tests install their reviewer under CARGO_TARGET_TMPDIR, which must not be \
-         in a temporary directory: {}",
-        bin.display()
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|cache| cache.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cache")));
+    let bases = [
+        Some(PathBuf::from(env!("CARGO_TARGET_TMPDIR"))),
+        cache.map(|cache| cache.join("sykli-tests")),
+    ];
+    for base in bases.into_iter().flatten() {
+        fs::create_dir_all(&base).unwrap();
+        if !temporary(&fs::canonicalize(&base).unwrap()) {
+            let bin = base.join(format!("sykli-push-bin-{name}"));
+            fs::create_dir_all(&bin).unwrap();
+            return bin;
+        }
+    }
+    panic!(
+        "no directory outside a temporary one to install the test reviewer in: both \
+         CARGO_TARGET_TMPDIR and the user's cache directory are in one"
     );
-    bin
+}
+
+/// Whether `path` (resolved) is in a temporary directory, as `sykli review`
+/// counts them.
+fn temporary(path: &Path) -> bool {
+    let mut places = vec![std::env::temp_dir()];
+    places.extend(
+        [
+            "/tmp",
+            "/private/tmp",
+            "/var/tmp",
+            "/private/var/tmp",
+            "/var/folders",
+            "/private/var/folders",
+        ]
+        .map(PathBuf::from),
+    );
+    places.into_iter().any(|place| {
+        path.starts_with(&place)
+            || fs::canonicalize(&place).is_ok_and(|resolved| path.starts_with(resolved))
+    })
 }
 
 /// The fake reviewer, as `codex` in `bin`.
