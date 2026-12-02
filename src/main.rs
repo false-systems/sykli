@@ -499,8 +499,9 @@ enum Command {
         ($TMPDIR, /tmp, /var/tmp, /var/folders) or inside the repository under review (any\n\
         worktree of the clone, or its git directory) is refused before anything starts:\n\
         it was put there for the occasion. The review records the file's path and the\n\
-        sha256 of its bytes (reviewer_program), and the summary line prints both: compare\n\
-        them with the agent CLI you installed. It is started in a session of its own with\n\
+        sha256 of its bytes (reviewer_program), read just before it starts and again once\n\
+        it has answered (a file that changed between is no review), and the summary line\n\
+        prints both: compare them with the agent CLI you installed. It is started in a session of its own with\n\
         reading tools only (codex:\n\
         a read-only sandbox and no user config.toml; claude: Read, Grep and Glob, no\n\
         settings, hooks or configured servers), is handed the commits and the diff (cut\n\

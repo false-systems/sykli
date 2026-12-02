@@ -616,6 +616,18 @@ pub(crate) fn review(
             .map_err(|error| format!("{agent} cannot be read to record what it is: {error}"))?,
     };
     let reply = reviewer(chosen, &prompt, root)?;
+    // And again once it has answered: a program replaced meanwhile (an update
+    // landing during a review) leaves the note unable to say which ran. One
+    // swapped out and back between the two reads is not caught.
+    let after = crate::sha256_file(&chosen.path)
+        .map_err(|error| format!("{agent} cannot be read after its review: {error}"))?;
+    if after != program.sha256 {
+        return Err(format!(
+            "{agent} at {} changed while it reviewed (sha256 {} before, {after} after): nothing \
+             was recorded",
+            program.path, program.sha256
+        ));
+    }
     let verdict = parse_verdict(&reply, &tokens.verdict)?;
     if git(root, &["rev-parse", "HEAD^{tree}"])? != tree || uncommitted(root)? {
         return Err(format!(
@@ -2031,6 +2043,28 @@ pub(crate) mod tests {
             let why = unproven(&record, &forbidden).unwrap_or_default();
             assert!(why.contains(said), "{said}: {why:?}");
         }
+    }
+
+    /// The digest is read just before the reviewer starts and again once it
+    /// has answered: a program replaced in between (an update landing during
+    /// a review) is no review, since the note could not say which ran.
+    #[test]
+    fn a_reviewer_replaced_while_it_reviews_records_nothing() {
+        let root = branch_repo("review-replaced");
+        let installed = found(&root, &[Agent::Codex]);
+        let updates = |reviewer: &Installed, prompt: &str, _: &Path| {
+            fs::write(&reviewer.path, "#!/bin/sh\n# a newer codex\n").unwrap();
+            Ok(tokened(prompt, "REVIEW: fine\n"))
+        };
+        let error = super::review(&root, BASE, &|| Ok(installed.clone()), &nowhere(), &updates)
+            .unwrap_err();
+        assert!(error.contains("changed while"), "{error}");
+        assert!(
+            error.contains(installed[0].path.to_str().unwrap()),
+            "{error}"
+        );
+        let tree = git(&root, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        assert_eq!(read_record(&root, &tree).unwrap(), None);
     }
 
     #[test]

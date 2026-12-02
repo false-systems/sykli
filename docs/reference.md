@@ -1000,6 +1000,11 @@ anything starts (exit 2): a program there was put there for the occasion,
 not installed. The note records the reviewer's evidence, the file's canonical
 path and the sha256 of its bytes (`reviewer_program`), and the summary line
 prints both, so a person can compare them with the agent CLI they installed.
+The digest is read just before the reviewer starts and again once it has
+answered: a file that changed in between (an update landing mid-review) is
+no review (exit 2). One swapped out and back between the two reads is not
+caught. The reviewers on `PATH` are looked for only when a review must run,
+so a kept review, or nothing to review, never depends on them.
 The reply is one line per finding, `- [blocking] ...` or `- [look] ...`, and
 one verdict line, `REVIEW <token>: fine`, `REVIEW <token>: look` or
 `REVIEW <token>: blocking`, where the token is a random word of this run
