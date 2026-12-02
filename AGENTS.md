@@ -50,6 +50,6 @@ A new source, test or fixture file goes into the `inputs` of the `fmt`, `clippy`
 ## Lessons
 
 <!-- This repository's accepted knowledge: one line per node, each marked with its id, written here through a pull request when a person accepts one. A line changed here by hand is replaced the next time it is written: change a lesson where it is decided. -->
-- <!-- lesson: sykli-hooks --> **fact**: sykli's pre-commit hook runs the whole graph on the staged tree. Its pre-push hook runs no checks and by default gates only the remote's default branch (else main and master), not feature branches. Detection covers only Cargo, npm and Go: write Elixir/Erlang tasks by hand. (as of 2026-12-02)
+- <!-- lesson: sykli-hooks --> **fact**: sykli's pre-commit hook runs the whole graph on the staged tree. Its pre-push hook runs no checks itself but refuses a push to a gated branch without a passing receipt of its tree and a review that is not blocking; by default it gates only the remote's default branch (else main and master), not feature branches. Detection covers only Cargo, npm and Go: write Elixir/Erlang tasks by hand. (as of 2026-12-02)
 - <!-- lesson: sykli-windows-paths --> **lesson**: sykli's tests also run on Windows: never split a path at ':' (drive letters have one), and quote every path in shell commands that tests build (sh there reads backslashes as escapes). (as of 2026-12-02)
 
