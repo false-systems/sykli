@@ -197,9 +197,11 @@ pub(crate) const REPOSITORY: &str = "the repository under review";
 pub(crate) const TEMPORARY: &str = "a temporary directory";
 
 impl Forbidden {
+    /// The places, each also as it resolves. A relative one names no place
+    /// a program could be found, so it is left out.
     pub(crate) fn new(places: Vec<(PathBuf, &'static str)>) -> Self {
         let mut all = Vec::new();
-        for (place, what) in places {
+        for (place, what) in places.into_iter().filter(|(place, _)| place.is_absolute()) {
             if let Some(resolved) = fs::canonicalize(&place)
                 .ok()
                 .filter(|resolved| *resolved != place)
@@ -228,7 +230,9 @@ impl Forbidden {
                 let Ok(gitdir) = fs::read_to_string(entry.path().join("gitdir")) else {
                     continue;
                 };
-                let gitdir = PathBuf::from(gitdir.trim());
+                // Relative to the entry itself where git was told to write
+                // it so (`worktree.useRelativePaths`).
+                let gitdir = entry.path().join(gitdir.trim());
                 places.extend(
                     gitdir
                         .parent()
@@ -2124,7 +2128,28 @@ pub(crate) mod tests {
             ],
         );
         let common = root.join(".git");
+        // A worktree git recorded by a relative path (`worktree.useRelativePaths`):
+        // relative to its own entry under `<common>/worktrees`, never to where
+        // sykli runs.
+        let relative = Fixture::new("review-forbidden-relative");
+        fs::create_dir_all(&*relative).unwrap();
+        let entry = common.join("worktrees/relative");
+        fs::create_dir_all(&entry).unwrap();
+        let name = relative.file_name().unwrap().to_str().unwrap();
+        let up = "../".repeat(
+            entry
+                .strip_prefix(root.parent().unwrap())
+                .unwrap()
+                .components()
+                .count(),
+        );
+        fs::write(entry.join("gitdir"), format!("{up}{name}/.git\n")).unwrap();
         let forbidden = Forbidden::of(&repo::Repository::at(root.to_path_buf(), common.clone()));
+        assert_eq!(
+            forbidden.holding(&fs::canonicalize(&*relative).unwrap().join("bin/codex")),
+            Some(REPOSITORY),
+            "{forbidden:?}"
+        );
         for inside in [
             root.join("bin/codex"),
             common.join("hooks/codex"),
