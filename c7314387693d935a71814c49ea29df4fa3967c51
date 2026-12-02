@@ -1,0 +1,51 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "c7314387693d935a71814c49ea29df4fa3967c51",
+  "head": "c55869274940351554550fbb3448e5ebdee5f509",
+  "base": "a85e4cd2b5850194b2dff7a03db561bf691c36c8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/main.rs:3459 `status` chooses the base contract using the current checkout’s files, so it can report `not-needed` when the base carries only `sykli.rs` and the hook requires approval because it cannot read that contract."
+    },
+    {
+      "level": "blocking",
+      "text": "src/main.rs:3641 When Git cannot report ahead and behind counts, `status` can claim a diverged branch is approved or needs no approval even though the hook requires it to merge the base first."
+    },
+    {
+      "level": "look",
+      "text": "sykli.json:189 The approval rules omit `src/main.rs`, which contains contract validation and base-workflow loading, so changes to those safeguards can land on proof and review alone."
+    },
+    {
+      "level": "look",
+      "text": "src/land.rs:190 Reordering or duplicating `person` patterns requires approval even though it leaves the protected paths unchanged."
+    },
+    {
+      "level": "look",
+      "text": "README.md:128 The proof-only description omits that both sides must turn review off and that changing the workflow itself requires approval."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:1383 The example shows `person not-needed` on a branch two commits behind, where the implementation reports `person behind`."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796216826,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
