@@ -1,0 +1,47 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "4c2ef425c00959c47e74ea6208eef4fe06b848fb",
+  "head": "11365f2f3699a8980bebecdbcc9726d60fe61198",
+  "base": "a85e4cd2b5850194b2dff7a03db561bf691c36c8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/land.rs:545 Reading `HEAD` separately for the commit, tree, and merge base can record an approval for a different tree if another process moves `HEAD` while `sykli approve` runs."
+    },
+    {
+      "level": "blocking",
+      "text": "src/land.rs:504 A changed filename equal to a later branch’s commit ID is consumed as a section header, so `status` can omit protected paths and incorrectly report that approval is unnecessary."
+    },
+    {
+      "level": "blocking",
+      "text": "src/land.rs:190 Defaulting absent `land` before comparing the two sides lets a push add or remove an explicit empty `land` object without the approval the documented contract requires."
+    },
+    {
+      "level": "look",
+      "text": "sykli.json:189 The repository’s approval list leaves `src/main.rs` and `src/lib.rs` outside the person gate even though they control approval dispatch, base-policy lookup, and how `land` is decoded."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:1328 The reference says every new commit needs a new approval, but the hook reuses an approval when the commit ID changes and the tree and base stay the same."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796216322,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
