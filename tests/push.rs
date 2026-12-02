@@ -409,6 +409,137 @@ fn a_reviewer_planted_on_path_for_the_occasion_is_refused() {
     world.done();
 }
 
+/// A review note counts only with the reviewer's evidence that `sykli
+/// review` records. One written by hand (`git notes add`, no reviewer run)
+/// is refused by the hook, as is one whose evidence names a reviewer in a
+/// temporary directory; `sykli review` then reviews again instead of taking
+/// the note for a review.
+#[test]
+fn a_hand_written_review_note_does_not_pass_the_hook() {
+    let world = World::new("forged", "ok two\n");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let tree = world.tree();
+    let note = |extra: serde_json::Value| {
+        let mut note = serde_json::json!({
+            "schema": "sykli-review.v1", "tree": tree, "head": world.head(),
+            "base": world.remote_main(), "level": "fine", "findings": [],
+            "reviewer": "codex", "authors": [], "independent": "unknown", "at": 1,
+            "overruled": null,
+        });
+        if let serde_json::Value::Object(fields) = extra {
+            note.as_object_mut().unwrap().extend(fields);
+        }
+        let file = world.dir.join("forged.json");
+        fs::write(&file, note.to_string()).unwrap();
+        git(
+            &world.work,
+            &[
+                "notes",
+                "--ref",
+                REVIEWS,
+                "add",
+                "-f",
+                "-F",
+                file.to_str().unwrap(),
+                &tree,
+            ],
+        );
+    };
+    note(serde_json::json!({}));
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("no reviewer evidence"), "{said}");
+    assert!(said.contains("sykli review"), "{said}");
+    // `sykli status` says so, as the hook judges it.
+    let out = world.sykli(&["status", "--json"], &[]);
+    exit(&out, 0);
+    let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let work = status["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["branch"] == "work")
+        .unwrap();
+    assert_eq!(work["review"], "no-evidence", "{status}");
+    assert_eq!(work["reviewer"]["agent"], "codex", "{status}");
+    assert_eq!(
+        work["reviewer"]["path"],
+        serde_json::Value::Null,
+        "{status}"
+    );
+    assert!(
+        status["warnings"]
+            .to_string()
+            .contains("no reviewer evidence"),
+        "{status}"
+    );
+    let temp = fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join("codex");
+    note(serde_json::json!({
+        "reviewer_program": {"path": temp.to_str().unwrap(), "sha256": "0".repeat(64)},
+    }));
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("a temporary directory"), "{said}");
+    note(serde_json::json!({
+        "reviewer_program": {"path": "/opt/agents/codex", "sha256": "not a digest"},
+    }));
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("sha256"), "{said}");
+    assert_eq!(
+        world.remote_main(),
+        git(&world.work, &["rev-parse", "main"])
+    );
+
+    // `sykli review` does not take such a note for a review: it reviews.
+    let out = world.sykli(&["review"], &[]);
+    exit(&out, 0);
+    assert_eq!(world.reviews(), 1);
+    assert!(text(&out.stdout).contains("sha256"), "{out:?}");
+    exit(&world.push(&MAIN), 0);
+    world.done();
+}
+
+/// What the gate does not stop, said as a test: a note forged with complete
+/// evidence (a path outside the forbidden places, a well-formed digest) by a
+/// process running as the same user passes, since nothing in a note shows
+/// that a reviewer ran. The evidence makes such a note visible to a person
+/// who compares it with what they installed; it is not a signature.
+#[test]
+fn a_note_forged_with_complete_evidence_still_passes() {
+    let world = World::new("forged-whole", "ok two\n");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let tree = world.tree();
+    let note = serde_json::json!({
+        "schema": "sykli-review.v1", "tree": tree, "head": world.head(),
+        "base": world.remote_main(), "level": "fine", "findings": [],
+        "reviewer": "codex", "authors": [], "independent": "unknown", "at": 1,
+        "overruled": null,
+        "reviewer_program": {"path": "/opt/agents/codex", "sha256": "a".repeat(64)},
+    });
+    let file = world.dir.join("forged.json");
+    fs::write(&file, note.to_string()).unwrap();
+    git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-F",
+            file.to_str().unwrap(),
+            &tree,
+        ],
+    );
+    let out = world.push(&MAIN);
+    exit(&out, 0);
+    assert!(
+        text(&out.stderr).contains("by codex (/opt/agents/codex, sha256 aaaa"),
+        "{out:?}"
+    );
+    assert_eq!(world.reviews(), 0);
+    world.done();
+}
+
 #[test]
 fn a_blocking_review_refuses_the_push_until_a_person_overrules_it() {
     let world = World::new("blocking", "ok two\n");

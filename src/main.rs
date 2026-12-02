@@ -271,10 +271,11 @@ enum Command {
         commit; its proof, the verdict --commit gives for it by the contract the commit\n\
         carries (proven, failed, none, conflict or pending; unknown, with why, when it\n\
         cannot be judged); the review kept for its tree (fine, look, blocking, overruled,\n\
-        stale when it was read against another tip than that branch's, none, or - when\n\
-        the branch has nothing that branch lacks), and who gave it: the agent, and the\n\
-        reviewer's path and sha256 as the note records them; and how far it is ahead of and behind\n\
-        that branch (needs git 2.41 or later; unknown otherwise). It reads this clone's\n\
+        stale when it was read against another tip than that branch's, no-evidence when\n\
+        it lacks the reviewer evidence the pre-push hook asks for, none, or - when the\n\
+        branch has nothing that branch lacks), and who gave it: the agent, and the\n\
+        reviewer's path and sha256 as the note records them; and how far it is ahead of\n\
+        and behind that branch (needs git 2.41 or later; unknown otherwise). It reads this clone's\n\
         refs, notes, receipts and runs and nothing else: nothing is fetched. Git is asked\n\
         a fixed number of times, however many branches there are. With --json, one\n\
         sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
@@ -512,13 +513,19 @@ enum Command {
         The verdict is kept as a git note on the commit's tree under\n\
         refs/notes/sykli/review (JSON, sykli-review.v1), and answers only for the base it\n\
         was read against: the same change is not reviewed twice, and the same tree on\n\
-        another base is reviewed again.\n\n\
+        another base is reviewed again. A kept note without the reviewer's evidence (no\n\
+        reviewer_program, a path that is not canonical, in a temporary directory or in the\n\
+        repository, or a sha256 that is not 64 hex digits) is not taken for a review: the\n\
+        change is reviewed again, and --overrule refuses it.\n\n\
         Next comes `git push REMOTE HEAD:BRANCH` (it says so on stderr). The pre-push hook\n\
         (`sykli hook install --pre-push`) lets that push move the branch only when this\n\
-        tree's review is against exactly the tip it replaces and is not blocking, or was\n\
-        overruled, and shares the review and the receipt with the remote first.\n\n\
+        tree's review is against exactly the tip it replaces, carries the reviewer's\n\
+        evidence, and is not blocking, or was overruled, and shares the review and the\n\
+        receipt with the remote first.\n\n\
         A review is a model's judgement, not a proof, and the author is known only from\n\
-        commit trailers.")]
+        commit trailers. The evidence is a record, not a signature: it stops a note written\n\
+        by hand without it and a reviewer planted for the occasion, not a process running\n\
+        as you that writes a note with all of it.")]
     Review {
         /// The remote whose default branch the change is against
         #[arg(long, default_value = "origin", value_name = "NAME")]
@@ -558,7 +565,8 @@ enum Hook {
            shared (see below), or there is no sykli.json or sykli.rs\n  \
         1  refused: a push to a gated branch has no passing receipt that verifies for its\n     \
            commit, the tip it replaces is not an ancestor of it, its tree has no review\n     \
-           against exactly that tip, the review is blocking, or it deletes the branch\n  \
+           against exactly that tip, the review lacks the reviewer's evidence, the review\n     \
+           is blocking, or it deletes the branch\n  \
         2  could not evaluate: no git repository, unreadable input, a missing --contract,\n     \
            or a --branch that is not a branch name; or the receipt and the review could\n     \
            not be shared with the remote, so the branch does not move\n\n\
@@ -585,7 +593,11 @@ enum Hook {
         On Linux and macOS a push to a gated branch also needs a review (`sykli review`):\n\
         the tip git names as the remote sha must be an ancestor of the pushed commit, and\n\
         the note under refs/notes/sykli/review on the commit's tree must be a review against\n\
-        exactly that tip that is not blocking, or that a person overruled. A branch new on\n\
+        exactly that tip, with the reviewer's evidence `sykli review` records\n\
+        (reviewer_program: a canonical path outside any temporary directory and the\n\
+        repository, and a sha256), that is not blocking, or that a person overruled. A\n\
+        note written by hand without that evidence is refused; one written with all of it\n\
+        passes, since nothing in a note shows that a reviewer ran. A branch new on\n\
         the remote has no tip, and no review is asked. Then, before the branch moves, the\n\
         receipt is attached to the tree as a note under refs/notes/sykli/receipt, the\n\
         refs/notes/sykli/* where git is pushing (URL, the push URL where the remote has\n\
@@ -3366,6 +3378,7 @@ fn branch_status() -> Result<serde_json::Value, String> {
     session.finish()?;
 
     let kept = kept_receipts(repository);
+    let forbidden = review::Forbidden::of(repository);
     let proofs = revs
         .iter()
         .zip(&facts)
@@ -3424,6 +3437,18 @@ fn branch_status() -> Result<serde_json::Value, String> {
                         // A review answers only for the tip it was read
                         // against.
                         Ok(record) if record.base != *tip => "stale".to_string(),
+                        // And only with its reviewer's evidence, as the
+                        // pre-push hook judges it.
+                        Ok(record) if review::unproven(&record, &forbidden).is_some() => {
+                            if let Some(why) = review::unproven(&record, &forbidden) {
+                                warnings.push(format!(
+                                    "{}: the review kept for its tree {why}: the pre-push hook \
+                                     refuses it; run `sykli review` with it checked out",
+                                    branch.name
+                                ));
+                            }
+                            "no-evidence".to_string()
+                        }
                         Ok(record) if record.overruled.is_some() => "overruled".to_string(),
                         Ok(record) => record.level.to_string(),
                     }

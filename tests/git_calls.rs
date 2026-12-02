@@ -788,6 +788,7 @@ fn a_reviewed_push_and_the_hooks_own_notes_push_stay_within_their_budgets() {
         "schema": "sykli-review.v1", "tree": tree, "head": head, "base": tip,
         "level": "fine", "findings": [], "reviewer": "codex", "authors": [],
         "independent": "unknown", "at": 1, "overruled": null,
+        "reviewer_program": {"path": "/opt/agents/codex", "sha256": "0".repeat(64)},
     });
     let note = scratch.base.join("review.json");
     fs::write(&note, review.to_string()).unwrap();

@@ -606,13 +606,14 @@ fn short_id(id: &str) -> &str {
 /// Whether the review kept for the pushed commit's tree lets it onto the
 /// branch: the tip the push replaces (the remote sha git named) is an
 /// ancestor of the commit, and the commit's tree was reviewed against
-/// exactly that tip, not blocking or overruled. A branch new on the remote
-/// has no tip to review against. `Ok(Ok(said))` lets it by, `Ok(Err(why))`
-/// refuses it with what is missing and the command that supplies it, and
-/// `Err` is what could not be told.
+/// exactly that tip, with the reviewer's evidence `sykli review` records
+/// (`review::unproven`), not blocking or overruled. A branch new on the
+/// remote has no tip to review against. `Ok(Ok(said))` lets it by,
+/// `Ok(Err(why))` refuses it with what is missing and the command that
+/// supplies it, and `Err` is what could not be told.
 #[cfg(unix)]
 fn reviewed(
-    root: &Path,
+    repository: &repo::Repository,
     update: &Update,
     tree: &str,
     answers: &crate::Answers,
@@ -620,6 +621,7 @@ fn reviewed(
     branch_named: bool,
 ) -> Result<Result<String, String>, String> {
     use crate::review;
+    let root = repository.root.as_path();
     let short = short_id(&update.local_sha);
     let branch = update
         .remote_ref
@@ -681,6 +683,12 @@ fn reviewed(
             short_id(&record.base)
         )));
     }
+    if let Some(why) = review::unproven(&record, &review::Forbidden::of(repository)) {
+        return Ok(Err(format!(
+            "the review kept for {short} {why}; a review counts only with the evidence \
+             `sykli review` records: {run}"
+        )));
+    }
     if review::exit_code(&record) != 0 {
         return Ok(Err(format!(
             "the review of {short} against {on} is blocking ({} finding(s)): fix it and commit, \
@@ -689,8 +697,10 @@ fn reviewed(
         )));
     }
     Ok(Ok(format!(
-        "{short} is reviewed {} against {on} ({tip_short}){}",
+        "{short} is reviewed {} against {on} ({tip_short}) by {} ({}){}",
         record.level,
+        record.reviewer,
+        review::evidence(&record),
         if record.overruled.is_some() {
             ", and a person overruled it"
         } else {
@@ -1187,14 +1197,7 @@ pub(crate) fn pre_push(
                     continue;
                 }
                 #[cfg(unix)]
-                match reviewed(
-                    &repository.root,
-                    update,
-                    &tree,
-                    &answers,
-                    remote,
-                    branch_named,
-                ) {
+                match reviewed(repository, update, &tree, &answers, remote, branch_named) {
                     Ok(Ok(said)) => eprintln!("sykli hook {HOOK}: {said}"),
                     Ok(Err(refusal)) => {
                         eprintln!(
