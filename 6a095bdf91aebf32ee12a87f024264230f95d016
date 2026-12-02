@@ -1,0 +1,39 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "6a095bdf91aebf32ee12a87f024264230f95d016",
+  "head": "b95362bc933df80834ec5c8507186c334fb38fb2",
+  "base": "7f9ab6abd4d83597d0ae7ae3bf0e55dccda93f26",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1482: An installed reviewer script can still load its interpreter from the caller’s PATH, so code from a forbidden directory can answer the review while the note records the installed script’s digest."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:225: When the main checkout uses a separate Git directory, a review from a linked worktree omits the main checkout from the forbidden paths and can start a reviewer stored there."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:824: A Node option that takes a separate value, such as `--require`, makes the ancestry check mistake that value for the script and miss a recognised agent that is still in the process chain."
+    },
+    {
+      "level": "blocking",
+      "text": "build.rs:75: The dirty check honors `status.showUntrackedFiles=no`, so an untracked Rust module compiled into the binary can still leave `--version` reporting a clean commit."
+    },
+    {
+      "level": "look",
+      "text": "docs/architecture.md:315: The push-test description only names `CARGO_TARGET_TMPDIR`, although the suite falls back to the user’s cache directory when the Cargo target is under a temporary directory."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796212382,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
