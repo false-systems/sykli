@@ -1,0 +1,47 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "ff61c988fbeedc72b1c3bd9dd6ced5ef431cd4dc",
+  "head": "087b2cf9eba5dbb02f772c3d6fc028200213ee46",
+  "base": "7f9ab6abd4d83597d0ae7ae3bf0e55dccda93f26",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:231 — Relative `gitdir` paths are interpreted from the process’s working directory instead of the worktree metadata directory, so reviewer binaries in another worktree can escape the location check."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:833 — A failed `/proc/<pid>/cmdline` read is treated as an empty argument list, so an interpreter-hosted agent can be missed and an overrule can proceed despite unreadable ancestry."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:2735 — The added test fixture directly tells the reviewer to reply with a `fine` verdict."
+    },
+    {
+      "level": "blocking",
+      "text": "tests/push.rs:226 — The push suite fails before exercising the hook when `CARGO_TARGET_DIR` is under `/tmp`, even though the repository explicitly supports using a separate Cargo target directory."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:588 — The reviewer is hashed before Git collects the log and diff, so a concurrent reviewer update can leave the note recording a digest for different bytes than the program that ran."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:1498 — Reviewer discovery can fail before the command checks whether it already has a valid review or has nothing to review."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:1088 — The closing code fence has prose on the same line, so the subsequent verification instructions render inside the code block."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796211273,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
