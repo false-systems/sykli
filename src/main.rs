@@ -289,13 +289,18 @@ enum Command {
         it lacks the reviewer evidence the pre-push hook asks for, none, or - when the\n\
         branch has nothing that branch lacks), and who gave it: the agent, and the\n\
         reviewer's path and sha256 as the note records them; and how far it is ahead of\n\
-        and behind that branch (needs git 2.41 or later; unknown otherwise). It reads this\n\
-        clone's refs, notes, receipts and runs and nothing else: nothing is fetched. Git is asked\n\
-        a fixed number of times, however many branches there are. With --json, one\n\
+        and behind that branch (needs git 2.41 or later; unknown otherwise). Then its landing\n\
+        workflow, as its commit's land declares it against the base's: review off where\n\
+        neither asks for one, and person: whether a person's approval (sykli approve) of its\n\
+        tree against that branch is not-needed, needed, approved, stale (against another\n\
+        tip) or unreadable, - when nothing is ahead, and what waits for a person. It reads\n\
+        this clone's refs, notes, receipts and runs and nothing else: nothing is fetched. Git\n\
+        is asked a fixed number of times, however many branches there are. With --json, one\n\
         sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
         branches (branch, current, commit, tree, proof, review, reviewer {agent, path,\n\
-        sha256, interpreter}, ahead, behind; null where unknown, and reviewer null where\n\
-        no review is kept) and warnings.\n\n\
+        sha256, interpreter}, ahead, behind, land {review, person, needs {review, person,\n\
+        touched, changes_land}, approval, approved_by}; null where unknown, reviewer null\n\
+        where no review is kept, land null where the contract cannot be read) and warnings.\n\n\
         --run ID reads a run's journal (sykli-run-status.v1): its state (requested, running,\n\
         completed, interrupted, or lost when its coordinator ended without concluding it),\n\
         its subject and contract, each task's state (pending, running, passed, failed,\n\
@@ -3439,13 +3444,99 @@ fn branch_status() -> Result<serde_json::Value, String> {
     revs.sort();
     revs.dedup();
     let mut session = repository.session(Vec::new());
+    // The base's landing workflow, which each branch is judged against, as
+    // the pre-push hook judges a push against the tip it replaces.
+    let base_land = match &base {
+        Some((_, commit)) => Some(match ContractNames::new(commit, &contract) {
+            Ok(names) => {
+                let answers = ask_in(&mut session, names.names())?;
+                names.land(&answers)
+            }
+            Err(error) => Err(error),
+        }),
+        None => None,
+    };
     let facts = commits_facts(&mut session, &revs, &contract)?;
-    let blobs = branches
+    // Approvals are listed only where some contract declares a landing
+    // workflow: without one, nothing waits for a person.
+    let declared = matches!(base_land, Some(Ok(Some(_)) | Err(_)))
+        || facts.iter().any(|fact| {
+            fact.as_ref()
+                .is_ok_and(|(judged, _)| judged.contract.land.is_some())
+        });
+    let mut approvals = None;
+    if declared && base.is_some() {
+        match git(&["notes", "--ref", land::NOTES, "list"]) {
+            Ok(listed) => {
+                approvals = Some(
+                    listed
+                        .lines()
+                        .filter_map(|line| line.split_once(' '))
+                        .map(|(blob, object)| (object.to_string(), blob.to_string()))
+                        .collect::<HashMap<_, _>>(),
+                );
+            }
+            Err(error) => warnings.push(format!("the approvals could not be listed: {error}")),
+        }
+    }
+    let mut blobs = branches
         .iter()
         .filter_map(|branch| notes.as_ref()?.get(&branch.tree).cloned())
         .collect::<Vec<_>>();
+    blobs.extend(
+        branches
+            .iter()
+            .filter_map(|branch| approvals.as_ref()?.get(&branch.tree).cloned()),
+    );
     let reviews = ask_in(&mut session, blobs)?;
     session.finish()?;
+    let fact_of = revs
+        .iter()
+        .map(String::as_str)
+        .zip(&facts)
+        .collect::<HashMap<_, _>>();
+    // The paths each branch changes, in one `git diff-tree`, for the
+    // branches some `land.person` pattern could judge.
+    let mut changed = HashMap::new();
+    if let (Some((_, tip)), Some(base_land)) = (&base, &base_land) {
+        let base_person = base_land
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .is_some_and(|land| !land.person.is_empty());
+        let mut asked = branches
+            .iter()
+            .filter(|branch| {
+                distance
+                    .get(&branch.name)
+                    .is_none_or(|(ahead, _)| *ahead > 0)
+            })
+            .filter(|branch| {
+                base_person
+                    || fact_of[branch.commit.as_str()]
+                        .as_ref()
+                        .is_ok_and(|(judged, _)| {
+                            judged
+                                .contract
+                                .land
+                                .as_ref()
+                                .is_some_and(|land| !land.person.is_empty())
+                        })
+            })
+            .map(|branch| branch.commit.clone())
+            .collect::<Vec<_>>();
+        asked.sort();
+        asked.dedup();
+        if !asked.is_empty() {
+            match land::changed_from(&repository.root, tip, &asked) {
+                Ok(found) => changed = found,
+                Err(error) => warnings.push(format!(
+                    "the paths each branch changes are unknown, so what waits for a person is \
+                     too: {error}"
+                )),
+            }
+        }
+    }
 
     let kept = kept_receipts(repository);
     let forbidden = review::Forbidden::of(repository);
@@ -3528,6 +3619,84 @@ fn branch_status() -> Result<serde_json::Value, String> {
             }),
             _ => None,
         };
+        // The landing workflow the branch's commit declares, and where it
+        // stands against the base.
+        let landing = match fact_of[branch.commit.as_str()] {
+            Err(_) => serde_json::Value::Null,
+            Ok((judged, _)) => {
+                let declared = judged.contract.land.clone().unwrap_or_default();
+                let (needs, approval, approved_by) = match (&base, &base_land) {
+                    _ if ahead == Some(0) => (json!(null), json!("-"), json!(null)),
+                    (Some((_, tip)), Some(base_land)) => {
+                        let against = match base_land {
+                            Ok(land) => land::Base::Declared(land.as_ref()),
+                            Err(_) => land::Base::Unknown,
+                        };
+                        let needs = land::needs(judged.contract.land.as_ref(), against, || {
+                            changed
+                                .get(&branch.commit)
+                                .cloned()
+                                .ok_or_else(|| "the paths it changes were not listed".to_string())
+                        });
+                        match needs {
+                            Err(why) => {
+                                warnings.push(format!(
+                                    "{}: what it needs to land is unknown: {why}",
+                                    branch.name
+                                ));
+                                (json!(null), json!(null), json!(null))
+                            }
+                            Ok(needs) => {
+                                let (approval, by) = match (&needs.person, &approvals) {
+                                    (None, _) => ("not-needed", None),
+                                    (Some(_), None) => ("unknown", None),
+                                    (Some(_), Some(approvals)) => {
+                                        let note = approvals.get(&branch.tree).map(|blob| {
+                                            answer(&reviews, blob)
+                                                .map(|note| note.bytes.clone())
+                                                .unwrap_or_default()
+                                        });
+                                        match land::kept(note.as_deref(), &branch.tree, tip) {
+                                            land::Kept::None => ("needed", None),
+                                            land::Kept::Approved(approval) => {
+                                                ("approved", Some(approval.by))
+                                            }
+                                            land::Kept::Elsewhere(_) => ("stale", None),
+                                            land::Kept::Unreadable(why) => {
+                                                warnings.push(format!(
+                                                    "{}: the approval kept for its tree: {why}",
+                                                    branch.name
+                                                ));
+                                                ("unreadable", None)
+                                            }
+                                        }
+                                    }
+                                };
+                                let waits = needs.person.clone();
+                                (
+                                    json!({
+                                        "review": needs.review,
+                                        "person": waits.is_some(),
+                                        "touched": waits.as_ref().map_or(Vec::new(), |waits| waits.paths.clone()),
+                                        "changes_land": waits.is_some_and(|waits| waits.workflow),
+                                    }),
+                                    json!(approval),
+                                    json!(by),
+                                )
+                            }
+                        }
+                    }
+                    _ => (json!(null), json!(null), json!(null)),
+                };
+                json!({
+                    "review": declared.review,
+                    "person": declared.person,
+                    "needs": needs,
+                    "approval": approval,
+                    "approved_by": approved_by,
+                })
+            }
+        };
         entries.push(json!({
             "branch": branch.name,
             "current": branch.current,
@@ -3538,6 +3707,7 @@ fn branch_status() -> Result<serde_json::Value, String> {
             "reviewer": reviewer,
             "ahead": ahead,
             "behind": behind,
+            "land": landing,
         }));
     }
     Ok(json!({
@@ -3599,13 +3769,42 @@ fn describe_branches(status: &serde_json::Value) -> String {
             (Some(agent), None) => format!("  by {agent} (no reviewer evidence recorded)"),
             _ => String::new(),
         };
+        let land = &branch["land"];
+        // A review the landing workflow does not ask for is not shown.
+        let review = if land["needs"]["review"] == false {
+            "off"
+        } else {
+            branch["review"].as_str().unwrap_or("unknown")
+        };
+        let person = land["approval"].as_str().unwrap_or("unknown");
+        let mut waits = land["needs"]["touched"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_str().map(String::from))
+            .collect::<Vec<_>>();
+        if land["needs"]["changes_land"] == true {
+            waits.push("land itself".to_string());
+        }
+        let waits = if matches!(person, "needed" | "stale" | "unreadable") && !waits.is_empty() {
+            const SHOWN: usize = 5;
+            let more = waits.len().saturating_sub(SHOWN);
+            waits.truncate(SHOWN);
+            if more > 0 {
+                waits.push(format!("and {more} more"));
+            }
+            format!("  waits for a person: {}", waits.join(", "))
+        } else {
+            String::new()
+        };
         text.push_str(&format!(
-            "{} {:width$}  {}  {:<8}  review {:<10}  {} ahead  {} behind{by}\n",
+            "{} {:width$}  {}  {:<8}  review {:<10}  person {:<10}  {} ahead  {} behind{waits}{by}\n",
             if branch["current"] == true { "*" } else { " " },
             branch["branch"].as_str().unwrap_or("?"),
             short(&branch["commit"]),
             branch["proof"].as_str().unwrap_or("?"),
-            branch["review"].as_str().unwrap_or("unknown"),
+            review,
+            person,
             count("ahead"),
             count("behind"),
         ));

@@ -427,6 +427,85 @@ pub(crate) fn changed(root: &Path, from: &str, to: &str) -> Result<Vec<String>, 
         .collect())
 }
 
+/// The paths each of `commits` changes from `base`, in one `git diff-tree
+/// --stdin` however many there are (a line `COMMIT BASE` each): a commit
+/// that changes nothing has none.
+#[cfg(unix)]
+pub(crate) fn changed_from(
+    root: &Path,
+    base: &str,
+    commits: &[String],
+) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = crate::repo::git_command()
+        .current_dir(root)
+        .args([
+            "diff-tree",
+            "--stdin",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--ignore-submodules=none",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("could not start git: {error}"))?;
+    let mut stdin = child.stdin.take().ok_or("git's stdin is piped")?;
+    let lines = commits
+        .iter()
+        .map(|commit| format!("{commit} {base}\n"))
+        .collect::<String>();
+    // Written beside the read: git answers each line as it reads it.
+    let writer = std::thread::spawn(move || stdin.write_all(lines.as_bytes()));
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("git diff-tree: {error}"))?;
+    let written = writer.join().map_err(|_| "writing to git panicked")?;
+    if !output.status.success() {
+        return Err(format!(
+            "git diff-tree: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    written.map_err(|error| format!("git diff-tree: {error}"))?;
+    Ok(read_changed(&output.stdout, commits))
+}
+
+/// What `git diff-tree --stdin -z --name-only` printed for `commits`, in
+/// the order they were asked: each commit that changes anything, then its
+/// paths. A commit that changes nothing prints nothing, so a commit's id
+/// starts its section only where it comes next in that order.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn read_changed(
+    output: &[u8],
+    commits: &[String],
+) -> std::collections::HashMap<String, Vec<String>> {
+    let mut found = commits
+        .iter()
+        .map(|commit| (commit.clone(), Vec::new()))
+        .collect::<std::collections::HashMap<_, _>>();
+    let (mut next, mut current) = (0, None);
+    for token in output
+        .split(|byte| *byte == 0)
+        .filter(|token| !token.is_empty())
+    {
+        let token = String::from_utf8_lossy(token);
+        if let Some(at) = commits[next..].iter().position(|commit| *commit == token) {
+            current = Some(commits[next + at].clone());
+            next += at + 1;
+            continue;
+        }
+        if let Some(paths) = current.as_ref().and_then(|commit| found.get_mut(commit)) {
+            paths.push(token.into_owned());
+        }
+    }
+    found
+}
+
 /// The first twelve characters of an object id, for messages.
 #[cfg(unix)]
 pub(crate) fn short(id: &str) -> &str {
@@ -680,6 +759,18 @@ mod tests {
                 "{label}"
             );
         }
+    }
+
+    #[test]
+    fn each_commits_paths_are_read_from_one_listing() {
+        let [a, b, c] = ["a".repeat(40), "b".repeat(40), "c".repeat(40)];
+        // `b` changes nothing, so it prints nothing.
+        let output = format!("{a}\0AGENTS.md\0src/x.rs\0{c}\0{b}x.rs\0");
+        let found = read_changed(output.as_bytes(), &[a.clone(), b.clone(), c.clone()]);
+        assert_eq!(found[&a], ["AGENTS.md", "src/x.rs"]);
+        assert!(found[&b].is_empty());
+        assert_eq!(found[&c], [format!("{b}x.rs")]);
+        assert!(read_changed(b"", &[a.clone()])[&a].is_empty());
     }
 
     #[test]

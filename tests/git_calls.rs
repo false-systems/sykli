@@ -1029,8 +1029,24 @@ fn status_queries_stay_within_their_git_budgets() {
 #[cfg(unix)]
 #[test]
 fn branch_status_asks_git_a_fixed_number_of_times() {
-    let scratch = Scratch::new("branches");
-    fs::write(scratch.repo.join("sykli.json"), CONTRACT).unwrap();
+    branch_status_within("branches", CONTRACT, &[]);
+}
+
+/// With a landing workflow declared, `status` asks git twice more, however
+/// many branches there are: the approvals (`notes list`) and the paths
+/// every branch changes (one `diff-tree --stdin`).
+#[cfg(unix)]
+#[test]
+fn branch_status_with_land_asks_git_twice_more() {
+    let contract = CONTRACT.replace("]}]}", r#"]}],"land":{"person":["src/**"]}}"#);
+    assert!(contract.contains("land"), "{contract}");
+    branch_status_within("branches-land", &contract, &["notes", "diff-tree"]);
+}
+
+#[cfg(unix)]
+fn branch_status_within(name: &str, contract: &str, land: &[&str]) {
+    let scratch = Scratch::new(name);
+    fs::write(scratch.repo.join("sykli.json"), contract).unwrap();
     let lock = Command::new(env!("CARGO_BIN_EXE_sykli"))
         .args(["lock", "sykli.json"])
         .current_dir(&scratch.repo)
@@ -1053,22 +1069,18 @@ fn branch_status_asks_git_a_fixed_number_of_times() {
     }
     let facts = scratch.facts();
     let none: [String; 0] = [];
-    for (given, expected) in [
-        (
-            &none[..],
-            &[
-                "rev-parse",
-                "for-each-ref",
-                "for-each-ref",
-                "notes",
-                "cat-file",
-            ][..],
-        ),
-        (
-            &facts[..],
-            &["for-each-ref", "for-each-ref", "notes", "cat-file"][..],
-        ),
-    ] {
+    let plain = and(
+        &[
+            "rev-parse",
+            "for-each-ref",
+            "for-each-ref",
+            "notes",
+            "cat-file",
+        ],
+        land,
+    );
+    let given_plain = and(&["for-each-ref", "for-each-ref", "notes", "cat-file"], land);
+    for (given, expected) in [(&none[..], &plain[..]), (&facts[..], &given_plain[..])] {
         let label = if given.is_empty() { "" } else { " (given)" };
         let (out, started) = scratch.counted(&with(&["status", "--json"], given), None);
         let answer: serde_json::Value =

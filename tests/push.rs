@@ -1523,6 +1523,87 @@ fn a_push_that_changes_the_landing_workflow_waits_for_a_person() {
     world.done();
 }
 
+/// `sykli status` states each branch's landing workflow, as its commit's
+/// contract declares it, and where it stands against the base: what it
+/// needs, and whether a person's approval is needed and kept.
+#[test]
+fn status_shows_each_branchs_landing_workflow() {
+    let world = World::with("status-land", PERSON, "ok two\n");
+    let tip = world.remote_main();
+    git(&world.work, &["checkout", "--quiet", "-b", "rules", "main"]);
+    fs::write(world.work.join("AGENTS.md"), "# Rules\n").unwrap();
+    commit(&world.work, "rules");
+    git(
+        &world.work,
+        &["checkout", "--quiet", "-b", "unreviewed", "main"],
+    );
+    world.commit_with(PROOF_ONLY, &[], "no more reviews");
+    git(&world.work, &["checkout", "--quiet", "rules"]);
+    let status = || {
+        let out = world.sykli(&["status", "--json"], &[]);
+        exit(&out, 0);
+        let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        status
+    };
+    let branch = |status: &serde_json::Value, name: &str| {
+        status["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|branch| branch["branch"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no branch {name} in {status}"))
+    };
+    let now = status();
+    assert_eq!(
+        branch(&now, "work")["land"],
+        serde_json::json!({
+            "review": "required",
+            "person": ["AGENTS.md", ".github/**"],
+            "needs": {"review": true, "person": false, "touched": [], "changes_land": false},
+            "approval": "not-needed",
+            "approved_by": null,
+        })
+    );
+    let rules = branch(&now, "rules")["land"].clone();
+    assert_eq!(
+        rules["needs"],
+        serde_json::json!({"review": true, "person": true, "touched": ["AGENTS.md"], "changes_land": false})
+    );
+    assert_eq!(rules["approval"], "needed");
+    let unreviewed = branch(&now, "unreviewed")["land"].clone();
+    assert_eq!(unreviewed["review"], "off");
+    assert_eq!(
+        unreviewed["needs"],
+        serde_json::json!({"review": true, "person": true, "touched": [], "changes_land": true}),
+        "turning the review off needs a review and a person"
+    );
+    assert_eq!(branch(&now, "main")["land"]["approval"], "-");
+
+    let out = world.sykli(&["status"], &[]);
+    exit(&out, 0);
+    let said = text(&out.stdout);
+    let line = |name: &str| {
+        said.lines()
+            .find(|line| line[2..].starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("no line for {name}: {said}"))
+            .to_string()
+    };
+    assert!(line("rules").contains("person needed"), "{said}");
+    assert!(
+        line("rules").contains("waits for a person: AGENTS.md"),
+        "{said}"
+    );
+    assert!(line("unreviewed").contains("land itself"), "{said}");
+    assert!(line("work").contains("person not-needed"), "{said}");
+
+    world.approve_as_a_person(&tip);
+    let rules = branch(&status(), "rules")["land"].clone();
+    assert_eq!(rules["approval"], "approved");
+    assert_eq!(rules["approved_by"], "Widget Test <widget@example.invalid>");
+    world.done();
+}
+
 /// `sykli approve` is refused where sykli can tell it is not a person at a
 /// terminal, as `review --overrule` is, and records nothing.
 #[test]
