@@ -500,6 +500,9 @@ enum Step<'a> {
         update: &'a Update,
         contract: PathBuf,
         outside: bool,
+        /// A push to a gated branch; else one to another branch, judged only to
+        /// find a receipt to share (`--share`).
+        gated: bool,
         at: Box<Result<crate::CommitAt, String>>,
         owned: Box<Option<Result<crate::Judged, String>>>,
     },
@@ -527,8 +530,10 @@ fn next_step(contract: &Path, drifted: bool, outside: bool, short: &str) -> Stri
     }
 }
 
-/// A push to a gated branch whose receipt verified (and, on Linux and macOS,
-/// whose review counts): what is shared and kept for it.
+/// A push whose receipt verified: to a gated branch (and, on Linux and macOS,
+/// whose review counts), what is shared and kept for it; to another branch
+/// with `--share`, the receipt that is shared and nothing more.
+#[derive(Clone)]
 struct Accepted {
     short: String,
     /// The commit's tree, which its review and its shared receipt are on.
@@ -787,6 +792,7 @@ pub(crate) fn pre_push(
     url: Option<&str>,
     contract: Option<&Path>,
     branches: &[String],
+    share_branches: bool,
 ) -> ExitCode {
     const HOOK: &str = "pre-push";
     let branch_named = !branches.is_empty();
@@ -903,15 +909,21 @@ pub(crate) fn pre_push(
     // First, what each gated ref needs, printing nothing; then one more
     // round of the same git process for the inputs each judged contract
     // declares; then the verdicts, in order, as the hook always gave them.
+    // With `share`, a push to another branch is judged the same way, only to
+    // find a receipt to share: it is never refused and asks for no review.
     let mut steps = Vec::new();
     let mut input_names = Vec::new();
-    for update in pushed
-        .into_iter()
-        .filter(|update| defaults.contains(&update.remote_ref))
-    {
+    for update in pushed.into_iter().filter(|update| {
+        defaults.contains(&update.remote_ref)
+            || (share_branches && update.remote_ref.starts_with("refs/heads/"))
+    }) {
+        let gated = defaults.contains(&update.remote_ref);
         let sha = &update.local_sha;
         let named_gate = gate.as_ref().map(|(contract, _)| contract.clone());
         let Some(contract) = named_gate.or_else(|| contract_in(&answers, sha)) else {
+            if !gated {
+                continue;
+            }
             let before = remote_tip(&answers, update, remote);
             let tip = before
                 .filter(|(_, asked)| contract_in(&answers, asked).is_some())
@@ -930,7 +942,9 @@ pub(crate) fn pre_push(
                 .and_then(|inside| inside.as_ref().ok())
                 .is_some_and(|inside| inside.carried(&answers))
         {
-            steps.push(Step::NotCarried { update, contract });
+            if gated {
+                steps.push(Step::NotCarried { update, contract });
+            }
             continue;
         }
         let at = crate::commit_from(sha, &answers);
@@ -946,6 +960,9 @@ pub(crate) fn pre_push(
         if let (Some(judged), Ok(_)) = (judged, &at) {
             match crate::input_names(sha, &judged.contract) {
                 Ok(names) => input_names.extend(names),
+                // Only a gated push stops for what cannot be read; another
+                // branch then has nothing to share.
+                Err(_) if !gated => continue,
                 Err(error) => {
                     eprintln!("sykli hook {HOOK}: cannot read what is pushed: {error}");
                     return ExitCode::from(CANNOT_EVALUATE);
@@ -956,6 +973,7 @@ pub(crate) fn pre_push(
             update,
             contract,
             outside,
+            gated,
             at: Box::new(at),
             owned: Box::new(owned),
         });
@@ -995,8 +1013,11 @@ pub(crate) fn pre_push(
         return ExitCode::from(CANNOT_EVALUATE);
     }
     let mut accepted = Vec::new();
+    // Receipts of pushes to other branches (`share`): shared beside the gated
+    // evidence, but nothing here ever refuses the push.
+    let mut offered = Vec::new();
     for step in steps {
-        let (update, contract, outside, mut at, owned) = match step {
+        let (update, contract, outside, gated, mut at, owned) = match step {
             Step::Ungated { update, tip } => {
                 let short = &update.local_sha[..update.local_sha.len().min(12)];
                 if let Some(tip) = tip {
@@ -1029,9 +1050,10 @@ pub(crate) fn pre_push(
                 update,
                 contract,
                 outside,
+                gated,
                 at,
                 owned,
-            } => (update, contract, outside, *at, *owned),
+            } => (update, contract, outside, gated, *at, *owned),
         };
         let sha = &update.local_sha;
         let short = &sha[..sha.len().min(12)];
@@ -1043,6 +1065,13 @@ pub(crate) fn pre_push(
         if let (Ok(judged), Ok(at)) = (judged, at.as_mut()) {
             match crate::inputs_from(sha, &judged.contract, &answers) {
                 Ok(inputs) => at.inputs = Some(inputs),
+                Err(error) if !gated => {
+                    eprintln!(
+                        "sykli hook {HOOK}: {short} to {}: nothing to share: cannot read its inputs: {error}",
+                        update.remote_ref
+                    );
+                    continue;
+                }
                 Err(error) => {
                     eprintln!("sykli hook {HOOK}: cannot read what is pushed: {error}");
                     return ExitCode::from(CANNOT_EVALUATE);
@@ -1062,6 +1091,15 @@ pub(crate) fn pre_push(
                     .map(|tree| tree.id.clone())
                     .or_else(|| at.as_ref().ok().map(|at| at.tree.clone()))
                     .unwrap_or_default();
+                // Another branch asks for no review: only its receipt goes.
+                if !gated {
+                    offered.push(Accepted {
+                        short: short.to_string(),
+                        tree,
+                        receipt: bytes,
+                    });
+                    continue;
+                }
                 #[cfg(unix)]
                 match reviewed(
                     &repository.root,
@@ -1090,6 +1128,12 @@ pub(crate) fn pre_push(
                     receipt: bytes,
                 });
             }
+            Err(reason) if !gated => {
+                eprintln!(
+                    "sykli hook {HOOK}: {short} to {}: nothing to share: {reason}",
+                    update.remote_ref
+                );
+            }
             Err(reason) => {
                 eprintln!(
                     "sykli hook {HOOK}: refusing to push {short} to {}: {reason}",
@@ -1108,12 +1152,22 @@ pub(crate) fn pre_push(
     // nothing. The evidence reaches the remote before the branch moves, as
     // the review and the receipt the branch rests on; a branch does not move
     // without them, so a failure to share refuses the push.
+    //
+    // Receipts offered for other branches (`share`) go in the same sharing.
+    // Alone, they are a convenience: a failure to share them only warns.
     #[cfg(unix)]
-    if !accepted.is_empty() {
+    if !accepted.is_empty() || !offered.is_empty() {
+        let required = !accepted.is_empty();
         // Where git pushes: the URL it names, which is the push URL when the
         // remote fetches from elsewhere; the notes are taken in from there
         // too, or a push whose notes another place lacks would never pass.
         let Some(destination) = url.or(remote) else {
+            if !required {
+                eprintln!(
+                    "sykli hook {HOOK}: warning: no remote is named, so no receipt was shared; the push goes ahead"
+                );
+                return ExitCode::SUCCESS;
+            }
             eprintln!(
                 "sykli hook {HOOK}: refusing the push: no remote is named (git names it when it \
                  runs this hook), so the receipt and the review cannot be shared"
@@ -1121,16 +1175,29 @@ pub(crate) fn pre_push(
             return ExitCode::from(CANNOT_EVALUATE);
         };
         let remote = remote.unwrap_or(destination);
+        let evidence = accepted.iter().chain(&offered).cloned().collect::<Vec<_>>();
         // One push of this clone shares at a time: concurrent ones would
         // contend for the same notes refs. The lock is on the common git
         // directory itself, so nothing is written for it.
         let shared = crate::journal::Lease::alone_within(&repository.common_dir, SHARE_WAIT)
             .map_err(|error| format!("another push of this clone is sharing its evidence: {error}"))
-            .and_then(|_alone| share(&repository.root, destination, &accepted));
+            .and_then(|_alone| share(&repository.root, destination, &evidence));
         match shared {
-            Ok(shared) => eprintln!(
+            Ok(shared) if required => eprintln!(
                 "sykli hook {HOOK}: shared {} with {remote} before the branch moves",
                 shared.join(" and ")
+            ),
+            Ok(_) => {
+                for proven in &offered {
+                    eprintln!(
+                        "sykli hook {HOOK}: shared the receipt of {} with {remote}",
+                        proven.short
+                    );
+                }
+            }
+            Err(error) if !required => eprintln!(
+                "sykli hook {HOOK}: warning: the receipt could not be shared with {remote} \
+                 ({error}); the push goes ahead"
             ),
             Err(error) => {
                 eprintln!(
@@ -1143,7 +1210,7 @@ pub(crate) fn pre_push(
     }
     #[cfg(not(unix))]
     if !accepted.is_empty() {
-        let _ = (branch_named, url);
+        let _ = (branch_named, url, &offered);
         eprintln!(
             "sykli hook {HOOK}: on this platform a push is judged by its receipt alone: the \
              review it needs and the sharing of evidence run on Linux and macOS"
@@ -1305,13 +1372,21 @@ fn prune_evidence(directory: &Path, keep: &Path) {
 /// The marker line is how a later install recognises its own file.
 const MARKER: &str = "# Installed by `sykli hook install`; the check lives in sykli.";
 
-fn script(name: &str) -> String {
-    format!("#!/bin/sh\n{MARKER}\nexec sykli hook {name} \"$@\"\n")
+fn script(name: &str, share: bool) -> String {
+    let share = if share && name == "pre-push" {
+        " --share"
+    } else {
+        ""
+    };
+    format!("#!/bin/sh\n{MARKER}\nexec sykli hook {name}{share} \"$@\"\n")
 }
 
 /// `sykli hook install`: thin hooks in the common git directory, so every
-/// worktree of the repository shares them.
-pub(crate) fn install(pre_commit: bool, pre_push: bool, force: bool) -> ExitCode {
+/// worktree of the repository shares them. `share` writes the pre-push hook
+/// with `--share` (and selects that hook); either form of sykli's own script
+/// is replaced by the other without `--force`.
+pub(crate) fn install(pre_commit: bool, pre_push: bool, share: bool, force: bool) -> ExitCode {
+    let pre_push = pre_push || share;
     let names = match (pre_commit, pre_push) {
         (false, false) => vec!["pre-commit", "pre-push"],
         _ => [("pre-commit", pre_commit), ("pre-push", pre_push)]
@@ -1344,12 +1419,13 @@ pub(crate) fn install(pre_commit: bool, pre_push: bool, force: bool) -> ExitCode
     let mut plan = Vec::new();
     for name in names {
         let path = directory.join(name);
-        let wanted = script(name);
+        let wanted = script(name, share);
         // Only sykli's exact script is its own: a file carrying the marker
         // with other lines has been edited, and is someone's work too.
         let state = match std::fs::read(&path) {
             Err(_) => "installed",
             Ok(existing) if existing == wanted.as_bytes() => "unchanged",
+            Ok(existing) if existing == script(name, !share).as_bytes() => "updated",
             Ok(_) if force => "replaced",
             Ok(existing) => {
                 let why = if String::from_utf8_lossy(&existing).contains(MARKER) {

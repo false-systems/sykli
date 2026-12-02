@@ -558,8 +558,12 @@ enum Hook {
         the one refs/remotes/REMOTE/HEAD names, else main and master. When that HEAD\n\
         names a ref that does not exist (a renamed default branch, pruned), main and\n\
         master are gated and a note says so.\n\
-        Tags and pushes to other branches pass and share nothing; a push of no branch at\n\
-        all (the notes this hook pushes itself) passes at once, silently, and runs no git.\n\
+        Tags and pushes to other branches pass and, without --share, share nothing; a push\n\
+        of no branch at all (the notes this hook pushes itself) passes at once, silently,\n\
+        and runs no git. With --share, a push to another branch whose commit has a receipt\n\
+        in this worktree that verifies for it shares that receipt as a note, so CI can\n\
+        check the run instead of repeating it; it needs no review and is never refused:\n\
+        no receipt, or notes that cannot be shared, only warn.\n\
         Deleting a gated branch is refused: pushed again, it would be new, with no tip to\n\
         review against (push with --no-verify to do it on purpose). Receipts are looked for\n\
         in this worktree: .sykli/receipt.json and .sykli/receipts/*.json. Whether a push is\n\
@@ -598,6 +602,10 @@ enum Hook {
         /// nothing is guessed from refs/remotes/REMOTE/HEAD
         #[arg(long = "branch", value_name = "BRANCH")]
         branches: Vec<String>,
+        /// Also share the verified receipt of a push to any other branch (best
+        /// effort: never refuses the push)
+        #[arg(long)]
+        share: bool,
     },
     /// Install thin git hooks that call `sykli hook`, shared by every worktree
     #[command(after_help = "Exit codes:\n  \
@@ -608,7 +616,8 @@ enum Hook {
         Writes $(git rev-parse --git-common-dir)/hooks/<name> as\n  \
         #!/bin/sh\n  \
         exec sykli hook <name> \"$@\"\n\
-        so `sykli` must be on PATH wherever git runs. With neither flag, both hooks.")]
+        so `sykli` must be on PATH wherever git runs (with --share, the pre-push hook calls\n\
+        `sykli hook pre-push --share`). With neither --pre-commit nor --pre-push, both hooks.")]
     Install {
         /// Install the pre-commit hook
         #[arg(long)]
@@ -616,6 +625,10 @@ enum Hook {
         /// Install the pre-push hook
         #[arg(long)]
         pre_push: bool,
+        /// Install the pre-push hook with --share: pushes to other branches share
+        /// their verified receipts too
+        #[arg(long)]
+        share: bool,
         /// Replace a hook sykli did not write, or an edited one; the old file is kept as NAME.pre-sykli
         #[arg(long)]
         force: bool,
@@ -2369,17 +2382,20 @@ fn main() -> ExitCode {
                 url,
                 contract,
                 branches,
+                share,
             } => hook::pre_push(
                 remote.as_deref(),
                 url.as_deref(),
                 contract.as_deref(),
                 &branches,
+                share,
             ),
             Hook::Install {
                 pre_commit,
                 pre_push,
+                share,
                 force,
-            } => hook::install(pre_commit, pre_push, force),
+            } => hook::install(pre_commit, pre_push, share, force),
         },
         #[cfg(unix)]
         Command::Review {

@@ -544,6 +544,124 @@ fn a_push_to_another_branch_is_not_gated_and_shares_nothing() {
     world.done();
 }
 
+/// With `--share`, a push to another branch shares the receipt that verifies
+/// for its commit, so CI can check the run instead of repeating it. It asks
+/// for no review, and the review notes stay as they were.
+#[test]
+fn a_push_to_another_branch_with_share_shares_its_verified_receipt() {
+    let world = World::new("share", "ok two\n");
+    let installed = world.sykli(&["hook", "install", "--share"], &[]);
+    exit(&installed, 0);
+    assert!(
+        text(&installed.stdout).contains("updated:"),
+        "{installed:?}"
+    );
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let out = world.push(&["--quiet", "origin", "HEAD:feature"]);
+    exit(&out, 0);
+    assert!(
+        text(&out.stderr).contains("shared the receipt of"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        git(&world.origin(), &["rev-parse", "feature"]),
+        world.head()
+    );
+    let note = git(
+        &world.origin(),
+        &["notes", "--ref", RECEIPTS, "show", &world.tree()],
+    );
+    let receipt: serde_json::Value = serde_json::from_str(&note).unwrap();
+    assert_eq!(receipt["outcome"], "passed");
+    assert_eq!(receipt["subject"]["tree_oid"], world.tree());
+    assert_eq!(world.reviews(), 0, "another branch asks for no review");
+    assert!(
+        !world.remote_notes().contains(REVIEWS),
+        "{}",
+        world.remote_notes()
+    );
+    world.done();
+}
+
+/// Without a receipt that verifies, a push to another branch still goes
+/// ahead: it is not gated, so there is only nothing to share.
+#[test]
+fn a_push_to_another_branch_with_share_and_no_receipt_goes_ahead() {
+    let world = World::new("share-none", "ok two\n");
+    exit(&world.sykli(&["hook", "install", "--share"], &[]), 0);
+    let out = world.push(&["--quiet", "origin", "HEAD:feature"]);
+    exit(&out, 0);
+    assert!(
+        text(&out.stderr).contains("nothing to share"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        git(&world.origin(), &["rev-parse", "feature"]),
+        world.head()
+    );
+    assert_eq!(world.remote_notes(), "");
+    world.done();
+}
+
+/// A receipt for another branch that cannot be shared only warns: the push
+/// goes ahead, unlike a gated push, which does not move without its evidence.
+#[test]
+fn a_receipt_for_another_branch_that_cannot_be_shared_only_warns() {
+    let world = World::new("share-refused", "ok two\n");
+    exit(&world.sykli(&["hook", "install", "--share"], &[]), 0);
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let hook = world.origin().join("hooks/pre-receive");
+    fs::write(
+        &hook,
+        "#!/bin/sh\nwhile read old new ref; do case \"$ref\" in refs/notes/*) \
+         echo 'no notes here' >&2; exit 1;; esac; done\n",
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = world.push(&["--quiet", "origin", "HEAD:feature"]);
+    exit(&out, 0);
+    assert!(
+        text(&out.stderr).contains("warning"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        git(&world.origin(), &["rev-parse", "feature"]),
+        world.head()
+    );
+    world.done();
+}
+
+/// `install --share` and a plain install replace each other's pre-push
+/// script without `--force`: both are sykli's own.
+#[test]
+fn install_switches_between_the_shared_and_the_plain_pre_push_hook() {
+    let world = World::new("share-install", "ok two\n");
+    let hook = git(
+        &world.work,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let hook = Path::new(&hook).join("hooks/pre-push");
+    exit(&world.sykli(&["hook", "install", "--share"], &[]), 0);
+    assert!(
+        fs::read_to_string(&hook)
+            .unwrap()
+            .contains("exec sykli hook pre-push --share \"$@\"")
+    );
+    let plain = world.sykli(&["hook", "install", "--pre-push"], &[]);
+    exit(&plain, 0);
+    assert!(text(&plain.stdout).contains("updated:"), "{plain:?}");
+    assert!(
+        fs::read_to_string(&hook)
+            .unwrap()
+            .contains("exec sykli hook pre-push \"$@\"")
+    );
+    assert!(!hook.with_file_name("pre-push.pre-sykli").exists());
+    world.done();
+}
+
 /// The hook's own push of the notes runs the hook again, for notes refs
 /// only: it passes and says nothing.
 #[test]
