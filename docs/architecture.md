@@ -312,7 +312,9 @@ so a review this clone has not shared stays local. Every failure on that path
 is a line on stderr, never a refusal.
 `tests/push.rs` runs `git push` through the installed hook with a script as
 the `codex` on a `PATH` that holds no real agent, installed under
-`CARGO_TARGET_TMPDIR` since one in a temporary directory is refused; `tests/git_calls.rs` counts
+`CARGO_TARGET_TMPDIR`, or under the user's cache directory (`$XDG_CACHE_HOME`,
+else `~/.cache`, in `sykli-tests/`) when that is itself in a temporary
+directory, since one in a temporary directory is never started; `tests/git_calls.rs` counts
 what the hook starts (not the processes git starts for a fetch or push).
 
 ## Working rules in this repository
