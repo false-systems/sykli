@@ -89,10 +89,19 @@ mod runs {
     }
 }
 
+/// `sykli --version`: the version number and the commit the binary was
+/// built from (`build.rs`), so two builds of one version can be told apart.
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("SYKLI_BUILD_COMMIT"),
+    ")"
+);
+
 #[derive(Parser)]
 #[command(
     name = "sykli",
-    version,
+    version = VERSION,
     about = "Content-addressed evaluator for declared work graphs"
 )]
 struct Cli {

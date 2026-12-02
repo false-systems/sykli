@@ -9,7 +9,7 @@ repository = "https://github.com/false-systems/sykli"
 readme = "README.md"
 keywords = ["ci", "build", "receipts", "content-addressed", "evidence"]
 categories = ["command-line-utilities", "development-tools::build-utils"]
-include = ["src/**", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
+include = ["src/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }

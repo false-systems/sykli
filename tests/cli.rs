@@ -31,6 +31,118 @@ fn action_gate_requires_verification_unless_explicitly_disabled() {
     }
 }
 
+/// `--version` names the commit the binary was built from, so two builds of
+/// one version number can be told apart: `sykli 0.9.0 (a1b2c3d)`, with
+/// `, dirty` when the code built differs from that commit.
+#[test]
+fn version_names_the_commit_it_was_built_from() {
+    let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+        .arg("--version")
+        .output()
+        .expect("binary runs");
+    assert!(out.status.success(), "{out:?}");
+    let printed = String::from_utf8(out.stdout).unwrap();
+    let prefix = format!("sykli {} (", env!("CARGO_PKG_VERSION"));
+    let build = printed
+        .trim_end()
+        .strip_prefix(&prefix)
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("no commit in {printed:?}"));
+    // What the build script says of this checkout, as the test runs where
+    // the binary was built.
+    let here = build_script::describe(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+    assert_eq!(build, here.commit, "{printed:?}");
+}
+
+/// `build.rs`, used as a module to test the commit it names without a build.
+#[path = "../build.rs"]
+#[allow(dead_code)]
+mod build_script;
+
+/// `--version` names the commit of sykli's own repository only. A source
+/// tree unpacked inside some other repository is not that repository's
+/// commit, nor dirty because that repository does not track it: it is an
+/// `unknown commit`, as is one in no repository. A tree that is its own
+/// repository's root names its HEAD, `, dirty` once its code differs, and
+/// watches HEAD's reflog, which moves on every commit even where the
+/// branch's own ref is packed.
+#[test]
+fn a_build_names_only_its_own_repositorys_commit() {
+    let base = std::env::temp_dir().join(format!(
+        "sykli-build-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let outer = base.join("outer");
+    let package = outer.join("sykli-src");
+    fs::create_dir_all(package.join("src")).unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Build Fixture",
+                "-c",
+                "user.email=build@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+
+    // In no repository.
+    let build = build_script::describe(&package);
+    assert_eq!(build.commit, "unknown commit", "{build:?}");
+
+    // Inside another repository, which even tracks it.
+    fs::write(outer.join("outer.txt"), "outer\n").unwrap();
+    git(&outer, &["init", "-q", "-b", "main"]);
+    fs::write(package.join("Cargo.toml"), "[package]\n").unwrap();
+    fs::write(package.join("src/lib.rs"), "\n").unwrap();
+    git(&outer, &["add", "-A"]);
+    git(&outer, &["commit", "-q", "-m", "outer"]);
+    let build = build_script::describe(&package);
+    assert_eq!(build.commit, "unknown commit", "{build:?}");
+    assert!(build.watched.is_empty(), "{build:?}");
+
+    // Its own repository's root.
+    git(&package, &["init", "-q", "-b", "main"]);
+    git(&package, &["add", "-A"]);
+    git(&package, &["commit", "-q", "-m", "init"]);
+    let head = git(&package, &["rev-parse", "--short", "HEAD"]);
+    let build = build_script::describe(&package);
+    assert_eq!(build.commit, head, "{build:?}");
+    // A file outside the code changes nothing; the code does.
+    fs::write(package.join("notes.txt"), "x\n").unwrap();
+    assert_eq!(build_script::describe(&package).commit, head);
+    fs::write(package.join("src/lib.rs"), "// edited\n").unwrap();
+    assert_eq!(
+        build_script::describe(&package).commit,
+        format!("{head}, dirty")
+    );
+
+    // With the branch's ref packed, HEAD's reflog is what a commit moves.
+    git(&package, &["pack-refs", "--all"]);
+    let build = build_script::describe(&package);
+    assert!(
+        build
+            .watched
+            .iter()
+            .any(|path| path.ends_with(".git/logs/HEAD")),
+        "{build:?}"
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
 #[test]
 fn help_states_the_identity() {
     let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
