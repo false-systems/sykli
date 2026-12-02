@@ -89,7 +89,9 @@ to find the repository; the root's `.git` must lead to the common directory
 (checked from files, or exit 2). `hook pre-push` then starts one git process to
 judge every pushed commit, one `git cat-file --batch`; for a push it accepts
 onto a gated branch, two more for the review (`merge-base`, `notes show`)
-when the push replaces a tip, and five or six to share the evidence
+when the push replaces a tip (where the contract's `land.person` could cover
+what it changes, one `diff-tree` more, and one `notes show` for an approval
+it needs), and five or six to share the evidence
 (`hash-object`, `notes add`, `fetch`, `for-each-ref`, a `notes merge` once the
 remote holds notes too, `push`). A push of no branch starts none.
 `verify --commit` starts one, `validate` one (`git ls-files`, inside a
@@ -388,6 +390,17 @@ agent sessions sykli can recognise (an agent's or `toimija run`'s marker in
 the environment, an agent CLI or `toimija run` among the processes above it,
 no terminal); that is not proof of a person, and an agent never runs it.
 
+The contract's optional `land` declares the rest of the way
+(`sykli plan --land --json` prints it as `sykli-land.v1`: `declared`,
+`review`, `person`): `"review": "off"` lands on proof alone, and a change to
+a path a `land.person` pattern covers, or any change to what `land` means, waits
+for a person's approval of exactly that tree against exactly that tip. The
+refusal names the paths and `sykli approve "<why>"`. That is the person's
+command, refused to agents as `--overrule` is: stop and ask the person to run
+it at a terminal with the commit checked out; never write an approval note
+yourself, never edit `land` to get past it (that change waits for a person
+too), and never push with `--no-verify`.
+
 To see every local branch at once, use `sykli status --json`
 (`sykli-branch-status.v1`, Linux and macOS): against origin's default branch
 as this clone last fetched it (`base`, null when unknown here), each branch's
@@ -396,6 +409,11 @@ as this clone last fetched it (`base`, null when unknown here), each branch's
 `overruled`, `stale` when read against another tip, `no-evidence` when the
 note lacks the reviewer's evidence, `none`, or `-` when the branch has
 nothing the base lacks; null when the base is unknown), `reviewer` (`agent`,
-`path`, `sha256` as the note records them; null where no review is kept) and
-`ahead`/`behind` (null when unknown). It reads local state only and fetches
-nothing: `git fetch` first.
+`path`, `sha256` as the note records them; null where no review is kept),
+`ahead`/`behind` (null when unknown) and `land`: the branch's declared
+`review` and `person`, `needs` (`review`, `person`, `touched`,
+`changes_land`) and `approval` (`not-needed`, `needed`, `approved`, `stale`,
+`unreadable`, `unknown` where git cannot count ahead and behind, `behind`:
+merge the base in first, `-`) with
+`approved_by`. It reads local state only
+and fetches nothing: `git fetch` first.

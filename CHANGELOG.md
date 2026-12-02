@@ -8,6 +8,31 @@ contract consumer can observe; internal refactors are not listed.
 ## [Unreleased]
 
 ### Added
+- The contract may declare its landing workflow in an optional `land`
+  object, additive to `sykli-contract.v1`: `"review": "required"` (the
+  default) or `"off"`, and `"person"`, path patterns (`*` within a segment,
+  `**` across segments; a pattern covers everything under what it matches)
+  whose change waits for a person. The pre-push hook enforces it on a push
+  to a gated branch (Linux and macOS): a review unless both the pushed
+  commit's `land` and the tip's turn it off, and a person's approval of the
+  pushed tree against exactly the tip when the change touches a covered path
+  or changes what `land` means; it names everything missing, the review first.
+  Unknown keys, a bad `review`, a `land` that is not an object and a
+  malformed pattern make the contract invalid. A contract without `land` is
+  judged, hashed and written as before; one with it needs a sykli that knows
+  it (older ones refuse it as an unknown field). Named user and condition:
+  docs/architecture.md, "The landing workflow".
+- `sykli approve "<why>"` (Linux and macOS) records a person's approval of
+  the commit checked out, against its merge base with the remote's default
+  branch, as a note under `refs/notes/sykli/approval` (`sykli-approval.v1`:
+  tree, head, base, why, by, at), with the person check `review --overrule`
+  makes. The pre-push hook shares approvals with the review and the receipt.
+- `sykli plan --land` prints the declared landing workflow; `--json` prints
+  `sykli-land.v1` (`contract`, `declared`, `review`, `person`).
+- `sykli status` shows each branch's landing workflow and where it stands
+  (`review off`, `person not-needed|needed|approved|stale|unreadable|behind|-`, and
+  what waits for a person); `--json` adds `land` to each branch of
+  `sykli-branch-status.v1`. Older readers ignore it.
 - `sykli hook pre-push --share` (installed by `sykli hook install --share`)
   also shares the receipt of a push to a branch that is not gated: when the
   worktree holds one that verifies for the pushed commit, it goes to the

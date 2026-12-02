@@ -110,8 +110,9 @@ From a proven commit to the default branch, on Linux and macOS:
 ```sh
 sykli run                   # prove the commit: a receipt of its tree
 sykli review                # a fresh agent reviews the change: fine, look or blocking
+sykli approve "<why>"       # a person, at a terminal, where the contract's land asks for one
 git push origin HEAD:main   # the pre-push hook lets a proven, reviewed commit through
-sykli status                # every local branch: proven? reviewed? how far from main?
+sykli status                # every local branch: proven? reviewed? approved? how far from main?
 sykli clean                 # preview reclaimable managed build caches; changes nothing
 sykli clean --apply         # recheck locks and remove eligible caches, never worktrees
 ```
@@ -122,6 +123,14 @@ ancestor of the commit, the commit has a passing receipt, and its tree has a
 review against exactly that tip, with the reviewer's evidence, that is not
 blocking; then it shares the receipt and the review with the remote, as git
 notes, before the branch moves. On Windows it judges the receipt alone.
+
+What a push needs beyond its proof is the repository's to declare, in the
+contract's optional `land`. `"review": "off"` lands on proof alone once both
+the pushed commit and the tip it replaces say so. `"person": ["AGENTS.md",
+".github/**"]` makes a change to those paths wait for a person's
+`sykli approve "<why>"` of exactly that tree, and any change to what `land`
+itself means always does: a push cannot relax its own workflow. `sykli plan --land` prints the workflow, and `sykli status` shows where
+each branch stands ([reference](docs/reference.md#the-landing-workflow)).
 
 A deployment is an ordinary contract run with `sykli run deploy.json`, its
 tasks marked `"reuse": false` so that they run every time.

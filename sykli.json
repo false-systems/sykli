@@ -15,6 +15,7 @@
         "src/hook.rs",
         "src/init.rs",
         "src/journal.rs",
+        "src/land.rs",
         "src/lib.rs",
         "src/main.rs",
         "src/repo.rs",
@@ -80,6 +81,7 @@
         "src/hook.rs",
         "src/init.rs",
         "src/journal.rs",
+        "src/land.rs",
         "src/lib.rs",
         "src/main.rs",
         "src/repo.rs",
@@ -152,6 +154,7 @@
         "src/hook.rs",
         "src/init.rs",
         "src/journal.rs",
+        "src/land.rs",
         "src/lib.rs",
         "src/main.rs",
         "src/repo.rs",
@@ -180,5 +183,19 @@
         "CARGO_TARGET_DIR": "${worktree_cache}/cargo-target"
       }
     }
-  ]
+  ],
+  "land": {
+    "review": "required",
+    "person": [
+      "AGENTS.md",
+      "CLAUDE.md",
+      "GEMINI.md",
+      "SECURITY.md",
+      "src/hook.rs",
+      "src/land.rs",
+      "src/lib.rs",
+      "src/review.rs",
+      ".github/**"
+    ]
+  }
 }

@@ -837,28 +837,39 @@ pub(crate) fn person_at_terminal(
     agent_above: Result<Option<String>, String>,
     terminal: bool,
 ) -> Result<(), String> {
+    person_at_terminal_to("overrules a review", env, agent_above, terminal)
+}
+
+/// `person_at_terminal` for what a person does (`act`, as in "only a person
+/// approves a change"): `sykli approve` makes the same check.
+pub(crate) fn person_at_terminal_to(
+    act: &str,
+    env: &dyn Fn(&str) -> bool,
+    agent_above: Result<Option<String>, String>,
+    terminal: bool,
+) -> Result<(), String> {
     if let Some(marker) = AGENT_MARKERS.iter().find(|name| env(name)) {
         return Err(format!(
-            "only a person overrules a review: this is an agent session ({marker} is set)"
+            "only a person {act}: this is an agent session ({marker} is set)"
         ));
     }
     match agent_above {
         Ok(None) => {}
         Ok(Some(agent)) => {
             return Err(format!(
-                "only a person overrules a review: this was started by an agent session \
+                "only a person {act}: this was started by an agent session \
                  ({agent} is among the processes above this one)"
             ));
         }
         Err(error) => {
             return Err(format!(
-                "only a person overrules a review: the processes above this one cannot be \
+                "only a person {act}: the processes above this one cannot be \
                  read or judged, so an agent among them cannot be ruled out ({error})"
             ));
         }
     }
     if !terminal {
-        return Err("only a person overrules a review: run this at a terminal".into());
+        return Err(format!("only a person {act}: run this at a terminal"));
     }
     Ok(())
 }

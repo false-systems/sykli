@@ -203,12 +203,14 @@ fn help_lists_the_flags_other_tools_detect() {
         (vec!["lock"], vec![]),
         (vec!["init"], vec!["--contract"]),
         (vec!["hook", "pre-push"], vec!["--contract", "--branch"]),
+        (vec!["plan"], vec!["--land", "--json"]),
     ];
     if cfg!(unix) {
         detected.push((
             vec!["status"],
             vec!["--run", "--commit", "--contract", "--json"],
         ));
+        detected.push((vec!["approve"], vec!["--remote", "--branch"]));
     }
     for (command, flags) in detected {
         let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
@@ -348,6 +350,143 @@ fn validate_reports_invalid_contracts() {
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8(out.stderr).expect("utf8");
     assert!(err.contains("invalid nonexistent.json"));
+}
+
+/// A `land` it cannot read makes the contract invalid, never ignored:
+/// `validate` exits 1 and `run` cannot evaluate it (exit 2), each naming it.
+#[test]
+fn a_land_it_cannot_read_makes_the_contract_invalid() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("sykli-land-invalid-{nonce}"));
+    fs::create_dir_all(&root).unwrap();
+    let contract = root.join("contract.json");
+    for (land, said) in [
+        (r#"{"person":["docs/"]}"#, r#"land.person pattern "docs/""#),
+        (r#"{"person":["src/*.{rs,toml}"]}"#, "`{`"),
+        (r#"{"reviews":"off"}"#, "land: unknown field `reviews`"),
+        (r#"{"review":"never"}"#, "land: unknown variant `never`"),
+        ("[]", "land must be an object"),
+    ] {
+        fs::write(
+            &contract,
+            format!(
+                r#"{{"schema":"sykli-contract.v1","tasks":[{{"name":"t","run":"true"}}],"land":{land}}}"#
+            ),
+        )
+        .unwrap();
+        let sykli = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_sykli"))
+                .args(args)
+                .arg(&contract)
+                .current_dir(&root)
+                .output()
+                .expect("binary runs")
+        };
+        let out = sykli(&["validate"]);
+        assert_eq!(out.status.code(), Some(1), "{land}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(said), "{land}: {err}");
+        let out = sykli(&["validate", "--json"]);
+        let verdict: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(verdict["valid"], false, "{land}");
+        assert!(
+            verdict["errors"][0].as_str().unwrap().contains(said),
+            "{verdict}"
+        );
+        let out = sykli(&["run"]);
+        assert_eq!(out.status.code(), Some(2), "{land}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(said),
+            "{land}: {out:?}"
+        );
+    }
+    fs::write(
+        &contract,
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true"}],"land":{"review":"off","person":["AGENTS.md",".github/**","src/*.rs"]}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+        .arg("validate")
+        .arg(&contract)
+        .output()
+        .expect("binary runs");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `plan --land` prints the landing workflow the contract declares, alone:
+/// for a person, and as `sykli-land.v1` for tools.
+#[test]
+fn plan_land_shows_the_declared_landing_workflow() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("sykli-plan-land-{nonce}"));
+    fs::create_dir_all(&root).unwrap();
+    let contract = root.join("sykli.json");
+    let plan = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .arg("plan")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("binary runs")
+    };
+    fs::write(
+        &contract,
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true"}],"land":{"review":"off","person":["AGENTS.md",".github/**"]}}"#,
+    )
+    .unwrap();
+    let out = plan(&["--land", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        shown,
+        serde_json::json!({
+            "schema": "sykli-land.v1",
+            "contract": "sykli.json",
+            "declared": true,
+            "review": "off",
+            "person": ["AGENTS.md", ".github/**"],
+        })
+    );
+    let out = plan(&["--land"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    for word in [
+        "sykli run",
+        "no review",
+        "sykli approve",
+        "AGENTS.md",
+        ".github/**",
+        "what land means",
+    ] {
+        assert!(said.contains(word), "{word}: {said}");
+    }
+    assert!(!said.contains("sykli review"), "{said}");
+
+    fs::write(
+        &contract,
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true"}]}"#,
+    )
+    .unwrap();
+    let out = plan(&["--land", "--json", "sykli.json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(shown["declared"], false);
+    assert_eq!(shown["review"], "required");
+    assert_eq!(shown["person"], serde_json::json!([]));
+    let said = String::from_utf8_lossy(&plan(&["--land"]).stdout).into_owned();
+    assert!(said.contains("sykli review"), "{said}");
+    assert!(said.contains("declares no land"), "{said}");
+
+    let out = plan(&["--land", "--graph"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

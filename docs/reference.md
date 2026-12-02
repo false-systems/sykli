@@ -1065,7 +1065,8 @@ passing receipt that verifies for the commit, the tip git names as the
 remote's (the remote sha on the hook's input) is an ancestor of the commit
 (otherwise merge it in, then prove and review the result), and a review of
 this tree against exactly that tip is kept and is not blocking, or was
-overruled. That review must carry the reviewer's evidence `sykli review`
+overruled; the contract's [landing workflow](#the-landing-workflow) can turn
+the review off, or ask for a person's approval too. That review must carry the reviewer's evidence `sykli review`
 records (`reviewer_program`: a canonical absolute path outside every
 temporary directory and the repository, and a sha256 of 64 hex digits); a
 note without it, such as one written with `git notes add` and no reviewer,
@@ -1080,7 +1081,8 @@ Then, before the branch moves, the hook shares the evidence where git is
 pushing (the URL git names, which is the push URL when the remote has one):
 it attaches the receipt to the tree as a note, fetches the `refs/notes/sykli/*`
 there and merges them into this clone's (where both hold a note for one tree,
-this clone's stays), and pushes the review and receipt notes there. If that
+this clone's stays), and pushes the review and receipt notes there, and a
+person's approval where this clone holds one. If that
 fails, the push is refused (exit 2) and the branch does not move. Two pushes of one
 clone share one at a time. The hook's own push of the notes runs the hook
 again, for notes refs only, which pass at once and say nothing. A
@@ -1227,6 +1229,147 @@ The limits:
   default branch moves, the merged result is a new tree, to be proven and
   reviewed again.
 
+## The landing workflow
+
+What a push to the default branch needs beyond its proof is the
+repository's to declare, in an optional `land` object of its contract. The
+pre-push hook enforces it, and `sykli status` and `sykli plan --land` show
+it (Linux and macOS; on Windows the hook judges the receipt alone).
+
+```json
+{
+  "schema": "sykli-contract.v1",
+  "tasks": [{"name": "test", "run": "cargo test", "inputs": ["src/lib.rs"]}],
+  "land": {
+    "review": "required",
+    "person": ["AGENTS.md", "CLAUDE.md", "SECURITY.md", "src/hook.rs", ".github/**"]
+  }
+}
+```
+
+- **`review`**: `"required"` (the default) asks for a `sykli review` of the
+  pushed tree against the tip the push replaces that is not blocking, or was
+  overruled, as [above](#review-and-push). `"off"` lets a push land on its
+  proof alone, and a person's approval where `person` asks for one.
+- **`person`**: path patterns whose change waits for a person's word. When
+  the change being pushed (the pushed commit's tree against the tip's)
+  adds, changes or removes a path one of them covers, the hook also needs a
+  person's approval of exactly that tree against exactly that tip
+  (`sykli approve`, below). The default is none.
+
+A contract without `land` is judged exactly as before: proof and a review,
+whatever the change touches. `land` is part of the contract, so adding or
+changing it changes the contract's hash: run `sykli lock` after.
+
+**Patterns.** A pattern is a path from the repository's root, its segments
+separated by `/`. `*` matches any characters within one segment, a leading
+dot included (`src/*.rs` matches `src/hook.rs` and `src/.x.rs`, not
+`src/a/b.rs`); `**` as a whole segment matches any number of segments, none
+included (`docs/**/*.md` matches `docs/a.md` and `docs/x/y/a.md`). Every
+other character matches itself, case included. A pattern covers what it
+matches and everything under it, so `.github` and `.github/**` both cover
+`.github/workflows/ci.yml`. Nothing else is special, and what other glob
+dialects give a meaning is refused rather than taken literally: `?`, `[`,
+`]`, `{`, `}`, `\`, a leading `!`, an empty pattern, a leading or trailing
+`/`, an empty, `.` or `..` segment, and `**` inside a segment. A path is
+compared as git lists it, from the repository's root; a rename is both its
+paths.
+
+**Invalid is never ignored.** An unknown key in `land`, a `review` that is
+neither `required` nor `off`, a `land` that is not an object, or a pattern
+it cannot read makes the contract invalid, with a message that names `land`:
+`validate` exits 1, `run` and `plan` exit 2, and the hook cannot judge a
+commit that carries it, so the push is refused.
+
+**What a push needs, in order.** For a push to a gated branch the hook asks,
+after a passing receipt of the pushed commit and the tip being its
+ancestor:
+
+1. a review, unless both the pushed commit's `land` and the tip's turn it
+   off;
+2. a person's approval, when the change touches a path a `land.person`
+   pattern of either covers, or changes what `land` means.
+
+It names everything that is missing, the review first, each with the
+command that supplies it, and refuses (exit 1):
+
+```console
+$ git push origin HEAD:main
+sykli hook pre-push: 1a2b3c4d5e6f to refs/heads/main: .sykli/receipts/rcpt_….json is a passing run of its tree
+sykli hook pre-push: refusing to push 1a2b3c4d5e6f to refs/heads/main: the change touches AGENTS.md, which this repository's contract (land.person) says waits for a person, and no person has approved 1a2b3c4d5e6f against origin's main (9f8e7d6c5b4a): a person runs, at a terminal with 1a2b3c4d5e6f checked out: sykli approve "<why>"
+```
+
+A push cannot relax the workflow on its own say. Any change to what
+`land` means (turning the review off, dropping or adding a pattern, a
+`land` that asks for something where there was none, or none where there
+was one) waits for a person, and the review is asked if either side asks
+for it; a pattern of the tip's still covers what the push changes. The two
+sides are compared as they apply, defaults filled in, so a change that
+keeps the meaning (adding `"land": {}`, writing out `"review": "required"`)
+does not. A tip whose contract cannot be read is taken as a change of
+workflow. With `--contract` naming a contract outside the repository, that
+one contract judges both sides, so its `land` never changes with a push.
+The paths a push changes are read only when some pattern could cover one
+(one `git diff-tree`), and the approval only when one is needed.
+
+**`sykli approve "<why>"`** records a person's approval of the commit
+checked out: its tree, against its merge base with the remote's default
+branch (`--remote`, `--branch`, as for `review`). It is refused, as
+`review --overrule` is, to the agent sessions sykli recognises and outside a
+terminal, and to uncommitted or untracked work, a repository where git names
+no `user.name`, and a commit already in the base (exit 2; nothing is
+recorded). It is kept as a git note on the tree under
+`refs/notes/sykli/approval`, one per tree, replacing the one there:
+
+```json
+{"schema": "sykli-approval.v1", "tree": "…", "head": "…", "base": "…",
+ "why": "read the new rule; fine", "by": "Ada Person <ada@example.org>", "at": 1796000000}
+```
+
+`by` is git's `user.name <user.email>` where it was given, `at` seconds
+since the epoch. The hook counts it only for that tree against exactly the
+tip the push replaces: a changed tree, or the same tree on a moved tip,
+needs a new one, while a new commit with the same tree (a reworded message)
+keeps it, as a review does. It never replaces the proof, and never a review: a required
+review must still be kept and not blocking, or overruled. The hook shares it
+with the review and the receipt before the branch moves. An approval has
+the limits an overrule has: it refuses the agents sykli recognises, and it
+is not proof of a person, since a process running as you can get past the
+check or write the note itself.
+
+```console
+$ sykli approve "read the new rule; fine"
+approved: tree 7d6c5b4a3f2e (commit 1a2b3c4d5e6f) against origin/main (9f8e7d6c5b4a) by Ada Person <ada@example.org>: read the new rule; fine
+approve: next: git push origin HEAD:main (an approval never replaces the proof or a review the contract asks for)
+```
+
+**`sykli plan --land`** prints the workflow the contract declares, alone
+(JSON contracts only; the contract defaults to `sykli.json`):
+
+```console
+$ sykli plan --land
+sykli.json lands on the default branch with:
+  1. proof: a passing receipt of the pushed commit's tree (sykli run)
+  2. a review of its tree against the tip the push replaces, not blocking (sykli review)
+  3. a person's approval of its tree against that tip (sykli approve) when the change touches
+       AGENTS.md
+       .github/**
+     or changes what land means
+```
+
+With `--json` it prints one `sykli-land.v1` document, for tools that show
+the workflow:
+
+| Field | Meaning |
+|---|---|
+| `schema` | `"sykli-land.v1"` |
+| `contract` | The contract's path, as given |
+| `declared` | Whether the contract has a `land` object; `false` means the defaults below |
+| `review` | `"required"` or `"off"` |
+| `person` | The `land.person` patterns, as written (`[]` when none) |
+
+Where each branch stands is in [`sykli status`](#what-is-cooking).
+
 ## What is cooking
 
 `sykli status`, with neither `--run` nor `--commit`, shows every local branch
@@ -1236,9 +1379,9 @@ at once, against origin's default branch as this clone last fetched it
 ```console
 $ sykli status
 against origin/main at 3c1d9e0a7b21, as this clone last fetched it
-* cut/one-job  9f8e7d6c5b4a  proven    review fine        3 ahead  0 behind  by codex (/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js, sha256 3f1c…)
-  docs/notes   1a2b3c4d5e6f  none      review stale       1 ahead  2 behind  by claude (/Users/me/.local/share/claude/versions/2.1.334, sha256 9a0b…)
-  main         3c1d9e0a7b21  proven    review -           0 ahead  0 behind
+* cut/one-job  9f8e7d6c5b4a  proven    review fine        person needed      3 ahead  0 behind  waits for a person: AGENTS.md  by codex (/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js, sha256 3f1c…)
+  docs/notes   1a2b3c4d5e6f  none      review stale       person behind      1 ahead  2 behind  by claude (/Users/me/.local/share/claude/versions/2.1.334, sha256 9a0b…)
+  main         3c1d9e0a7b21  proven    review -           person -           0 ahead  0 behind
 ```
 
 The branch checked out is marked `*`. For each branch:
@@ -1255,18 +1398,50 @@ The branch checked out is marked `*`. For each branch:
   why), `none`, or `-` when the branch has no commit the base lacks. Where a
   review is kept, the line ends with who gave it: the agent, and the
   reviewer's path and sha256 as the note records them.
+  The column says `off` instead when neither the branch's
+  [landing workflow](#the-landing-workflow) nor the base's asks for a
+  review.
+- **person** is whether a person's approval (`sykli approve`) of its tree
+  against the base is `not-needed`, `needed`, `approved`, `stale` (kept
+  against another tip: approve again), `unreadable` (a note that is not an
+  approval of the tree; a warning says why), `behind` when the branch lacks
+  commits of the base (the hook asks to merge them in first, so nothing
+  else is claimed), `unknown` when git cannot count how far it is from the
+  base (git older than 2.41: nothing is claimed either), or `-` when the
+  branch has no commit the base lacks. The base's workflow is read as the
+  hook reads a tip: from the root contract the base commit carries, never
+  from the checkout. Where one is needed and not kept,
+  the line says what waits for a person: the paths the branch changes that a
+  `land.person` pattern covers, and `land itself` when it changes what
+  `land` means.
 - **ahead** and **behind** count commits against the base (git 2.41 or later;
   `?` otherwise).
 
 It reads this clone's refs, notes, receipts and runs, and nothing else:
 nothing is fetched, so run `git fetch` first to see the remote as it is now.
 Git is asked a fixed number of times however many branches there are (two
-`for-each-ref`, one `notes list`, one `cat-file --batch`). `--json` prints one
-`sykli-branch-status.v1` document: `remote`, `base` (`branch` and `commit`,
-or null when the default branch is unknown here), `branches` (`branch`,
-`current`, `commit`, `tree`, `proof`, `review`, `reviewer` (`agent`, `path`,
-`sha256`, the last two null on a note without evidence; null itself where no
-review is kept), `ahead`, `behind`; null where unknown) and `warnings`.
+`for-each-ref`, one `notes list`, one `cat-file --batch`; where some contract
+declares `land`, one more `notes list` for the approvals and, where it has
+`person` patterns, one `diff-tree --stdin` for every branch's change).
+`--json` prints one `sykli-branch-status.v1` document: `remote`, `base`
+(`branch` and `commit`, or null when the default branch is unknown here),
+`branches` (`branch`, `current`, `commit`, `tree`, `proof`, `review`,
+`reviewer` (`agent`, `path`, `sha256`, the last two null on a note without
+evidence; null itself where no review is kept), `ahead`, `behind`, `land`;
+null where unknown) and `warnings`.
+
+Each branch's `land` is its landing workflow and where it stands, null
+where its commit's contract cannot be read:
+
+| Field | Meaning |
+|---|---|
+| `review` | `"required"` or `"off"`, as the branch's commit declares it (`"required"` without `land`) |
+| `person` | Its `land.person` patterns (`[]` when none) |
+| `needs` | What a push of it onto the base would need beyond its proof, as the pre-push hook decides it: `review` (bool), `person` (bool: an approval), `touched` (the changed paths a pattern of either side covers), `changes_land` (bool); null when the base, the change or how far it is from the base is unknown, nothing is ahead, or the branch is behind |
+| `approval` | `"-"`, `"behind"`, `"not-needed"`, `"needed"`, `"approved"`, `"stale"`, `"unreadable"` or `"unknown"`, as in the text; null when the base is unknown |
+| `approved_by` | The approval's `by` when `approval` is `"approved"`, else null |
+
+Older readers of `sykli-branch-status.v1` ignore `land`.
 
 ## Deploy with a contract
 
@@ -1647,14 +1822,15 @@ entry costs a re-run, never a result.
 | `init` | Detect Cargo, npm and Go; write `sykli.json` and pin it (`--contract` writes it outside the repository) |
 | `validate` | Check a contract without executing it |
 | `lock` | Re-pin a contract's hash in `sykli.lock` after you edit it |
-| `plan` | Select the tasks a change requires; `--explain` shows why and what's cached |
+| `plan` | Select the tasks a change requires; `--explain` shows why and what's cached; `--land` prints the declared landing workflow |
 | `run` | Execute the graph and record a receipt; durable on Linux and macOS (`--detach` hands it off) |
-| `status` | What is cooking: each local branch's proof, review and distance from the default branch, from local state |
+| `status` | What is cooking: each local branch's proof, review, person's approval and distance from the default branch, from local state |
 | `status --run` · `resume --run` | Read a run's journal; continue a run whose coordinator ended |
 | `status --commit` | Judge every kept receipt of a commit's tree for that commit: current and historical |
 | `verify` | Check a receipt against the current tree and contract; `--commit` ties it to a commit; `--json` |
 | `hook` | Git hook entrypoints that gate what is committed and pushed; pre-push decides whether a push may move the default branch and shares its receipt and review |
 | `review` | Have a fresh agent review the commit checked out against the default branch; the verdict is kept as a note on its tree, and the pre-push hook asks for it |
+| `approve` | Record a person's approval of the commit checked out, for a change the contract's `land.person` (or a change to what `land` means) says waits for one |
 
 Every command documents its flags and exit codes in `sykli <command> --help`.
 

@@ -21,6 +21,7 @@ mod hook;
 mod init;
 #[cfg(unix)]
 mod journal;
+mod land;
 mod repo;
 #[cfg(unix)]
 mod review;
@@ -267,6 +268,10 @@ enum Command {
         /// Preview an edited JSON contract despite lock drift; never write or accept the lock
         #[arg(long, requires = "explain")]
         preview: bool,
+        /// Print the landing workflow the contract declares (its land), alone; with --json,
+        /// sykli-land.v1 (JSON contracts only)
+        #[arg(long, conflicts_with_all = ["graph", "explain", "changed"])]
+        land: bool,
     },
     /// What is cooking on each local branch; or inspect a graph run (--run), or what applies to a commit (--commit)
     #[cfg(unix)]
@@ -284,13 +289,20 @@ enum Command {
         it lacks the reviewer evidence the pre-push hook asks for, none, or - when the\n\
         branch has nothing that branch lacks), and who gave it: the agent, and the\n\
         reviewer's path and sha256 as the note records them; and how far it is ahead of\n\
-        and behind that branch (needs git 2.41 or later; unknown otherwise). It reads this\n\
-        clone's refs, notes, receipts and runs and nothing else: nothing is fetched. Git is asked\n\
-        a fixed number of times, however many branches there are. With --json, one\n\
+        and behind that branch (needs git 2.41 or later; unknown otherwise). Then its landing\n\
+        workflow, as its commit's land declares it against the base's: review off where\n\
+        neither asks for one, and person: whether a person's approval (sykli approve) of its\n\
+        tree against that branch is not-needed, needed, approved, stale (against another\n\
+        tip) or unreadable, behind when the branch must merge it in first, unknown when\n\
+        git cannot count that, - when nothing is ahead, and what waits for a person. The\n\
+        base's workflow is read from the base commit, as the hook reads a tip. It reads\n\
+        this clone's refs, notes, receipts and runs and nothing else: nothing is fetched. Git\n\
+        is asked a fixed number of times, however many branches there are. With --json, one\n\
         sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
         branches (branch, current, commit, tree, proof, review, reviewer {agent, path,\n\
-        sha256, interpreter}, ahead, behind; null where unknown, and reviewer null where\n\
-        no review is kept) and warnings.\n\n\
+        sha256, interpreter}, ahead, behind, land {review, person, needs {review, person,\n\
+        touched, changes_land}, approval, approved_by}; null where unknown, reviewer null\n\
+        where no review is kept, land null where the contract cannot be read) and warnings.\n\n\
         --run ID reads a run's journal (sykli-run-status.v1): its state (requested, running,\n\
         completed, interrupted, or lost when its coordinator ended without concluding it),\n\
         its subject and contract, each task's state (pending, running, passed, failed,\n\
@@ -557,6 +569,41 @@ enum Command {
         #[arg(long, value_name = "WHY")]
         overrule: Option<String>,
     },
+    /// Record a person's approval of the commit checked out, for a change the contract's
+    /// land.person says waits for one
+    #[cfg(unix)]
+    #[command(after_help = "Exit codes:\n  \
+        0  recorded\n  \
+        2  nothing was recorded: not a person at a terminal (as sykli can tell), no reason,\n     \
+           uncommitted or untracked files, git names no user.name, an unknown default branch,\n     \
+           or the commit is already in it\n\n\
+        A contract's land.person lists path patterns whose change waits for a person, and a\n\
+        change to what land means always does. The pre-push hook then lets a push to the default\n\
+        branch through only with an approval of the pushed commit's tree against exactly the\n\
+        tip it replaces, beside the proof and the review the contract asks for: an approval\n\
+        never replaces either, and a blocking review still needs `sykli review --overrule`.\n\n\
+        The approval is of HEAD's tree, against the merge base with refs/remotes/REMOTE/BRANCH\n\
+        (BRANCH as `sykli review` finds it, or --branch); nothing is fetched. It is kept as a\n\
+        git note on the tree under refs/notes/sykli/approval (JSON, sykli-approval.v1: tree,\n\
+        head, base, why, by as git's user.name <user.email>, at in seconds), replacing one\n\
+        kept there, and the hook shares it with the remote with the review and the receipt.\n\
+        A changed tree needs a new approval, and so does the same tree on another tip; a\n\
+        new commit with the same tree (a reworded message) keeps it, as a review does.\n\n\
+        Refused, as `review --overrule` is, to the agent sessions sykli recognises: an agent\n\
+        session's or `toimija run`'s marker in the environment, an agent CLI (claude, codex,\n\
+        pi, opencode, gemini, cursor-agent) or `toimija run` among the processes above this\n\
+        one, or stdin or stderr not a terminal. That is not proof of a person: a process\n\
+        running as you can get past it, and write the note itself.")]
+    Approve {
+        /// Why the change may land, in words
+        why: String,
+        /// The remote whose default branch the change is against
+        #[arg(long, default_value = "origin", value_name = "NAME")]
+        remote: String,
+        /// Approve against this branch of the remote instead of its default branch
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -576,14 +623,16 @@ enum Hook {
         #[arg(long)]
         contract: Option<PathBuf>,
     },
-    /// Refuse a push to the default branch unless the pushed commit is proven and reviewed
+    /// Refuse a push to the default branch unless the pushed commit is proven, reviewed and,
+    /// where the contract's land asks, approved by a person
     #[command(after_help = "Exit codes:\n  \
         0  nothing pushed to a gated branch, or every such push is proven, reviewed and\n     \
            shared (see below), or there is no sykli.json or sykli.rs\n  \
         1  refused: a push to a gated branch has no passing receipt that verifies for its\n     \
            commit, the tip it replaces is not an ancestor of it, its tree has no review\n     \
            against exactly that tip, the review lacks the reviewer's evidence, the review\n     \
-           is blocking, or it deletes the branch\n  \
+           is blocking, a person's approval the contract's land asks for is not kept for\n     \
+           its tree against that tip, or it deletes the branch\n  \
         2  could not evaluate: no git repository, unreadable input, a missing --contract,\n     \
            or a --branch that is not a branch name; or the receipt and the review could\n     \
            not be shared with the remote, so the branch does not move\n\n\
@@ -615,11 +664,17 @@ enum Hook {
         repository, and a sha256), that is not blocking, or that a person overruled. A\n\
         note written by hand without that evidence is refused; one written with all of it\n\
         passes, since nothing in a note shows that a reviewer ran. A branch new on\n\
-        the remote has no tip, and no review is asked. Then, before the branch moves, the\n\
+        the remote has no tip, and no review is asked.\n\n\
+        The contract's optional land declares the rest (`sykli plan --land` prints it):\n\
+        \"review\": \"off\" asks no review where both the pushed commit's land and the tip's\n\
+        say so, and land.person names path patterns whose change, like a change to what land\n\
+        means, also needs a person's approval of the tree against exactly that tip: the\n\
+        note `sykli approve` keeps under refs/notes/sykli/approval (sykli-approval.v1).\n\
+        Everything missing is named, the review first. Then, before the branch moves, the\n\
         receipt is attached to the tree as a note under refs/notes/sykli/receipt, the\n\
         refs/notes/sykli/* where git is pushing (URL, the push URL where the remote has\n\
         one) are fetched and merged (where both hold a note for a tree, this clone's\n\
-        stays), and the review and receipt notes are pushed there; if that fails, the\n\
+        stays), and the review, receipt and approval notes are pushed there; if that fails, the\n\
         push is refused (exit 2). A dry run reaches this hook too, and shares\n\
         them as well. On Windows the push is judged by its receipt alone.\n\n\
         An accepted push's receipts are kept in the common git directory, as\n\
@@ -2187,9 +2242,10 @@ fn main() -> ExitCode {
             contract,
             graph,
             explain,
+            land,
             ..
         } => {
-            if *graph || *explain {
+            if *graph || *explain || *land {
                 contract.get_or_insert_with(|| PathBuf::from("sykli.json"));
             } else {
                 let path = contract.take().unwrap_or_else(|| PathBuf::from("sykli.rs"));
@@ -2444,6 +2500,12 @@ fn main() -> ExitCode {
             branch,
             overrule,
         } => review::command(&remote, branch.as_deref(), overrule.as_deref()),
+        #[cfg(unix)]
+        Command::Approve {
+            why,
+            remote,
+            branch,
+        } => land::command(&remote, branch.as_deref(), &why),
         Command::Plan {
             contract,
             changed,
@@ -2452,10 +2514,13 @@ fn main() -> ExitCode {
             explain,
             base,
             preview,
+            land: show_land,
         } => {
             let contract = contract.unwrap();
             let json_only_flag = if explain {
                 Some("--explain")
+            } else if show_land {
+                Some("--land")
             } else {
                 graph.then_some("--graph")
             };
@@ -2476,6 +2541,9 @@ fn main() -> ExitCode {
                     );
                     return ExitCode::from(2);
                 }
+            }
+            if show_land {
+                return land::show(&contract, json);
             }
             let loaded = if preview {
                 load_unlocked(&contract)
@@ -3386,13 +3454,105 @@ fn branch_status() -> Result<serde_json::Value, String> {
     revs.sort();
     revs.dedup();
     let mut session = repository.session(Vec::new());
+    // The base's landing workflow, which each branch is judged against, as
+    // the pre-push hook judges a push against the tip it replaces.
+    // Read as the hook reads a tip: the root contract the base commit
+    // carries (sykli.json, else sykli.rs, which cannot be read), whatever
+    // the checkout holds.
+    let base_land = match &base {
+        Some((_, commit)) => {
+            let names = hook::ROOT_CONTRACTS.map(|name| format!("{commit}:{name}"));
+            let answers = ask_in(&mut session, names.to_vec())?;
+            Some(match hook::contract_in(&answers, commit) {
+                None => Ok(None),
+                Some(path) => {
+                    ContractNames::new(commit, &path).and_then(|names| names.land(&answers))
+                }
+            })
+        }
+        None => None,
+    };
     let facts = commits_facts(&mut session, &revs, &contract)?;
-    let blobs = branches
+    // Approvals are listed only where some contract declares a landing
+    // workflow: without one, nothing waits for a person.
+    let declared = matches!(base_land, Some(Ok(Some(_)) | Err(_)))
+        || facts.iter().any(|fact| {
+            fact.as_ref()
+                .is_ok_and(|(judged, _)| judged.contract.land.is_some())
+        });
+    let mut approvals = None;
+    if declared && base.is_some() {
+        match git(&["notes", "--ref", land::NOTES, "list"]) {
+            Ok(listed) => {
+                approvals = Some(
+                    listed
+                        .lines()
+                        .filter_map(|line| line.split_once(' '))
+                        .map(|(blob, object)| (object.to_string(), blob.to_string()))
+                        .collect::<HashMap<_, _>>(),
+                );
+            }
+            Err(error) => warnings.push(format!("the approvals could not be listed: {error}")),
+        }
+    }
+    let mut blobs = branches
         .iter()
         .filter_map(|branch| notes.as_ref()?.get(&branch.tree).cloned())
         .collect::<Vec<_>>();
+    blobs.extend(
+        branches
+            .iter()
+            .filter_map(|branch| approvals.as_ref()?.get(&branch.tree).cloned()),
+    );
     let reviews = ask_in(&mut session, blobs)?;
     session.finish()?;
+    let fact_of = revs
+        .iter()
+        .map(String::as_str)
+        .zip(&facts)
+        .collect::<HashMap<_, _>>();
+    // The paths each branch changes, in one `git diff-tree`, for the
+    // branches some `land.person` pattern could judge.
+    let mut changed = HashMap::new();
+    if let (Some((_, tip)), Some(base_land)) = (&base, &base_land) {
+        let base_person = base_land
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .is_some_and(|land| !land.person.is_empty());
+        let mut asked = branches
+            .iter()
+            .filter(|branch| {
+                distance
+                    .get(&branch.name)
+                    .is_none_or(|(ahead, _)| *ahead > 0)
+            })
+            .filter(|branch| {
+                base_person
+                    || fact_of[branch.commit.as_str()]
+                        .as_ref()
+                        .is_ok_and(|(judged, _)| {
+                            judged
+                                .contract
+                                .land
+                                .as_ref()
+                                .is_some_and(|land| !land.person.is_empty())
+                        })
+            })
+            .map(|branch| branch.commit.clone())
+            .collect::<Vec<_>>();
+        asked.sort();
+        asked.dedup();
+        if !asked.is_empty() {
+            match land::changed_from(&repository.root, tip, &asked) {
+                Ok(found) => changed = found,
+                Err(error) => warnings.push(format!(
+                    "the paths each branch changes are unknown, so what waits for a person is \
+                     too: {error}"
+                )),
+            }
+        }
+    }
 
     let kept = kept_receipts(repository);
     let forbidden = review::Forbidden::of(repository);
@@ -3475,6 +3635,97 @@ fn branch_status() -> Result<serde_json::Value, String> {
             }),
             _ => None,
         };
+        // The landing workflow the branch's commit declares, and where it
+        // stands against the base.
+        let landing = match fact_of[branch.commit.as_str()] {
+            Err(_) => serde_json::Value::Null,
+            Ok((judged, _)) => {
+                let declared = judged.contract.land.clone().unwrap_or_default();
+                let (needs, approval, approved_by) = match (
+                    &base,
+                    &base_land,
+                    land::standing(ahead, behind),
+                ) {
+                    (_, _, land::Standing::Nothing) => (json!(null), json!("-"), json!(null)),
+                    // The hook asks a branch behind the base to merge it in
+                    // first; nothing else is claimed for it until then, nor
+                    // where git cannot count how far it is.
+                    (Some(_), Some(_), land::Standing::Behind) => {
+                        (json!(null), json!("behind"), json!(null))
+                    }
+                    (Some(_), Some(_), land::Standing::Unknown) => {
+                        (json!(null), json!("unknown"), json!(null))
+                    }
+                    (Some((_, tip)), Some(base_land), land::Standing::Judged) => {
+                        let against = match base_land {
+                            Ok(land) => land::Base::Declared(land.as_ref()),
+                            Err(_) => land::Base::Unknown,
+                        };
+                        let needs = land::needs(judged.contract.land.as_ref(), against, || {
+                            changed
+                                .get(&branch.commit)
+                                .cloned()
+                                .ok_or_else(|| "the paths it changes were not listed".to_string())
+                        });
+                        match needs {
+                            Err(why) => {
+                                warnings.push(format!(
+                                    "{}: what it needs to land is unknown: {why}",
+                                    branch.name
+                                ));
+                                (json!(null), json!(null), json!(null))
+                            }
+                            Ok(needs) => {
+                                let (approval, by) = match (&needs.person, &approvals) {
+                                    (None, _) => ("not-needed", None),
+                                    (Some(_), None) => ("unknown", None),
+                                    (Some(_), Some(approvals)) => {
+                                        let note = approvals.get(&branch.tree).map(|blob| {
+                                            answer(&reviews, blob)
+                                                .map(|note| note.bytes.clone())
+                                                .unwrap_or_default()
+                                        });
+                                        match land::kept(note.as_deref(), &branch.tree, tip) {
+                                            land::Kept::None => ("needed", None),
+                                            land::Kept::Approved(approval) => {
+                                                ("approved", Some(approval.by))
+                                            }
+                                            land::Kept::Elsewhere(_) => ("stale", None),
+                                            land::Kept::Unreadable(why) => {
+                                                warnings.push(format!(
+                                                    "{}: the approval kept for its tree: {why}",
+                                                    branch.name
+                                                ));
+                                                ("unreadable", None)
+                                            }
+                                        }
+                                    }
+                                };
+                                let waits = needs.person.clone();
+                                (
+                                    json!({
+                                        "review": needs.review,
+                                        "person": waits.is_some(),
+                                        "touched": waits.as_ref().map_or(Vec::new(), |waits| waits.paths.clone()),
+                                        "changes_land": waits.is_some_and(|waits| waits.workflow),
+                                    }),
+                                    json!(approval),
+                                    json!(by),
+                                )
+                            }
+                        }
+                    }
+                    _ => (json!(null), json!(null), json!(null)),
+                };
+                json!({
+                    "review": declared.review,
+                    "person": declared.person,
+                    "needs": needs,
+                    "approval": approval,
+                    "approved_by": approved_by,
+                })
+            }
+        };
         entries.push(json!({
             "branch": branch.name,
             "current": branch.current,
@@ -3485,6 +3736,7 @@ fn branch_status() -> Result<serde_json::Value, String> {
             "reviewer": reviewer,
             "ahead": ahead,
             "behind": behind,
+            "land": landing,
         }));
     }
     Ok(json!({
@@ -3546,13 +3798,42 @@ fn describe_branches(status: &serde_json::Value) -> String {
             (Some(agent), None) => format!("  by {agent} (no reviewer evidence recorded)"),
             _ => String::new(),
         };
+        let land = &branch["land"];
+        // A review the landing workflow does not ask for is not shown.
+        let review = if land["needs"]["review"] == false {
+            "off"
+        } else {
+            branch["review"].as_str().unwrap_or("unknown")
+        };
+        let person = land["approval"].as_str().unwrap_or("unknown");
+        let mut waits = land["needs"]["touched"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_str().map(String::from))
+            .collect::<Vec<_>>();
+        if land["needs"]["changes_land"] == true {
+            waits.push("land itself".to_string());
+        }
+        let waits = if matches!(person, "needed" | "stale" | "unreadable") && !waits.is_empty() {
+            const SHOWN: usize = 5;
+            let more = waits.len().saturating_sub(SHOWN);
+            waits.truncate(SHOWN);
+            if more > 0 {
+                waits.push(format!("and {more} more"));
+            }
+            format!("  waits for a person: {}", waits.join(", "))
+        } else {
+            String::new()
+        };
         text.push_str(&format!(
-            "{} {:width$}  {}  {:<8}  review {:<10}  {} ahead  {} behind{by}\n",
+            "{} {:width$}  {}  {:<8}  review {:<10}  person {:<10}  {} ahead  {} behind{waits}{by}\n",
             if branch["current"] == true { "*" } else { " " },
             branch["branch"].as_str().unwrap_or("?"),
             short(&branch["commit"]),
             branch["proof"].as_str().unwrap_or("?"),
-            branch["review"].as_str().unwrap_or("unknown"),
+            review,
+            person,
             count("ahead"),
             count("behind"),
         ));
@@ -4117,6 +4398,9 @@ fn contract_input_record(path: &Path) -> Option<InputRecord> {
 fn validate(contract: &Contract) -> Result<Vec<Vec<usize>>, String> {
     if contract.schema != "sykli-contract.v1" {
         return Err(format!("unsupported schema {:?}", contract.schema));
+    }
+    if let Some(declared) = &contract.land {
+        land::validate(declared)?;
     }
 
     let mut names = HashMap::with_capacity(contract.tasks.len());
@@ -8621,6 +8905,38 @@ impl ContractNames {
         answer(answers, &self.contract).is_some()
     }
 
+    /// The `land` of the contract the answers to `names()` give: None where
+    /// the commit carries no contract there, or one without `land`; an error
+    /// where it carries one that cannot be read.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn land(&self, answers: &Answers) -> Result<Option<sykli::Land>, String> {
+        let mut found = None;
+        for (path, name) in std::iter::once((&self.path, &self.contract))
+            .chain(self.fallback.iter().map(|(path, name)| (path, name)))
+        {
+            match answer(answers, name) {
+                Some(object) if object.kind == "blob" => {
+                    found = Some((path, object.bytes.clone()));
+                    break;
+                }
+                Some(_) => return Err(format!("{name} is not a file")),
+                None => {}
+            }
+        }
+        let Some((path, bytes)) = found else {
+            return Ok(None);
+        };
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        {
+            return Err(format!("{} is not a JSON contract", path.display()));
+        }
+        parse_contract(&bytes)
+            .map(|(contract, _, _)| contract.land)
+            .map_err(|error| format!("{}: {error}", path.display()))
+    }
+
     /// The contract the answers to `names()` give, judged as `verify --commit`
     /// judges it, with the errors it has always given.
     pub(crate) fn judged(&self, answers: &Answers, commit: &str) -> Result<Judged, String> {
@@ -9290,6 +9606,7 @@ mod tests {
         let contract = Contract {
             schema: "sykli-contract.v1".into(),
             tasks: vec![task("reused", true), task("ships", false)],
+            land: None,
         };
         let offering = Offering(std::cell::Cell::new(0));
         let decided = execute_all(
@@ -9999,6 +10316,7 @@ mod tests {
                 contract_inputs: vec![],
                 reuse: true,
             }],
+            land: None,
         };
         let runtime = shell_runtime().unwrap();
         let cache = LocalCache::new(&root);
