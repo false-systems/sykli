@@ -824,33 +824,40 @@ pub(crate) fn processes_above(start: u32) -> Result<Vec<Process>, String> {
     while at > 1 && !found.iter().any(|process: &Process| process.pid == at) {
         let stat = fs::read_to_string(format!("/proc/{at}/stat"))
             .map_err(|error| format!("/proc/{at}/stat: {error}"))?;
-        // `PID (NAME) STATE PPID ...`, where NAME may hold spaces and `)`.
-        let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
-            return Err(format!("/proc/{at}/stat is not a process's: {stat:?}"));
-        };
-        let name = stat[open + 1..close].to_string();
-        let ppid = stat[close + 1..]
-            .split_whitespace()
-            .nth(1)
-            .and_then(|ppid| ppid.parse().ok())
-            .ok_or_else(|| format!("/proc/{at}/stat names no parent: {stat:?}"))?;
-        let args = fs::read(format!("/proc/{at}/cmdline"))
-            .map(|line| {
-                line.split(|byte| *byte == 0)
-                    .filter(|word| !word.is_empty())
-                    .map(|word| String::from_utf8_lossy(word).into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        found.push(Process {
-            pid: at,
-            ppid,
-            name,
-            args,
-        });
-        at = ppid;
+        let process = from_proc(at, &stat, fs::read(format!("/proc/{at}/cmdline")))?;
+        at = process.ppid;
+        found.push(process);
     }
     Ok(found)
+}
+
+/// A process from what `/proc/PID` says of it: `stat` (`PID (NAME) STATE
+/// PPID ...`, where NAME may hold spaces and `)`), and `cmdline`, its
+/// arguments, each ended by a NUL.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn from_proc(pid: u32, stat: &str, cmdline: std::io::Result<Vec<u8>>) -> Result<Process, String> {
+    let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
+        return Err(format!("/proc/{pid}/stat is not a process's: {stat:?}"));
+    };
+    let name = stat[open + 1..close].to_string();
+    let ppid = stat[close + 1..]
+        .split_whitespace()
+        .nth(1)
+        .and_then(|ppid| ppid.parse().ok())
+        .ok_or_else(|| format!("/proc/{pid}/stat names no parent: {stat:?}"))?;
+    // Unreadable is not empty: what it would name cannot be ruled out.
+    let args = cmdline
+        .map_err(|error| format!("/proc/{pid}/cmdline: {error}"))?
+        .split(|byte| *byte == 0)
+        .filter(|word| !word.is_empty())
+        .map(|word| String::from_utf8_lossy(word).into_owned())
+        .collect();
+    Ok(Process {
+        pid,
+        ppid,
+        name,
+        args,
+    })
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -1765,6 +1772,33 @@ pub(crate) mod tests {
             let chain = [process(9, 8, "sykli", "sykli"), process(8, 1, name, args)];
             assert_eq!(agent_among(&chain, 9).unwrap(), None, "{name} {args}");
         }
+    }
+
+    #[test]
+    fn a_process_is_read_from_proc_and_an_unreadable_command_line_is_an_error() {
+        let stat = "4242 (node (x) y) S 4200 4242 4242 0 -1 4194560";
+        let read = from_proc(4242, stat, Ok(b"node\0/x/pi\0--print\0".to_vec())).unwrap();
+        assert_eq!(
+            read,
+            process(4242, 4200, "node (x) y", "node /x/pi --print")
+        );
+        assert_eq!(
+            agent_among(&[read], 4242).unwrap(),
+            Some("pi (pid 4242)".into())
+        );
+        // An empty command line (a kernel thread, a zombie) is read as one.
+        assert_eq!(
+            from_proc(2, "2 (kthreadd) S 0 0", Ok(Vec::new()))
+                .unwrap()
+                .args,
+            Vec::<String>::new()
+        );
+        // Unreadable is not empty: the agent it would name cannot be ruled out.
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let error = from_proc(4242, stat, Err(denied)).unwrap_err();
+        assert!(error.contains("/proc/4242/cmdline"), "{error}");
+        assert!(from_proc(4242, "garbage", Ok(Vec::new())).is_err());
+        assert!(from_proc(4242, "4242 (x) S", Ok(Vec::new())).is_err());
     }
 
     #[test]
