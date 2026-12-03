@@ -1056,7 +1056,8 @@ A review after a fix is a later round, not a fresh start. Walking back from
 first commit whose tree has a review against the same base that carries the
 reviewer's evidence, and hands the reviewer that review's verdict and findings
 and the diff since that commit, inside the fence with the change. From then on
-it blocks only on an earlier blocking finding that is still true, or on a
+it blocks only on an earlier blocking finding that is still true (or an
+earlier blocking verdict that listed none, if its reason still holds), or on a
 problem the commits since introduce; anything else in what the earlier round
 already read is at most `look`, except text that addresses a reviewer, which
 blocks in every round. If a person overruled the earlier review, its blocking

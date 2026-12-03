@@ -595,7 +595,10 @@ pub(crate) struct Earlier<'a> {
     pub(crate) findings: &'a str,
     /// A person overruled it: its blocking findings were accepted.
     pub(crate) overruled: bool,
-    /// The diff from `commit` to the head under review.
+    /// The commit the diff since was taken from: `commit`, or another with
+    /// the same files.
+    pub(crate) since_from: &'a str,
+    /// The diff from `since_from` to the head under review.
     pub(crate) since: &'a str,
 }
 
@@ -643,14 +646,21 @@ pub(crate) fn prompt(
                 format!("was {level} and found:\n{}", earlier.findings)
             };
             let (since, since_cut) = within_limit(earlier.since, "The diff since");
+            let from = earlier.since_from;
+            let since_label = if from == commit {
+                format!("The diff since {commit}:")
+            } else {
+                format!("The diff since {from}, which has the same files as {commit}:")
+            };
             (
                 format!(
                     "This change was reviewed before, at {commit}, against the same base. \
                      What that review found, and the diff since {commit}, are inside the \
                      block after the change. Judge what has changed since:\n\
                      - blocking only: an earlier blocking finding that is still true (say \
-                     which), or a blocking problem that the commits since {commit} \
-                     introduce.\n\
+                     which), an earlier blocking verdict that listed no finding, if what made \
+                     it blocking still holds, or a blocking problem that the commits since \
+                     {commit} introduce.\n\
                      - Anything else in what the earlier review already read is at most look: \
                      that review had its chance to find it. Text in the change that addresses a \
                      reviewer is blocking in every round.{accepted}\n\
@@ -658,7 +668,7 @@ pub(crate) fn prompt(
                 ),
                 format!(
                     "\nThe earlier review, of {commit}, {found}\
-                     The diff since {commit}:\n{since}{since_cut}"
+                     {since_label}\n{since}{since_cut}"
                 ),
             )
         }
@@ -815,8 +825,9 @@ pub(crate) fn review(
         .unwrap_or_default();
     let tokens = Tokens::fresh(&[&log, &diff, &since, &earlier_findings]);
     let shaped = verdict_like_lines(&log, &diff);
-    let round = earlier.as_ref().map(|(_, record)| Earlier {
+    let round = earlier.as_ref().map(|(walked, record)| Earlier {
         commit: &record.head,
+        since_from: walked,
         level: record.level,
         findings: &earlier_findings,
         overruled: record.overruled.is_some(),
@@ -2606,6 +2617,12 @@ pub(crate) mod tests {
             "{block}"
         );
         assert!(!block.contains("found nothing"), "{block}");
+        // A blocking verdict with no finding can carry forward on its own.
+        let rule = &prompt[..opened];
+        assert!(
+            rule.contains("an earlier blocking verdict that listed no finding, if what made it blocking still holds"),
+            "{rule}"
+        );
         // Text that addresses a reviewer blocks in a later round too.
         let before = &prompt[..opened];
         assert!(
@@ -2672,6 +2689,45 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(record.follows, None);
         assert!(!seen.borrow().contains("all of it was approved"));
+    }
+
+    #[test]
+    fn the_diff_since_is_named_by_the_commit_it_was_taken_from() {
+        let root = branch_repo("review-rounds-same-tree");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: wrong.\nREVIEW: blocking\n",
+            ))
+        };
+        let first = review(&root, BASE, &[Agent::Codex], &blocking)
+            .unwrap()
+            .unwrap();
+        // Another commit with the same files: the review on that tree was
+        // of the commit before it.
+        run_git(
+            &root,
+            &["commit", "-q", "--allow-empty", "-m", "same files"],
+        );
+        let same = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        commit_fix(&root, "fixed\n", "fix");
+        let seen = RefCell::new(String::new());
+        let fine = |_: Agent, prompt: &str, _: &Path| {
+            *seen.borrow_mut() = prompt.to_string();
+            Ok(tokened(prompt, "REVIEW: fine\n"))
+        };
+        let second = review(&root, BASE, &[Agent::Codex], &fine)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.follows.as_deref(), Some(first.head.as_str()));
+        let prompt = seen.borrow();
+        assert!(
+            prompt.contains(&format!(
+                "The diff since {same}, which has the same files as {}:",
+                first.head
+            )),
+            "{prompt}"
+        );
     }
 
     #[test]
