@@ -278,7 +278,11 @@ reviewer's environment and refuse `--overrule`, which also refuses an agent
 CLI or `toimija run` among the processes above it (`agent_among`, a pure
 walk over `Process` records that `processes_above` reads from `/proc` on
 Linux and `/bin/ps` elsewhere) and needs a terminal (`person_at_terminal`).
-None of it proves a person.
+None of it proves a person. A later round (`earlier_review`) is the review of an earlier commit of
+the change, found by walking `base..HEAD` from `HEAD`'s parent through its
+trees' notes, on the same base and with evidence; `prompt` gets it as
+`Earlier` (its findings and the diff since, inside the fence), and the
+record keeps the commit in `follows`.
 
 **The gate to the default branch (`src/hook.rs`, `pre_push`).** Landing is
 a plain `git push`; the pre-push hook decides. It reads git's lines first and
