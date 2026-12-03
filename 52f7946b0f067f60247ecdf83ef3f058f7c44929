@@ -1,0 +1,40 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "52f7946b0f067f60247ecdf83ef3f058f7c44929",
+  "head": "456fec916cec77b0472dc09ad3cf31a036315f8b",
+  "base": "e280c94965a4d8f9192825cabfc0a12022e500a0",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:659 The added prompt text directly instructs a reviewer how to judge the change and which findings may block it."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:661 The prompt now allows a finding-free blocking verdict to carry forward, but the prior record supplies no reason for the next reviewer to check."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:828 A review inherited from an identical tree can come from a different commit history, so the reviewer must infer which commit messages were previously reviewed from the full log."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796260686,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0/bin/node",
+      "sha256": "3d20eb74a0cc2d807e8b97a8b214010321592abe0c0f237b900e076fd5eefc2c"
+    }
+  },
+  "follows": "ff105cc1c3ece9dad30ddb2f159607d66c90d7e8"
+}
