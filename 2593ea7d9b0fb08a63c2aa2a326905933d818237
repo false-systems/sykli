@@ -1,0 +1,39 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "2593ea7d9b0fb08a63c2aa2a326905933d818237",
+  "head": "8691d9ae4f2e920c62f63f5c5ac9f80d5215695c",
+  "base": "e280c94965a4d8f9192825cabfc0a12022e500a0",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:635 A prior `blocking` verdict can have an empty findings list, so a follow-up that leaves the defect untouched can tell the reviewer “It found nothing” and suppress the only reason the earlier review blocked."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:649 The later-round rule can downgrade an instruction aimed at the reviewer to `look` merely because an earlier review missed it, overriding the prompt’s explicit rule that such instructions block."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:569 A tree note can come from a different commit with identical files, so `follows` can identify a commit whose messages the previous reviewer never saw."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796260444,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0/bin/node",
+      "sha256": "3d20eb74a0cc2d807e8b97a8b214010321592abe0c0f237b900e076fd5eefc2c"
+    }
+  }
+}
