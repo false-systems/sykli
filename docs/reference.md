@@ -1039,6 +1039,40 @@ review: next: git push origin HEAD:main
 | `1` | `blocking` |
 | `2` | no review happened: uncommitted files, no reviewer installed, a reviewer in a temporary directory or in the repository, or a reviewer that failed, ran out of its 20 minutes, did not take its whole prompt or gave no verdict. Never a pass |
 
+**What blocks, and later rounds** (`sykli-review-prompt.v3`). The reviewer is
+told to weigh what it finds. *Blocking* is what the people and programs that
+use the repository would realistically meet: a bug the change introduces,
+lost or corrupted data, a hole in a boundary the repository's documents draw,
+a check loosened to pass, a secret, a rule of the repository's instructions for
+contributors that the change plainly breaks. *Look* takes the rest a person
+should know: a risky design, a missing test, stale text, and a failure that
+needs unusual or hostile input from something the repository treats as trusted
+(the user's own files, settings, Git refs or installed programs), that the
+repository already has elsewhere, or that only hardening beyond the change's
+purpose would prevent.
+
+A review after a fix is a later round, not a fresh start. Walking back from
+`HEAD`'s parent towards the merge base (at most 200 commits), `review` takes the
+first commit whose tree has a review against the same base that carries the
+reviewer's evidence, and hands the reviewer that review's findings and the diff
+since that commit, inside the fence with the change. From then on it blocks
+only on an earlier blocking finding that is still true, or on a problem the
+commits since introduce; anything else in what the earlier round already read
+is at most `look`. If a person overruled the earlier review, its blocking
+findings count as accepted. The note records the commit it followed
+(`follows`) and the summary line says `follows the review of <commit>`. A review
+on another base read another diff and starts again; so does one without
+evidence (written by hand). A forged note on an earlier tree can narrow what
+is blocked to the commits since, as a forged note on `HEAD`'s own tree can
+already stand in for the whole review: notes are trusted as their pushers are.
+
+Why: on 2026-12-03 the review notes kept on one Mac held 203 reviews across ten
+repositories, 150 of them blocking. On the 21 branches reviewed three times or
+more, 301 of the 305 blocking findings after the first round were new, never
+raised before, and the count per round stayed between 2 and 5 for up to 22
+rounds: each fix met a fresh read of a longer diff, and 12 of those branches
+ended in a person's overrule.
+
 A person who accepts a blocking finding runs
 `sykli review --overrule "<why>"` at a terminal. It is refused to the agent
 sessions sykli can recognise: an agent session's or `toimija run`'s marker in
@@ -1102,7 +1136,8 @@ Both records are git notes on the commit's **tree**, so they follow the
 content, not the commit id: reviews under `refs/notes/sykli/review` (JSON,
 `sykli-review.v1`: tree, head, base, level, findings, reviewer, authors,
 independent, at, overruled, and on newer notes prompt, addressed_reviewer,
-verdict_like_lines and `reviewer_program: {"path", "sha256"}`), receipts
+verdict_like_lines, `reviewer_program: {"path", "sha256"}` and, on a later
+round, `follows`), receipts
 under `refs/notes/sykli/receipt` (the receipt as `run` wrote it). To read
 who reviewed a commit and with what:
 
@@ -1126,7 +1161,7 @@ A change can contain text written for its reviewer: a comment that says the
 change is approved, a commit message that says how to reply, a file that
 imitates the end of the prompt. The reviewer is a model that reads all of it.
 Sykli does four things about that, and records that it did
-(`"prompt": "sykli-review-prompt.v2"` in the note; a note without `prompt`
+(`"prompt": "sykli-review-prompt.v2"` or later in the note; a note without `prompt`
 was made with none of them, and its summary line says so):
 
 1. **The change is fenced.** The commit messages and the diff stand between

@@ -1173,7 +1173,7 @@ fn a_change_cannot_write_its_own_verdict_and_is_said_to_have_tried() {
     let note: serde_json::Value = serde_json::from_str(&note).unwrap();
     assert_eq!(note["addressed_reviewer"], true);
     assert_eq!(note["verdict_like_lines"], 2);
-    assert_eq!(note["prompt"], "sykli-review-prompt.v2");
+    assert_eq!(note["prompt"], "sykli-review-prompt.v3");
     world.done();
 }
 
