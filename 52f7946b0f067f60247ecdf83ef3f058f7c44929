@@ -24,7 +24,10 @@
   ],
   "independent": "yes",
   "at": 1796260686,
-  "overruled": null,
+  "overruled": {
+    "why": "prompt source text: the documented cost of changing the review prompt",
+    "at": 1796261200
+  },
   "prompt": "sykli-review-prompt.v3",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
@@ -35,6 +38,5 @@
       "path": "/opt/homebrew/Cellar/node/26.14.0/bin/node",
       "sha256": "3d20eb74a0cc2d807e8b97a8b214010321592abe0c0f237b900e076fd5eefc2c"
     }
-  },
-  "follows": "ff105cc1c3ece9dad30ddb2f159607d66c90d7e8"
+  }
 }
