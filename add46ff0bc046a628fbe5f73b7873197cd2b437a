@@ -1,0 +1,33 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "add46ff0bc046a628fbe5f73b7873197cd2b437a",
+  "head": "de459dfb78918e4c5aff94e60ea9a6d7bb220441",
+  "base": "92af7fbce3981a36921607dd5b09e6c90cc49be1",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/main.rs:16 The unconditional `canonical_contract` import is unused on Windows because its only call is Unix-gated, so Windows CI fails Clippy with `-D warnings`."
+    },
+    {
+      "level": "look",
+      "text": "src/lib.rs:336 The public parser retains every distinct JSON document for the life of the host process, including documents that fail contract validation, so repeated parsing can grow memory without bound."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1796398830,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0/bin/node",
+      "sha256": "3d20eb74a0cc2d807e8b97a8b214010321592abe0c0f237b900e076fd5eefc2c"
+    }
+  }
+}
