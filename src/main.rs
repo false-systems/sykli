@@ -13,7 +13,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::thread;
 use std::time::Instant;
-use sykli::{Contract, Task};
+#[cfg(unix)]
+use sykli::canonical_contract;
+use sykli::{Contract, Task, ValidContract, sha256};
 
 mod canonical;
 mod cargo_inputs;
@@ -2804,7 +2806,9 @@ fn resume_run(run: &str, assume_ended: bool, json: bool) -> Result<Ran, String> 
             request.workdir
         )
     })?;
-    let (contract, levels, _) = parse_contract(request.contract.as_bytes())?;
+    let (contract, levels, _) = ValidContract::parse(request.contract.as_bytes())
+        .map_err(|error| error.to_string())?
+        .into_parts();
     authored(&contract)?;
     let ((_, _, hash), lock) = load_pinned(Path::new(&request.contract_path))?;
     if hash != request.contract_hash || lock != request.lock_digest {
@@ -2861,7 +2865,9 @@ fn coordinator_main(run: &str, fd: i32) -> Result<Ran, String> {
     let coordinator = runs::Coordinator::received(run, fd)?;
     let request = coordinator.request();
     let started = (|| {
-        let (contract, levels, _) = parse_contract(request.contract.as_bytes())?;
+        let (contract, levels, _) = ValidContract::parse(request.contract.as_bytes())
+            .map_err(|error| error.to_string())?
+            .into_parts();
         authored(&contract)?;
         let runtime = graph_runtime(&contract)?;
         if runtime.fingerprint != request.runtime {
@@ -4048,22 +4054,9 @@ fn load_unlocked(path: &Path) -> Result<(Contract, Vec<Vec<usize>>, String), Str
             path.display()
         ));
     };
-    parse_contract(&bytes)
-}
-
-fn parse_contract(bytes: &[u8]) -> Result<(Contract, Vec<Vec<usize>>, String), String> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    let canonical = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
-    let hash = sha256(&canonical);
-    let mut parsed = CANONICAL_CONTRACTS.lock().unwrap();
-    if !parsed.iter().any(|(known, _)| known == &hash) {
-        parsed.push((hash.clone(), canonical));
-    }
-    drop(parsed);
-    let contract: Contract = serde_json::from_value(value).map_err(|error| error.to_string())?;
-    let levels = validate(&contract)?;
-    Ok((contract, levels, hash))
+    ValidContract::parse(&bytes)
+        .map(ValidContract::into_parts)
+        .map_err(|error| error.to_string())
 }
 
 fn lock_path(contract: &Path) -> PathBuf {
@@ -4138,46 +4131,6 @@ fn emit_contract(path: &Path) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(output.stdout)
-}
-
-/// Every contract path is repository-relative by construction: an input, output
-/// or workdir is joined onto the root before it is read, written, or restored
-/// from cache. A path that climbs out of that root, or names a root of its own,
-/// reaches files the contract was never granted.
-///
-/// Rejecting `is_absolute()` alone is not enough. On Windows `C:build` is
-/// drive-relative and reports `is_absolute() == false`, yet resolves against
-/// that drive's current directory rather than the repository. Refusing the
-/// prefix and root components covers every spelling on every platform, and
-/// `components()` preserves `..` rather than resolving it, so a climb is still
-/// visible here.
-///
-/// This is a check on what a contract may *declare*. A declared path that stays
-/// inside the tree can still resolve outside it through a symlink; that is a
-/// property of the work tree, not of the contract, and is refused where the
-/// work tree is judged, before any task runs (`through_links_out`, sykli#54).
-fn validate_contract_path(task: &str, field: &str, path: &Path) -> Result<(), String> {
-    validate_path_within(task, field, path, "the repository")
-}
-
-/// `validate_contract_path` for a path from `root`: a contract input stays
-/// inside the contract's directory as an input stays inside the repository.
-fn validate_path_within(task: &str, field: &str, path: &Path, root: &str) -> Result<(), String> {
-    if path.as_os_str().is_empty() {
-        return Err(format!("task {task:?} declares an empty {field} path"));
-    }
-    for component in path.components() {
-        match component {
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(format!(
-                    "task {task:?} {field} path {:?} must stay inside {root}",
-                    path.display().to_string()
-                ));
-            }
-            Component::CurDir | Component::Normal(_) => {}
-        }
-    }
-    Ok(())
 }
 
 /// What a contract must also meet where it is written or run (`validate`,
@@ -4393,110 +4346,6 @@ fn contract_input_records(contract: &Contract, directory: &Path) -> InputRecords
 /// that can be read.
 fn contract_input_record(path: &Path) -> Option<InputRecord> {
     path.is_file().then(|| input_record(path).ok()).flatten()
-}
-
-fn validate(contract: &Contract) -> Result<Vec<Vec<usize>>, String> {
-    if contract.schema != "sykli-contract.v1" {
-        return Err(format!("unsupported schema {:?}", contract.schema));
-    }
-    if let Some(declared) = &contract.land {
-        land::validate(declared)?;
-    }
-
-    let mut names = HashMap::with_capacity(contract.tasks.len());
-    for (index, task) in contract.tasks.iter().enumerate() {
-        if task.name.trim().is_empty() {
-            return Err("task name cannot be empty".into());
-        }
-        if task.run.trim().is_empty() {
-            return Err(format!("task {:?} has an empty command", task.name));
-        }
-        if task
-            .runtime
-            .as_deref()
-            .is_some_and(|runtime| runtime != "shell")
-        {
-            return Err(format!("task {:?} uses an unsupported runtime", task.name));
-        }
-        if let Some(workdir) = &task.workdir {
-            validate_contract_path(&task.name, "workdir", workdir)?;
-        }
-        for input in &task.inputs {
-            validate_contract_path(&task.name, "input", Path::new(input))?;
-        }
-        for output in &task.outputs {
-            validate_contract_path(&task.name, "output", Path::new(output))?;
-        }
-        for input in &task.contract_inputs {
-            validate_path_within(
-                &task.name,
-                "contract input",
-                Path::new(input),
-                "the contract's directory",
-            )?;
-        }
-        if names.insert(task.name.as_str(), index).is_some() {
-            return Err(format!("duplicate task name {:?}", task.name));
-        }
-        let mut inherited = HashSet::new();
-        for name in &task.inherit {
-            let valid = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-            if !valid {
-                return Err(format!(
-                    "task {:?} inherits an invalid variable name {name:?}",
-                    task.name
-                ));
-            }
-            if !inherited.insert(name.as_str()) || task.env.contains_key(name) {
-                return Err(format!(
-                    "task {:?} inherits {name:?} twice or alongside a declared env value",
-                    task.name
-                ));
-            }
-        }
-    }
-
-    let mut dependents = vec![Vec::new(); contract.tasks.len()];
-    let mut pending = vec![0; contract.tasks.len()];
-    for (index, task) in contract.tasks.iter().enumerate() {
-        for dependency in &task.after {
-            let Some(&dependency_index) = names.get(dependency.as_str()) else {
-                return Err(format!(
-                    "task {:?} depends on unknown task {dependency:?}",
-                    task.name
-                ));
-            };
-            dependents[dependency_index].push(index);
-            pending[index] += 1;
-        }
-    }
-
-    let mut ready: VecDeque<_> = pending
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &count)| (count == 0).then_some(index))
-        .collect();
-    let mut visited = 0;
-    let mut levels = Vec::new();
-    while !ready.is_empty() {
-        let level: Vec<_> = ready.drain(..).collect();
-        visited += level.len();
-        for &index in &level {
-            for &dependent in &dependents[index] {
-                pending[dependent] -= 1;
-                if pending[dependent] == 0 {
-                    ready.push_back(dependent);
-                }
-            }
-        }
-        levels.push(level);
-    }
-
-    if visited != contract.tasks.len() {
-        return Err("dependency cycle detected".into());
-    }
-    Ok(levels)
 }
 
 fn affected(
@@ -4981,7 +4830,7 @@ fn run(
     {
         checkpoint("before-record")?;
         let request = runs::Request::new(
-            canonical_contract(&contract_hash)?,
+            canonical_contract(&contract_hash).map_err(|error| error.to_string())?,
             contract_path,
             contract_hash,
             lock_digest,
@@ -5161,22 +5010,6 @@ fn conclude(
         passed: matches!(receipt.outcome, Outcome::Passed | Outcome::Cached),
         receipt: path,
     })
-}
-
-/// Contracts parsed in this process, by hash: the canonical JSON whose
-/// SHA-256 the hash is, so a run can keep exactly the contract it ran.
-static CANONICAL_CONTRACTS: std::sync::Mutex<Vec<(String, Vec<u8>)>> =
-    std::sync::Mutex::new(Vec::new());
-
-#[cfg_attr(not(unix), allow(dead_code))]
-fn canonical_contract(hash: &str) -> Result<String, String> {
-    CANONICAL_CONTRACTS
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(known, _)| known == hash)
-        .and_then(|(_, bytes)| String::from_utf8(bytes.clone()).ok())
-        .ok_or_else(|| format!("contract {hash} was not parsed by this process"))
 }
 
 /// Decide every task not yet decided (`decided`), level by level: blocked
@@ -8932,8 +8765,8 @@ impl ContractNames {
         {
             return Err(format!("{} is not a JSON contract", path.display()));
         }
-        parse_contract(&bytes)
-            .map(|(contract, _, _)| contract.land)
+        ValidContract::parse(&bytes)
+            .map(|valid| valid.into_parts().0.land)
             .map_err(|error| format!("{}: {error}", path.display()))
     }
 
@@ -8966,8 +8799,9 @@ impl ContractNames {
             ));
         }
         let bytes = bytes.ok_or_else(|| format!("commit {short} has no {}", path.display()))?;
-        let (contract, _, hash) = parse_contract(&bytes)
-            .map_err(|error| format!("{} in commit {short}: {error}", path.display()))?;
+        let (contract, _, hash) = ValidContract::parse(&bytes)
+            .map_err(|error| format!("{} in commit {short}: {error}", path.display()))?
+            .into_parts();
         let lock = match blob(&self.lock)? {
             Some(bytes) => Some(
                 pinned(
@@ -9492,10 +9326,6 @@ fn spelled(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
 fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut hasher = Sha256::new();
@@ -9514,6 +9344,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sykli::validate;
 
     /// A task launched with no journal, as its receipt: a launch error or a stop
     /// becomes an errored one.
@@ -10077,7 +9908,7 @@ mod tests {
             serde_json::from_str::<Contract>(json).unwrap()
         }
         let refuses = |json: &str, field: &str| {
-            let error = validate(&parse(json)).unwrap_err();
+            let error = validate(&parse(json)).unwrap_err().to_string();
             assert!(
                 error.contains("must stay inside the repository") && error.contains(field),
                 "expected a refusal naming the {field}, got {error:?}"
@@ -10126,7 +9957,8 @@ mod tests {
                 {"name":"evil","run":"true","outputs":[""]}
             ]}"#,
         ))
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(empty.contains("empty"), "got {empty:?}");
 
         // Ordinary contracts still validate: nested paths, an explicit `.`,
@@ -10211,7 +10043,10 @@ mod tests {
             ]}"#,
         )
         .unwrap();
-        assert_eq!(validate(&cycle).unwrap_err(), "dependency cycle detected");
+        assert_eq!(
+            validate(&cycle).unwrap_err().to_string(),
+            "dependency cycle detected"
+        );
 
         let delta = parse(
             r#"{"schema":"sykli-contract.v1","tasks":[
