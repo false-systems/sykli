@@ -1,0 +1,29 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "44f34160b13b4b5e68cd4446331afa46c63ea280",
+  "head": "dea0c6c1e2bf341f226053a3c0635d2cf1e6db67",
+  "base": "92af7fbce3981a36921607dd5b09e6c90cc49be1",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "src/lib.rs:341 Every successful library parse retains the full canonical JSON in a process-wide registry, so a long-lived caller that parses distinct contracts keeps accumulating memory even after dropping every `ValidContract`."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1796398913,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0/bin/node",
+      "sha256": "3d20eb74a0cc2d807e8b97a8b214010321592abe0c0f237b900e076fd5eefc2c"
+    }
+  }
+}
