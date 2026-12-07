@@ -1830,6 +1830,13 @@ its original moment, so a receipt full of cache hits reports old task times
 under a new run time, which is an accurate record of what happened. Neither
 field is part of any cache key.
 
+A receipt also records **where**. `platform` is the operating system and
+processor the run happened on, as `OS/ARCH` in Rust's names for them
+(`macos/aarch64`, `linux/x86_64`): a pass on one platform says nothing about
+another. Receipts written before the field existed do not have it; read that
+as unknown, never as a match. It is part of no cache key, and `verify` does
+not judge it.
+
 Keep receipts under `.sykli/` or outside the repository, so that they don't
 change the tree they describe.
 
