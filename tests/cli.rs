@@ -489,6 +489,24 @@ fn plan_land_shows_the_declared_landing_workflow() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A receipt says where the run happened, as Rust names the operating
+/// system and the processor: a pass on one platform is not a pass on another.
+#[test]
+fn a_receipt_names_the_platform_it_ran_on() {
+    let root = graph_repo(
+        "platform",
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true"}]}"#,
+    );
+    let (code, receipt) = run_json(&root);
+    assert_eq!(code, Some(0), "{receipt}");
+    assert_eq!(
+        receipt["platform"],
+        format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
+        "{receipt}"
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn run_json_prints_one_receipt() {
     let nonce = std::time::SystemTime::now()

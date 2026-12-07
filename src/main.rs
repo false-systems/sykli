@@ -4541,6 +4541,12 @@ struct Receipt {
     /// When this run began. Always now, even when every task was reused: the
     /// run is what happened now, the evidence may be older.
     started_at_ms: u64,
+    /// Where the run happened: `OS/ARCH` as Rust names them for the target
+    /// this binary was built for (`macos/aarch64`, `linux/x86_64`), which is
+    /// the machine's own except under emulation. A pass on one platform says nothing
+    /// about another. Absent from receipts written before the field existed;
+    /// a reader takes that as unknown, never as a match.
+    platform: String,
     subject: Subject,
     tasks: Vec<TaskReceipt>,
     outcome: Outcome,
@@ -4549,6 +4555,11 @@ struct Receipt {
     /// written before runs were journaled, and where they are not (Windows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run: Option<String>,
+}
+
+/// The platform this binary was built for, which is the one it runs on.
+fn platform() -> String {
+    format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 struct ShellRuntime {
@@ -4869,6 +4880,7 @@ fn run(
             contract_hash,
             lock_digest,
             started_at_ms: run_started_at_ms,
+            platform: platform(),
             subject,
             tasks,
             outcome: Outcome::Passed,
@@ -4933,6 +4945,7 @@ fn coordinate(
         contract_hash: request.contract_hash.clone(),
         lock_digest: request.lock_digest.clone(),
         started_at_ms: request.started_at_ms,
+        platform: platform(),
         subject,
         tasks,
         outcome: Outcome::Passed,
@@ -10161,6 +10174,7 @@ mod tests {
             contract_hash: "test".into(),
             lock_digest: None,
             started_at_ms: unix_time_ms(),
+            platform: platform(),
             subject: Subject {
                 repository: root.to_string_lossy().into(),
                 tree_oid: "test".into(),
