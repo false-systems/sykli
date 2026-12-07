@@ -4541,8 +4541,9 @@ struct Receipt {
     /// When this run began. Always now, even when every task was reused: the
     /// run is what happened now, the evidence may be older.
     started_at_ms: u64,
-    /// Where the run happened: `OS/ARCH` as Rust names them for this binary
-    /// (`macos/aarch64`, `linux/x86_64`). A pass on one platform says nothing
+    /// Where the run happened: `OS/ARCH` as Rust names them for the target
+    /// this binary was built for (`macos/aarch64`, `linux/x86_64`), which is
+    /// the machine's own except under emulation. A pass on one platform says nothing
     /// about another. Absent from receipts written before the field existed;
     /// a reader takes that as unknown, never as a match.
     platform: String,
