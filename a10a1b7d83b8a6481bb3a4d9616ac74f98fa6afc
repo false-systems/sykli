@@ -1,0 +1,31 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "a10a1b7d83b8a6481bb3a4d9616ac74f98fa6afc",
+  "head": "b9a6d7f4a1aeae907355890ca5d529de6b457575",
+  "base": "73b7e6fef5818d371c0780737455e03b015c2ec7",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "docs/reference.md:1833 The field identifies the Sykli binary’s build target, so the Intel release reports `macos/x86_64` under Rosetta even on an Apple Silicon host."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796658736,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  }
+}
