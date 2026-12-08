@@ -1,0 +1,51 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "c26b18a7880e94eabc3144ed255a6e65b361bf30",
+  "head": "99e7dd72cd8a70417866f0a00bfbca43dd9f5fce",
+  "base": "75b2150cfb85c252cdeb453ecc9d0ce48d1e048f",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:72` — The PR selection, worktree management, and verdict logic are implemented in shell, while the repository’s contributor instructions require this kind of logic to be written in Rust."
+    },
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:169` — The outer run returns exit 1 both for a blocking verdict and when `sykli review` cannot obtain a verdict, so a temporary reviewer sign-in failure is cached as a completed judgement until a ref moves."
+    },
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:123` — A merge failure with no unmerged files, such as a missing default ref or a rejected merge commit, is recorded as a conflict and suppresses retries for the same refs."
+    },
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:128` — Resolving a lock conflict from the default branch’s lock alone drops pins for contracts added by the PR, leaving those contracts unusable in the tree tend checks."
+    },
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:98` — Common branch names such as `fix/parser` and `fix_parser` map to the same worktree and verdict file, so tend can reset one PR’s worktree or reuse its judgement for another."
+    },
+    {
+      "level": "look",
+      "text": "`examples/tend/tend.sh:188` — The 100-PR limit silently omits additional open PRs while allowing the pass to report complete coverage."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796693284,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "2df5872e22d0da48d1a4bcc4791ce30ae7e00f9b9214b2dd261ba6d9baae590b",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  }
+}
