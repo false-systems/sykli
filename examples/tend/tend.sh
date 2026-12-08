@@ -83,6 +83,7 @@ tend_one() { # repo name default number branch
   }
   base=$(git -C "$repo" rev-parse "refs/remotes/origin/$default")
   key="$state/done/$name/$(safe "$branch")"
+  tried="$state/tried/$name/$(safe "$branch")"
   if [ -f "$key" ] && [ "$(sed -n 1p "$key")" = "$head $base" ]; then
     line "$name#$number  $branch: $(sed -n 2p "$key") (as judged before; nothing moved)"
     return
@@ -142,10 +143,13 @@ tend_one() { # repo name default number branch
       pins=$( { git -C "$tree" show :2:sykli.lock; git -C "$tree" show :3:sykli.lock; } 2>/dev/null \
         | jq -r '.contracts | keys[]' | sort -u)
       git -C "$tree" checkout -q --theirs sykli.lock
-      for pinned in $pins; do
-        [ -f "$tree/$pinned" ] || continue
+      # One name a line: a contract's name may hold spaces.
+      while IFS= read -r pinned; do
+        [ -n "$pinned" ] && [ -f "$tree/$pinned" ] || continue
         (cd "$tree" && sykli lock "$pinned" >/dev/null) || { conflicts="sykli.lock (cannot pin $pinned again)"; break; }
-      done
+      done <<PINS
+$pins
+PINS
     fi
     if [ "$conflicts" = "sykli.lock" ]; then
       git -C "$tree" add sykli.lock && git -C "$tree" commit -q --no-edit
@@ -188,10 +192,13 @@ tend_one() { # repo name default number branch
     "failed "* | "proven fine" | "proven look" | "proven blocking")
       line "$name#$number  $branch: $verdict"
       mkdir -p "$(dirname "$key")" && printf '%s\n%s\n' "$head $base" "$verdict" > "$key"
+      rm -f "$tried"
       ;;
     *)
       line "$name#$number  $branch: $verdict; not a judgement (run exit $ran), to be tried again"
       partial=1
+      # When it was tried, so that the next pass takes the others first.
+      mkdir -p "$(dirname "$tried")" && date +%s > "$tried"
       ;;
   esac
 }
@@ -221,7 +228,14 @@ for repo in "$@"; do
     partial=1
   fi
   if [ "$drafts" = 1 ]; then pick='.'; else pick='select(.isDraft | not)'; fi
-  list=$(printf '%s' "$pulls" | jq -r ".[] | select(.isCrossRepository | not) | $pick | \"\(.number) \(.headRefName)\"" | sort -n)
+  # Oldest attempt first, never tried before all: a pull request whose
+  # review cannot happen (the reviewer is not signed in, say) must not use up
+  # every pass's allowance while the others wait.
+  list=$(printf '%s' "$pulls" | jq -r ".[] | select(.isCrossRepository | not) | $pick | \"\(.number) \(.headRefName)\"" \
+    | while read -r number branch; do
+        when=$(cat "$state/tried/$name/$(safe "$branch")" 2>/dev/null || echo 0)
+        printf '%s %s %s\n' "$when" "$number" "$branch"
+      done | sort -n -k1,1 -k2,2 | cut -d' ' -f2-)
   if [ -z "$list" ]; then
     line "$name: no open pull request to judge"
     continue

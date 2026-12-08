@@ -53,7 +53,7 @@
     },
     {
       "name": "tend",
-      "run": "sh -n examples/tend/tend.sh && code=0; TEND_MAX=many sh examples/tend/tend.sh >/dev/null 2>&1 || code=$?; test \"$code\" -eq 2",
+      "run": "sh -n examples/tend/tend.sh || exit 1; code=0; said=$(TEND_MAX=many sh examples/tend/tend.sh 2>&1) || code=$?; test \"$code\" -eq 2 && test \"$said\" = 'tend: TEND_MAX is a number'",
       "inputs": [
         "examples/tend/tend.sh",
         "examples/tend/tend.json",
