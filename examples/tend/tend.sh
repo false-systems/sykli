@@ -172,6 +172,8 @@ PINS
   if [ -z "$row" ]; then
     line "$name#$number  $branch: sykli could not say where it stands (run exit $ran); see $tree/.sykli/tend.log"
     partial=1
+    # It used one of the pass's turns: the others go first next time.
+    mkdir -p "$(dirname "$tried")" && date +%s > "$tried"
     return
   fi
   proof=$(printf '%s' "$row" | jq -r .proof)
@@ -252,7 +254,8 @@ done
 
 # Read the queue on another descriptor: the loop must change this shell's
 # counters, and the commands inside must not eat the queue from stdin.
-sort -t "$tab" -k1,1n -k3,3 -k5,5n "$queue" > "$queue.sorted"
+sort -t "$tab" -k1,1n -k3,3 -k5,5n "$queue" > "$queue.sorted" \
+  || fail "cannot order the queue in $state; nothing was judged"
 while IFS="$tab" read -r when top name default number branch <&3; do
   [ -n "$number" ] || continue
   cd "$top" || continue
