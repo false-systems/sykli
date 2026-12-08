@@ -24,7 +24,10 @@
   ],
   "independent": "yes",
   "at": 1796723313,
-  "overruled": null,
+  "overruled": {
+    "why": "It is ok in certain situations not to use Rust or Elixir: this is an example script beside the tool",
+    "at": 1796723330
+  },
   "prompt": "sykli-review-prompt.v3",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
