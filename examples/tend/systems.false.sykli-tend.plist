@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  A template: one pass of tend.sh every 30 minutes, and once at login.
+  Replace both /ABSOLUTE/PATH/TO and the PATH value with your own, then see
+  README.md beside this file. launchd starts a pass only when the last one has
+  exited; tend.sh also refuses to run beside another pass.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>systems.false.sykli-tend</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/ABSOLUTE/PATH/TO/sykli/examples/tend/tend.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- Where git, gh, jq, sykli, toimija and the reviewer agent are. -->
+    <key>PATH</key>
+    <string>/ABSOLUTE/PATH/TO/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>1800</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/tmp/sykli-tend.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/sykli-tend.log</string>
+</dict>
+</plist>
