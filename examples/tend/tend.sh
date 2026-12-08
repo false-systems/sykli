@@ -203,6 +203,14 @@ PINS
   esac
 }
 
+# First every repository's open pull requests, then the judging, oldest
+# attempt first and never tried before all, across the repositories: a pull
+# request whose review cannot happen (the reviewer is not signed in, say)
+# must not use up every pass's allowance while the others, in this
+# repository or the next, wait.
+tab=$(printf '\t')
+queue="$state/queue.new"
+: > "$queue"
 for repo in "$@"; do
   top=$(git -C "$repo" rev-parse --path-format=absolute --show-toplevel 2>/dev/null) || {
     line "$repo: not a git repository; passed over"
@@ -228,28 +236,29 @@ for repo in "$@"; do
     partial=1
   fi
   if [ "$drafts" = 1 ]; then pick='.'; else pick='select(.isDraft | not)'; fi
-  # Oldest attempt first, never tried before all: a pull request whose
-  # review cannot happen (the reviewer is not signed in, say) must not use up
-  # every pass's allowance while the others wait.
-  list=$(printf '%s' "$pulls" | jq -r ".[] | select(.isCrossRepository | not) | $pick | \"\(.number) \(.headRefName)\"" \
-    | while read -r number branch; do
-        when=$(cat "$state/tried/$name/$(safe "$branch")" 2>/dev/null || echo 0)
-        printf '%s %s %s\n' "$when" "$number" "$branch"
-      done | sort -n -k1,1 -k2,2 | cut -d' ' -f2-)
+  list=$(printf '%s' "$pulls" | jq -r ".[] | select(.isCrossRepository | not) | $pick | \"\(.number) \(.headRefName)\"")
   if [ -z "$list" ]; then
     line "$name: no open pull request to judge"
     continue
   fi
-  # Read from a here-document, not a pipe: the loop must change this shell's
-  # counters, and the commands inside must not eat the list from stdin.
   while read -r number branch; do
     [ -n "$number" ] || continue
-    cd "$top" || continue
-    tend_one "$top" "$name" "$default" "$number" "$branch" < /dev/null
+    when=$(cat "$state/tried/$name/$(safe "$branch")" 2>/dev/null || echo 0)
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$when" "$top" "$name" "$default" "$number" "$branch" >> "$queue"
   done <<EOF
 $list
 EOF
 done
+
+# Read the queue on another descriptor: the loop must change this shell's
+# counters, and the commands inside must not eat the queue from stdin.
+sort -t "$tab" -k1,1n -k3,3 -k5,5n "$queue" > "$queue.sorted"
+while IFS="$tab" read -r when top name default number branch <&3; do
+  [ -n "$number" ] || continue
+  cd "$top" || continue
+  tend_one "$top" "$name" "$default" "$number" "$branch" < /dev/null
+done 3< "$queue.sorted"
+rm -f "$queue" "$queue.sorted"
 
 mv "$report" "$state/report"
 [ "$partial" -eq 0 ] || exit 4

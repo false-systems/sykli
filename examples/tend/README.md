@@ -36,7 +36,7 @@ Each line reads:
 | `needs main merged in` | It does not. What was checked is the branch merged with the default branch, made locally and never pushed. |
 | `conflicts with main in:` | That merge does not go through; the pull request was left alone. |
 | `log:` | Where to read why, when the checks failed or the review was `blocking`. |
-| `not a judgement … to be tried again` | The checks could not run, or no review happened (no reviewer could be started, it was not signed in, it ran out of time). Nothing is remembered, and the next pass tries again. |
+| `not a judgement … to be tried again` | The checks could not run, or no review happened (no reviewer could be started, it was not signed in, it ran out of time). No judgement is remembered, so a later pass tries again; only the time of the attempt is kept (`tried/`), so that the next pass takes the other pull requests first. |
 
 ## What it needs
 
@@ -73,7 +73,7 @@ It skips:
 | `TEND_MAX` | `2` | How many pull requests one pass checks and reviews. Checks can take a quarter of an hour and a review starts an agent, so the rest wait for the next pass, and their lines say so. |
 | `TEND_DRAFTS` | `0` | `1` includes drafts. |
 | `TEND_REPOS_FILE` | `~/.config/sykli-tend/repos` | The repositories to look at when you name none: one absolute path a line. |
-| `TEND_STATE_DIR` | `~/.local/state/sykli-tend` | Where it keeps its lock, the last report (`report`) and what it has judged (`done/`). |
+| `TEND_STATE_DIR` | `~/.local/state/sykli-tend` | Where it keeps its lock, the last report (`report`), what it has judged (`done/`) and when it last tried what it could not judge (`tried/`). |
 | `TEND_WORKTREES` | `$TEND_STATE_DIR/worktrees` | Where it makes the worktrees. |
 
 To have a pull request judged again, delete its file under
