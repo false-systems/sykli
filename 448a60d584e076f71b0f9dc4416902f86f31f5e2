@@ -1,0 +1,40 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "448a60d584e076f71b0f9dc4416902f86f31f5e2",
+  "head": "ae0e6ba28b8b1d26076533598e18a588a8a3ee82",
+  "base": "75b2150cfb85c252cdeb453ecc9d0ce48d1e048f",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:77` — The earlier contributor-rule finding still applies because the script implements pull request selection, worktree management, and verdict logic in shell where the repository requires Rust."
+    },
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:234` — The earlier starvation finding still applies across repositories because attempts are sorted within each repository while `TEND_MAX` is shared across the pass, so two recurring reviewer sign-in failures in the first repository can indefinitely prevent later repositories from being checked."
+    },
+    {
+      "level": "look",
+      "text": "`examples/tend/README.md:39` — The README says nothing is remembered after an inconclusive run, but the script now saves the attempt time and uses it to order retries."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796693591,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "2df5872e22d0da48d1a4bcc4791ce30ae7e00f9b9214b2dd261ba6d9baae590b",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  },
+  "follows": "02f0d088f32ed687f7da8ba05fa5ce4ebd515d28"
+}
