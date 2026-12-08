@@ -1,0 +1,40 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "6016a4afa9dd0d415bd11e37bf469462ee6a9279",
+  "head": "4f3fbce27df6adbd507054af8b4763033ca230e7",
+  "base": "75b2150cfb85c252cdeb453ecc9d0ce48d1e048f",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:77` — The earlier contributor-rule finding still applies because the script implements pull request selection, worktree management, and verdict logic in shell where the repository requires Rust."
+    },
+    {
+      "level": "look",
+      "text": "`examples/tend/tend.sh:172` — When `sykli status` returns no row, the attempt consumes a `TEND_MAX` slot without recording its time, so recurring status failures can still leave later pull requests waiting indefinitely."
+    },
+    {
+      "level": "look",
+      "text": "`examples/tend/tend.sh:255` — A failed queue sort can leave an empty or incomplete queue while the pass still exits 0 and reports no missing coverage."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796693680,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "2df5872e22d0da48d1a4bcc4791ce30ae7e00f9b9214b2dd261ba6d9baae590b",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  },
+  "follows": "ae0e6ba28b8b1d26076533598e18a588a8a3ee82"
+}
