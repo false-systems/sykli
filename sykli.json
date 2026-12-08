@@ -52,6 +52,16 @@
       ]
     },
     {
+      "name": "tend",
+      "run": "sh -n examples/tend/tend.sh && code=0; TEND_MAX=many sh examples/tend/tend.sh >/dev/null 2>&1 || code=$?; test \"$code\" -eq 2",
+      "inputs": [
+        "examples/tend/tend.sh",
+        "examples/tend/tend.json",
+        "examples/tend/sykli.lock",
+        "examples/tend/systems.false.sykli-tend.plist"
+      ]
+    },
+    {
       "name": "action",
       "run": "for script in action/*.sh; do sh -n \"$script\" || exit 1; grep -q \"$script\" action.yml || { echo \"unreferenced by action.yml: $script\" >&2; exit 1; }; done; missing=$(grep -o 'action/[a-z]*\\.sh' action.yml | sort -u | while read -r script; do [ -f \"$script\" ] || echo \"$script\"; done); test -z \"$missing\"",
       "inputs": [

@@ -1,0 +1,16 @@
+{
+  "schema": "sykli-contract.v1",
+  "tasks": [
+    {
+      "name": "prove",
+      "reuse": false,
+      "run": "sykli run sykli.json"
+    },
+    {
+      "name": "review",
+      "after": ["prove"],
+      "reuse": false,
+      "run": "USER=\"$(id -un)\" toimija run --role reviewer --name tend --intent 'tend: review this branch against the default branch' -- sykli review"
+    }
+  ]
+}

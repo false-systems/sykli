@@ -1,0 +1,6 @@
+{
+  "schema": "sykli-lock.v2",
+  "contracts": {
+    "tend.json": "ad9c155df536edb3b3dc9b8dc60f896a584c362ec96aa6cc67fb4cfb09498396"
+  }
+}
