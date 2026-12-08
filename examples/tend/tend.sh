@@ -66,8 +66,13 @@ report="$state/report.new"
 : > "$report"
 line() { say "$*"; say "$*" >> "$report"; }
 
-# A branch name as a file name: nothing but letters, digits, dot, dash, underscore.
-safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
+# A branch name as a file name: its letters, digits, dots, dashes and
+# underscores, and a digest of the whole name, so that `fix/x` and `fix_x`
+# never share a worktree or a judgement.
+safe() {
+  printf '%s-%s' "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')" \
+    "$(printf '%s' "$1" | git hash-object --stdin | cut -c1-8)"
+}
 
 tend_one() { # repo name default number branch
   repo=$1 name=$2 default=$3 number=$4 branch=$5
@@ -120,13 +125,26 @@ tend_one() { # repo name default number branch
   fi
 
   # What would land is the branch with the default branch in it.
-  if ! git -C "$tree" merge -q --no-edit "$base" >/dev/null 2>&1; then
+  mkdir -p "$tree/.sykli"
+  if ! git -C "$tree" merge -q --no-edit "$base" > "$tree/.sykli/tend-merge.log" 2>&1; then
     conflicts=$(git -C "$tree" diff --name-only --diff-filter=U | tr '\n' ' ' | sed 's/ $//')
+    if [ -z "$conflicts" ]; then
+      # Not a conflict: the merge could not be made at all. Nothing is
+      # remembered, so the next pass tries again.
+      git -C "$tree" merge --abort 2>/dev/null
+      line "$name#$number  $branch: cannot merge $default in; see $tree/.sykli/tend-merge.log"
+      partial=1
+      return
+    fi
     if [ "$conflicts" = "sykli.lock" ]; then
-      # Both sides re-pinned a contract. The lock is derived: pin again.
+      # Both sides pinned a contract. The lock is derived, so pin again:
+      # every contract either side's lock names and the merge still has.
+      pins=$( { git -C "$tree" show :2:sykli.lock; git -C "$tree" show :3:sykli.lock; } 2>/dev/null \
+        | jq -r '.contracts | keys[]' | sort -u)
       git -C "$tree" checkout -q --theirs sykli.lock
-      for pinned in $(jq -r '.contracts | keys[]' "$tree/sykli.lock"); do
-        (cd "$tree" && sykli lock "$pinned" >/dev/null) || { conflicts="sykli.lock (cannot re-pin $pinned)"; break; }
+      for pinned in $pins; do
+        [ -f "$tree/$pinned" ] || continue
+        (cd "$tree" && sykli lock "$pinned" >/dev/null) || { conflicts="sykli.lock (cannot pin $pinned again)"; break; }
       done
     fi
     if [ "$conflicts" = "sykli.lock" ]; then
@@ -143,7 +161,6 @@ tend_one() { # repo name default number branch
   # Only a proof and a review count against the pass's limit: the checks
   # above cost nothing.
   left=$((left - 1))
-  mkdir -p "$tree/.sykli"
   (cd "$tree" && sykli run "$contract" --json > .sykli/tend.json 2> .sykli/tend.log)
   ran=$?
   row=$(cd "$tree" && sykli status --json 2>/dev/null \
@@ -163,11 +180,19 @@ tend_one() { # repo name default number branch
     "proven fine" | "proven look") ;;
     *) verdict="$verdict; log: $tree/.sykli/tend.log" ;;
   esac
-  line "$name#$number  $branch: $verdict"
-  # A run that could not finish (exit 2, a signal) is tried again next pass.
-  case "$ran" in
-    0 | 1) mkdir -p "$(dirname "$key")" && printf '%s\n%s\n' "$head $base" "$verdict" > "$key" ;;
-    *) partial=1 ;;
+  # Remembered only when it is a judgement: the checks failed, or they
+  # passed and a reviewer gave a verdict. Checks that could not run, or a
+  # review that did not happen (no reviewer, not signed in, out of time), are
+  # tried again next pass.
+  case "$proof $review" in
+    "failed "* | "proven fine" | "proven look" | "proven blocking")
+      line "$name#$number  $branch: $verdict"
+      mkdir -p "$(dirname "$key")" && printf '%s\n%s\n' "$head $base" "$verdict" > "$key"
+      ;;
+    *)
+      line "$name#$number  $branch: $verdict; not a judgement (run exit $ran), to be tried again"
+      partial=1
+      ;;
   esac
 }
 
@@ -190,6 +215,11 @@ for repo in "$@"; do
     partial=1
     continue
   }
+  # gh was asked for at most 100. That many back means there may be more.
+  if [ "$(printf '%s' "$pulls" | jq length)" -ge 100 ]; then
+    line "$name: 100 or more open pull requests; only the first 100 were looked at"
+    partial=1
+  fi
   if [ "$drafts" = 1 ]; then pick='.'; else pick='select(.isDraft | not)'; fi
   list=$(printf '%s' "$pulls" | jq -r ".[] | select(.isCrossRepository | not) | $pick | \"\(.number) \(.headRefName)\"" | sort -n)
   if [ -z "$list" ]; then

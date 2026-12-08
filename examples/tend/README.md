@@ -36,6 +36,7 @@ Each line reads:
 | `needs main merged in` | It does not. What was checked is the branch merged with the default branch, made locally and never pushed. |
 | `conflicts with main in:` | That merge does not go through; the pull request was left alone. |
 | `log:` | Where to read why, when the checks failed or the review was `blocking`. |
+| `not a judgement … to be tried again` | The checks could not run, or no review happened (no reviewer could be started, it was not signed in, it ran out of time). Nothing is remembered, and the next pass tries again. |
 
 ## What it needs
 
@@ -76,7 +77,11 @@ It skips:
 | `TEND_WORKTREES` | `$TEND_STATE_DIR/worktrees` | Where it makes the worktrees. |
 
 To have a pull request judged again, delete its file under
-`$TEND_STATE_DIR/done/`.
+`$TEND_STATE_DIR/done/`. Files and worktrees are named after the branch, with
+a short digest of its full name, so `fix/x` and `fix_x` never share one.
+
+`gh` is asked for at most 100 open pull requests in a repository. If it
+returns that many, the pass says so and exits 4.
 
 Exit codes:
 
