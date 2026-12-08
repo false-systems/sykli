@@ -1,0 +1,40 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "59e9060390144dba7af5d811265d6c8a8ab66c24",
+  "head": "496fa17e13d7d869d0e4a5a44c52252fc1811659",
+  "base": "75b2150cfb85c252cdeb453ecc9d0ce48d1e048f",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:77` — The earlier contributor-rule finding still applies because the script implements pull request selection, worktree management, and verdict logic in shell where the repository requires Rust."
+    },
+    {
+      "level": "look",
+      "text": "`examples/tend/tend.sh:249` — A failed queue append can silently drop pull requests and still let the pass exit 0 because the sort can succeed on the incomplete queue."
+    },
+    {
+      "level": "look",
+      "text": "`examples/tend/tend.sh:155` — If the merge commit fails after re-pinning `sykli.lock`, Tend still runs the checks and can report a verdict for the original branch head."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796723313,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "2df5872e22d0da48d1a4bcc4791ce30ae7e00f9b9214b2dd261ba6d9baae590b",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  },
+  "follows": "4f3fbce27df6adbd507054af8b4763033ca230e7"
+}
