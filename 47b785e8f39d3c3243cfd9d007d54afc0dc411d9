@@ -1,0 +1,44 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "47b785e8f39d3c3243cfd9d007d54afc0dc411d9",
+  "head": "02f0d088f32ed687f7da8ba05fa5ce4ebd515d28",
+  "base": "75b2150cfb85c252cdeb453ecc9d0ce48d1e048f",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:77` — The earlier contributor-rule finding still applies because the script implements pull request selection, worktree management, and verdict logic in shell where the repository requires Rust."
+    },
+    {
+      "level": "blocking",
+      "text": "`examples/tend/tend.sh:163` — With the default limit of two, a reviewer sign-in failure on the first two eligible pull requests consumes every pass’s allowance and leaves later pull requests waiting indefinitely, even when their checks would fail without a reviewer."
+    },
+    {
+      "level": "look",
+      "text": "`examples/tend/tend.sh:145` — The unquoted loop splits contract filenames containing spaces, so lock conflict resolution can still silently drop a pin added by the pull request."
+    },
+    {
+      "level": "look",
+      "text": "`sykli.json:56` — A shell syntax error can produce the same exit code 2 as the invalid `TEND_MAX` case, allowing the gate to pass a script that fails `sh -n`."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796693486,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "2df5872e22d0da48d1a4bcc4791ce30ae7e00f9b9214b2dd261ba6d9baae590b",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  },
+  "follows": "99e7dd72cd8a70417866f0a00bfbca43dd9f5fce"
+}
