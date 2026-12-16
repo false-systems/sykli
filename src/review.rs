@@ -765,10 +765,16 @@ pub(crate) fn review(
     // another base is another diff. One without the reviewer's evidence (a
     // note written by hand, or by an older sykli) is not a review the hook
     // takes, so it is not taken here either: it is reviewed again.
-    if let Some(kept) = read_record(root, &tree)?
-        .filter(|kept| kept.base == base && unproven(kept, forbidden).is_none())
-    {
-        return Ok(Some(kept));
+    if let Some(kept) = read_record(root, &tree)? {
+        if kept.base == base && unproven(&kept, forbidden).is_none() {
+            return Ok(Some(kept));
+        }
+        if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
+            return Err(
+                "existing review cannot be reused; run `sykli review` explicitly to refresh it"
+                    .into(),
+            );
+        }
     }
     let range = format!("{base}..{head}");
     let trailers = git(
@@ -1468,7 +1474,34 @@ pub(crate) fn record_of(bytes: &[u8], tree: &str) -> Result<Record, String> {
 
 fn write_record(root: &Path, record: &Record) -> Result<(), String> {
     let text = serde_json::to_string_pretty(record).map_err(|error| error.to_string())? + "\n";
+    if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
+        return add_review(root, &record.tree, text.as_bytes());
+    }
     write_note(root, NOTES, &record.tree, text.as_bytes())
+}
+
+/// A tend reviewer shares the clone's notes with human reviewers. Add to
+/// a private copy without -f (a note may have appeared while we waited),
+/// then publish only if nobody changed the notes ref during that edit.
+fn add_review(root: &Path, tree: &str, bytes: &[u8]) -> Result<(), String> {
+    let old = git(root, &["for-each-ref", "--format=%(objectname)", NOTES])?;
+    let key = crate::random_key().map_err(|e| e.to_string())?;
+    let scratch = format!("refs/notes/sykli-tend/{}", crate::sha256(&key));
+    let blob = git_with_input(root, &["hash-object", "-w", "--stdin"], bytes)?;
+    if !old.is_empty() {
+        git(root, &["update-ref", &scratch, &old, ""])?;
+    }
+    let publish = (|| {
+        git(
+            root,
+            &["notes", "--ref", &scratch, "add", "-C", &blob, tree],
+        )?;
+        let new = git(root, &["rev-parse", "--verify", &scratch])?;
+        git(root, &["update-ref", "--no-deref", NOTES, &new, &old])
+    })();
+    let cleanup = git(root, &["update-ref", "-d", &scratch]);
+    publish?;
+    cleanup.map(|_| ())
 }
 
 /// The note `notes` holds on `object`, byte for byte, or None when there is
@@ -1567,7 +1600,7 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 /// it out too).
 pub(crate) fn uncommitted(root: &Path) -> Result<bool, String> {
     let output = git_command(root)
-        .args(["status", "--porcelain", "-z"])
+        .args(["status", "--porcelain", "-z", "--untracked-files=normal"])
         .output()
         .map_err(|error| format!("could not start git: {error}"))?;
     if !output.status.success() {

@@ -29,6 +29,8 @@ mod repo;
 mod review;
 #[cfg(unix)]
 mod runs;
+#[cfg(unix)]
+mod tend;
 mod worktree_cache;
 
 /// Durable runs need Unix file leases. Elsewhere there is no coordinator:
@@ -130,6 +132,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Check and review open PRs from trusted GitHub clones once, without pushing or landing
+    #[cfg(unix)]
+    #[command(
+        after_help = "Uses git, gh and toimija. Only name clones whose same-repository PRs you trust to run locally.\nWithout paths, reads $TEND_REPOS_FILE or ~/.config/sykli-tend/repos.\nExit codes: 0 judged (including failures), 1 could not run, 2 usage, 4 partial, 75 busy."
+    )]
+    Tend {
+        /// Local clone paths
+        repositories: Vec<PathBuf>,
+        /// Checks to start across all clones (default: TEND_MAX or 2; 0 lists only)
+        #[arg(long)]
+        max: Option<usize>,
+        /// Include draft PRs
+        #[arg(long)]
+        drafts: bool,
+    },
     /// Preview reclaimable managed build caches; --apply removes eligible caches (Linux and macOS)
     #[cfg(unix)]
     #[command(
@@ -323,6 +340,9 @@ enum Command {
         run recorded decides, and a pass no run recorded never outranks a recorded failure\n\
         (`conflict`, with why). Like `verify`, it does not establish that tasks ran.")]
     Status {
+        /// Compare local branches against this fetched origin branch instead of its default
+        #[arg(long, value_name="BRANCH", conflicts_with_all=["commit","run"])]
+        branch: Option<String>,
         /// A graph run's id, as `run` printed it or its receipt's `run` names it
         #[arg(long, conflicts_with = "commit")]
         run: Option<String>,
@@ -702,6 +722,9 @@ enum Hook {
         /// effort: never refuses the push)
         #[arg(long)]
         share: bool,
+        /// After the gate passes, ask Toimija for advisory handover and lesson reminders
+        #[arg(long)]
+        remind: bool,
     },
     /// Install thin git hooks that call `sykli hook`, shared by every worktree
     #[command(after_help = "Exit codes:\n  \
@@ -713,9 +736,9 @@ enum Hook {
         #!/bin/sh\n  \
         exec sykli hook <name> \"$@\"\n\
         so `sykli` must be on PATH wherever git runs (with --share, the pre-push hook calls\n\
-        `sykli hook pre-push --share`). With none of --pre-commit, --pre-push and --share,\n\
-        both hooks; --share alone selects only the pre-push hook. A plain install over a\n\
-        --share hook takes --share off, and says so.")]
+        `sykli hook pre-push --share`). With no options both hooks are installed.\n\
+        --share or --remind selects pre-push. Include both to keep both options;\n\
+        a plain install turns them off.")]
     Install {
         /// Install the pre-commit hook
         #[arg(long)]
@@ -730,6 +753,9 @@ enum Hook {
         /// Replace a hook sykli did not write, or an edited one; the old file is kept as NAME.pre-sykli
         #[arg(long)]
         force: bool,
+        /// Install the pre-push hook with advisory Toimija reminders (combine with --share to share receipts)
+        #[arg(long)]
+        remind: bool,
     },
 }
 
@@ -2343,12 +2369,13 @@ fn main() -> ExitCode {
         Command::Status {
             commit,
             contract,
+            branch,
             json,
             ..
         } => {
             // Neither --run nor --commit: what is cooking on each branch.
             let Some(rev) = commit else {
-                return match branch_status() {
+                return match branch_status(branch.as_deref()) {
                     Ok(status) => {
                         if json {
                             println!("{status}");
@@ -2482,20 +2509,29 @@ fn main() -> ExitCode {
                 contract,
                 branches,
                 share,
+                remind,
             } => hook::pre_push(
                 remote.as_deref(),
                 url.as_deref(),
                 contract.as_deref(),
                 &branches,
                 share,
+                remind,
             ),
             Hook::Install {
                 pre_commit,
                 pre_push,
                 share,
                 force,
-            } => hook::install(pre_commit, pre_push, share, force),
+                remind,
+            } => hook::install(pre_commit, pre_push, share, force, remind),
         },
+        #[cfg(unix)]
+        Command::Tend {
+            repositories,
+            max,
+            drafts,
+        } => tend::run(repositories, max, drafts),
         #[cfg(unix)]
         Command::Review {
             remote,
@@ -3340,7 +3376,7 @@ fn describe_commit(status: &serde_json::Value) -> String {
 /// each is from the base, `notes list` for the reviews, and one `cat-file
 /// --batch` for every commit, its contract and inputs, and every review.
 #[cfg(unix)]
-fn branch_status() -> Result<serde_json::Value, String> {
+fn branch_status(against: Option<&str>) -> Result<serde_json::Value, String> {
     use serde_json::json;
     const REMOTE: &str = "origin";
     let repository = repo::repository().map_err(|_| "not inside a git repository".to_string())?;
@@ -3390,7 +3426,14 @@ fn branch_status() -> Result<serde_json::Value, String> {
     let exists = target
         .as_deref()
         .is_some_and(|target| remote_branches.contains_key(target));
-    let (candidates, _) = hook::default_branches(Some(REMOTE), target.as_deref(), exists);
+    let candidates = if let Some(name) = against {
+        if !repo::branch_name(name) || !remote_branches.contains_key(&tracking(name)) {
+            return Err(format!("unknown branch {REMOTE}/{name}"));
+        }
+        vec![format!("refs/heads/{name}")]
+    } else {
+        hook::default_branches(Some(REMOTE), target.as_deref(), exists).0
+    };
     let present = candidates
         .iter()
         .filter_map(|name| name.strip_prefix("refs/heads/"))

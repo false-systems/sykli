@@ -885,6 +885,16 @@ written with `--share` needs a sykli that knows the flag on `PATH`: an older
 one refuses every push the hook sees, tags too, until sykli is updated or the
 hook is installed again without it.
 
+**Advisory reminders.** `sykli hook install --pre-push --remind` asks
+`toimija hook remind` about each named local branch and commit pushed
+to a branch, only after the gate accepts. This includes dry runs. Notes,
+deletions and tags are skipped. The helper has no hook stdin, gets a
+shared two-second wait budget, and cannot veto or authorize a push.
+It suggests a handover and asks about lessons without writing either.
+Use `--remind --share` together to keep receipt sharing for feature
+branches. Reinstalling without these flags turns them off. Install a
+Sykli that understands the flags before enabling them in a shared clone.
+
 <a id="share-a-branchs-run"></a>**Share a branch's run.** With `--share`, a
 push to a branch that is not gated also shares a receipt: when this worktree
 holds one that passes `sykli verify --commit` for the pushed commit, it is
@@ -1407,11 +1417,55 @@ the workflow:
 
 Where each branch stands is in [`sykli status`](#what-is-cooking).
 
+## Check open pull requests
+
+```sh
+sykli tend --max 0 .           # fetch and list only
+sykli tend --max 1 . ../other  # start at most one check across both clones
+sykli tend --drafts            # include drafts, using the configured clones
+```
+
+One pass on Linux or macOS. Requires Git 2.38+, authenticated `gh`,
+`toimija` and a configured reviewer. **Only name trusted clones**:
+same-repository PRs can run arbitrary tasks as you. Worktrees are not
+a sandbox. The command fetches origin, lists open PRs with GitHub CLI
+(use clones where its default repository is origin), skips forks and by
+default drafts, and defers branches in use according to Toimija. The
+repository must ignore local session files (`/.toimija/*`).
+
+The PR head must match the fetched branch. If it lacks its fetched target,
+Sykli makes a local merge candidate or reports the conflicting paths,
+including lock conflicts. It runs `sykli run sykli.json` in a separate
+`tend/…` worktree, then reviews a pass against that target and checks
+the result against `status`. No pushes, approvals, GitHub comments or
+changes to the original checkout. Reviews use the clone's usual Git
+notes. If the same tree already has a review against another base or
+without usable evidence, the pass defers rather than replacing that
+record. Review explicitly to refresh it. Results for unchanged branch names
+and commits are **historical**; they do not grant permission to land.
+Unfinished work is retried, least recently tried first.
+
+With no paths, list trusted clones in `~/.config/sykli-tend/repos`, one
+absolute path per line (blank lines and lines starting with `#` ignored).
+`TEND_REPOS_FILE` overrides that path. `TEND_MAX` defaults to 2; `--max`
+overrides it. `TEND_DRAFTS=1` includes drafts. Under
+`${TEND_STATE_DIR:-~/.local/state/sykli-tend}/builtin/` the command
+keeps the latest `report`, one log and record per PR, and reusable
+`worktrees/` (override the latter with `TEND_WORKTREES`). Both defaults
+respect XDG. Keep these paths private. Worktrees and local branches
+remain for inspection; an unexpected tip or dirty checkout is left alone.
+
+Exit 0 means the pass reached a verdict for every eligible PR, **not**
+that they passed. Exit 4 means incomplete (including a busy branch,
+pass limit, 100-PR listing cap or missing evidence), 75 another pass
+holds the state lock, 2 invalid usage, 1 setup or state failure.
+
 ## What is cooking
 
 `sykli status`, with neither `--run` nor `--commit`, shows every local branch
 at once, against origin's default branch as this clone last fetched it
-(Linux and macOS):
+(Linux and macOS). Use `sykli status --branch NAME` to compare against
+another fetched branch of origin, for example the target of a stacked PR:
 
 ```console
 $ sykli status

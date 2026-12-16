@@ -352,7 +352,17 @@ art), not by default.
 
 ## The path to the default branch
 
-sykli has one job, by the repository owner's decision of 2026-11-12: to decide whether code may go to the default branch, so that proving and reviewing a commit, and the decision to let it onto the branch, are one tool's records about one tree. Landing is a plain `git push` that the pre-push hook judges. `review` starts an installed agent CLI as a reviewer, with reading tools only; the pre-push hook, while git pushes, fetches notes from and pushes notes to the remote git is pushing to. A deployment is not sykli's: it is an ordinary contract the person runs (`sykli run deploy.json`), its tasks marked `"reuse": false`. These are the only parts that start an agent or use the network, they do so only while they run, and they add nothing to the contract or receipt schemas. Every other command stays offline and starts no agent; anything further on this path (a queue, a service, a second reviewer protocol) needs its own written condition.
+sykli has one job, by the repository owner's decision of 2026-11-12: to decide whether code may go to the default branch, so that proving and reviewing a commit, and the decision to let it onto the branch, are one tool's records about one tree. Landing is a plain `git push` that the pre-push hook judges. `review` starts an installed agent CLI as a reviewer, with reading tools only; the pre-push hook, while git pushes, fetches notes from and pushes notes to the remote git is pushing to. A deployment is not sykli's: it is an ordinary contract the person runs (`sykli run deploy.json`), its tasks marked `"reuse": false`. Apart from the explicit pass below, these are the only parts that start an agent or use the network, they do so only while they run, and they add nothing to the contract or receipt schemas. Every other command stays offline and starts no agent; anything further on this path (a queue, a service, a second reviewer protocol) needs its own written condition.
+
+**One local PR pass (`tend`), requested by the owner on 2026-12-16.**
+The maintainer checking several trusted clones can ask GitHub for open
+PRs and fetch origin, then run the same proof, review and status commands
+on isolated candidates. This exception lasts only while that explicit
+pass runs. No scheduler, remote publication, new evidence format or
+authority to land. Toimija reports active branches; unknown availability
+defers a check. Separately, an opted-in pre-push hook may ask Toimija
+for local reminders only after the gate accepts; the answer has no vote.
+Neither integration adds a build dependency.
 
 **The landing workflow (`land`, `sykli approve`), by the owner's decision of 2026-12-02.** Named user: the owner's repositories that land through this hook, sykli first, whose rule was prose in their agent instructions: routine changes land on proof and a review, while agent instructions, security and what other tools read wait for the owner's word. The contract declares it (`land.review`, `land.person`), the hook enforces it, and `status` and `plan --land` show it. Condition for the growth: it is optional and additive to `sykli-contract.v1`, and a contract without `land` is judged, written and costs exactly as before; it adds no network beyond the hook's own note push; a push can never relax it on its own say (a change to what `land` means always waits for a person, and the stricter of the tip's and the push's review rule applies); and an approval is a record with the same limits as an overrule, never a replacement for the proof or a review the contract asks for. The `sykli land` command stays removed. It goes if no contract declares `land` any longer.
 
