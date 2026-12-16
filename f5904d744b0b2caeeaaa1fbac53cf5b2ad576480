@@ -1,0 +1,37 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "f5904d744b0b2caeeaaa1fbac53cf5b2ad576480",
+  "head": "4bb16d5a48932576d553b691bb9c148e6a02c3f2",
+  "base": "10d8cab4313512d64385a1b61126ed904a4c0372",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/tend.rs:83 The new command contacts GitHub and fetches origin despite AGENTS.md:8–9 explicitly limiting network use to review and the pre-push hook, leaving the contributor rules inconsistent with the new architecture exception."
+    },
+    {
+      "level": "blocking",
+      "text": "src/tend.rs:234 A repository that ignores Toimija sessions but leaves `.sykli/` unignored passes its first check, then cannot reuse the worktree after a PR update because `clean` treats Sykli’s own receipts as untracked changes."
+    },
+    {
+      "level": "look",
+      "text": "src/tend.rs:354 Reviewing the same tree against a stacked PR’s different base replaces the clone’s existing review note, including any human overrule, so an otherwise ready branch can require another review before pushing."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1797380315,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  }
+}
