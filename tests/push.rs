@@ -26,6 +26,9 @@ const REVIEWER: &str = r#"#!/bin/sh
 prompt="${FAKE_PROMPT:-$FAKE_CALLS.prompt}"
 cat > "$prompt"
 echo called >> "$FAKE_CALLS"
+if [ -n "${FAKE_CONCURRENT_NOTE-}" ]; then
+  git notes --ref=sykli/review add -m concurrent 'HEAD^{tree}' || exit 2
+fi
 echo "the reviewer's own chatter" >&2
 while [ $# -gt 0 ]; do
   if [ "$1" = "-o" ]; then out="$2"; fi
@@ -1029,7 +1032,7 @@ fn tend_checks_an_isolated_branch_once_and_defers_busy_or_unverified_work() {
     let parent = world.head();
     exit(&world.push(&["--quiet", "origin", "work:parent"]), 0);
     let gitignore = world.work.join(".gitignore");
-    fs::write(&gitignore, "/.toimija/*\n/.sykli/\n").unwrap();
+    fs::write(&gitignore, "/.toimija/*\n!/.sykli/\n!/.sykli/**\n").unwrap();
     commit(&world.work, "ignore local sessions");
     exit(&world.push(&["--quiet", "origin", "work"]), 0);
     let base = git(&world.work, &["rev-parse", "origin/main"]);
@@ -1102,6 +1105,30 @@ exec "$@""#,
     assert_eq!(world.reviews(), 0);
     let head = world.head();
     fs::write(world.work.join("file.txt"), "uncommitted").unwrap();
+    // Another writer saves a note after the review starts.
+    let race = world.sykli(
+        &["tend", "--max", "1", "."],
+        &[
+            ("TEND_STATE_DIR", state.to_str().unwrap()),
+            ("TEND_WORKTREES", ""),
+            ("SESSIONS", free),
+            ("LISTING", &listing),
+            ("FAKE_CONCURRENT_NOTE", "1"),
+        ],
+    );
+    exit(&race, 4);
+    assert_eq!(
+        git(
+            &world.work,
+            &["notes", "--ref", REVIEWS, "show", &world.tree()]
+        ),
+        "concurrent"
+    );
+    git(
+        &world.work,
+        &["notes", "--ref", REVIEWS, "remove", &world.tree()],
+    );
+    fs::remove_file(world.dir.join("calls")).unwrap();
     let first = pass(free, &listing, "1");
     exit(&first, 0);
     assert!(
@@ -1146,6 +1173,18 @@ exec "$@""#,
     let stacked = listing
         .replace(&base, &parent)
         .replace("\"main\"", "\"parent\"");
+    let held = pass(free, &stacked, "1");
+    exit(&held, 4);
+    assert!(
+        text(&held.stdout).contains("review on a different base"),
+        "{held:?}"
+    );
+    let kept = git(&world.work, &["notes", "--ref", REVIEWS, "show", &tree]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&kept).unwrap(),
+        note
+    );
+    git(&world.work, &["notes", "--ref", REVIEWS, "remove", &tree]);
     let next = pass(free, &stacked, "1");
     exit(&next, 0);
     assert!(text(&next.stdout).contains("holds parent"), "{next:?}");

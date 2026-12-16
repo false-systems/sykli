@@ -231,7 +231,7 @@ fn worktree(
             || git(tree, &["rev-parse", "--show-toplevel"])? != tree.to_string_lossy()
             || git(tree, &["symbolic-ref", "HEAD"])? != format!("refs/heads/{name}")
             || Some(git(tree, &["rev-parse", "HEAD"])?.as_str()) != expected
-            || !git(tree, &["status", "--porcelain", "--untracked-files=all"])?.is_empty()
+            || crate::review::uncommitted(tree)?
         {
             return Err(format!(
                 "{} changed or is not our clean worktree; left alone",
@@ -338,8 +338,15 @@ impl Job {
         let log = File::create(&log_path).map_err(io)?;
         let proof = logged(Command::new(&exe).args(["run", "sykli.json"]), &tree, &log)?;
         let verdict = if proof.success() {
+            // Notes belong to the clone, not just this worktree. A
+            // different base needs an explicit decision to replace one.
+            let tree_id = git(&tree, &["rev-parse", &format!("{tip}^{{tree}}")])?;
+            if crate::review::read_record(&tree, &tree_id)?.is_some_and(|r| r.base != *base) {
+                return Err("existing review on a different base; left it intact".into());
+            }
             let review = logged(
                 Command::new("toimija")
+                    .env("SYKLI_TEND_CREATE_ONLY", "1")
                     .args([
                         "run",
                         "--name",
