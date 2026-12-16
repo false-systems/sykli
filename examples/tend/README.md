@@ -1,5 +1,10 @@
 # tend: check open pull requests without a person driving
 
+For the built-in command see [`sykli tend`](../../docs/reference.md#check-open-pull-requests).
+It shares the clone list but keeps separate state, reports lock conflicts
+instead of rewriting files, and needs neither this script nor its schedule.
+Use one runner at a time; the two locks are independent.
+
 An example, not part of sykli. `tend.sh` looks at every open pull request of
 the repositories you name, runs each one's checks and a review, and prints one
 line for each saying what it still needs.

@@ -1022,6 +1022,197 @@ fn a_receipt_for_another_branch_that_cannot_be_shared_only_warns() {
     world.done();
 }
 
+#[test]
+fn tend_checks_an_isolated_branch_once_and_defers_busy_or_unverified_work() {
+    let world = World::new("tend", "ok two\n");
+    let state = world.dir.join("state");
+    let parent = world.head();
+    exit(&world.push(&["--quiet", "origin", "work:parent"]), 0);
+    let gitignore = world.work.join(".gitignore");
+    fs::write(&gitignore, "/.toimija/*\n/.sykli/\n").unwrap();
+    commit(&world.work, "ignore local sessions");
+    exit(&world.push(&["--quiet", "origin", "work"]), 0);
+    let base = git(&world.work, &["rev-parse", "origin/main"]);
+    let listing = serde_json::json!([{
+        "number":7,"headRefName":"work","headRefOid":world.head(),
+        "baseRefName":"main","baseRefOid":base,"isDraft":false,"isCrossRepository":false
+    }])
+    .to_string();
+    for (name, body) in [
+        ("gh", "printf '%s' \"$LISTING\""),
+        (
+            "toimija",
+            r#"if [ "$1" = sessions ]; then printf '%s' "$SESSIONS"; exit 0; fi
+while [ "$1" != -- ]; do shift || exit 2; done
+shift
+exec "$@""#,
+        ),
+    ] {
+        let exe = world.bin.join(name);
+        fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(exe, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let pass = |sessions: &str, list: &str, max: &str| {
+        world.sykli(
+            &["tend", "--max", max, "."],
+            &[
+                ("TEND_STATE_DIR", state.to_str().unwrap()),
+                ("TEND_WORKTREES", ""),
+                ("SESSIONS", sessions),
+                ("LISTING", list),
+            ],
+        )
+    };
+    let free = r#"{"sessions":[]}"#;
+    // A hook can fail *after* Git creates a clean worktree. Do not
+    // call that a pass, or mistake our new tip for someone else's work.
+    let hook = world.work.join(".git/hooks/post-checkout");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    exit(&pass(free, &listing, "1"), 4);
+    fs::remove_file(hook).unwrap();
+    // An earlier commit lacked the ignore rule. Its replacement should
+    // be able to reuse this clean worktree on the next pass.
+    let setup = pass(
+        free,
+        &listing
+            .replace(&world.head(), &parent)
+            .replace("\"work\"", "\"parent\""),
+        "1",
+    );
+    exit(&setup, 4);
+    assert!(text(&setup.stdout).contains(".gitignore"), "{setup:?}");
+    let busy = pass(
+        r#"{"sessions":[],"elsewhere":[{"branch":"old","work":"work"}]}"#,
+        &listing,
+        "1",
+    );
+    exit(&busy, 4);
+    assert!(text(&busy.stdout).contains("session is working"));
+    exit(&pass(free, &listing, "0"), 4);
+    exit(&pass("broken", &listing, "1"), 4);
+    exit(
+        &pass(r#"{"sessions":[{"branch":"work"}]}"#, &listing, "1"),
+        4,
+    );
+    exit(
+        &pass(free, &listing.replace(&world.head(), &"0".repeat(40)), "1"),
+        4,
+    );
+    assert_eq!(world.reviews(), 0);
+    let head = world.head();
+    fs::write(world.work.join("file.txt"), "uncommitted").unwrap();
+    let first = pass(free, &listing, "1");
+    exit(&first, 0);
+    assert!(
+        text(&first.stdout).contains("proof proven, review fine"),
+        "{first:?}"
+    );
+    assert_eq!(world.head(), head);
+    assert_eq!(
+        fs::read_to_string(world.work.join("file.txt")).unwrap(),
+        "uncommitted"
+    );
+    let again = pass(free, &listing, "1");
+    exit(&again, 0);
+    assert!(text(&again.stdout).contains("nothing moved"));
+    assert_eq!(world.reviews(), 1);
+    // Another PR for the same tree can encounter an already overruled review.
+    let tree = world.tree();
+    let note = git(&world.work, &["notes", "--ref", REVIEWS, "show", &tree]);
+    let mut note: serde_json::Value = serde_json::from_str(&note).unwrap();
+    note["level"] = serde_json::json!("blocking");
+    note["overruled"] = serde_json::json!({"why":"accepted", "at":1});
+    git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-f",
+            "-m",
+            &note.to_string(),
+            &tree,
+        ],
+    );
+    let accepted = pass(free, &listing.replace("\"number\":7", "\"number\":8"), "1");
+    exit(&accepted, 0);
+    assert!(
+        text(&accepted.stdout).contains("review overruled"),
+        "{accepted:?}"
+    );
+    // Review the same head against its actual stacked base, not main.
+    let stacked = listing
+        .replace(&base, &parent)
+        .replace("\"main\"", "\"parent\"");
+    let next = pass(free, &stacked, "1");
+    exit(&next, 0);
+    assert!(text(&next.stdout).contains("holds parent"), "{next:?}");
+    assert_eq!(world.reviews(), 2);
+    // A GitHub listing can still quote the old target after main moves.
+    // Check what we fetched and never move the user's branch.
+    let other = world.clone("other");
+    fs::write(other.join("new.txt"), "added on main").unwrap();
+    commit(&other, "advance main");
+    git(&other, &["push", "origin", "main"]);
+    // This clone normally fetches only work, leaving stale origin/main.
+    git(
+        &world.work,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/work:refs/remotes/origin/work",
+        ],
+    );
+    let advanced = pass(free, &listing, "1");
+    exit(&advanced, 0);
+    assert!(
+        text(&advanced.stdout).contains("needs main merged in"),
+        "{advanced:?}"
+    );
+    assert_eq!(world.head(), head);
+    assert_eq!(world.reviews(), 3);
+    fs::write(other.join("file.txt"), "both sides changed me").unwrap();
+    commit(&other, "conflict on main");
+    git(&other, &["push", "origin", "main"]);
+    let conflict = pass(free, &listing, "1");
+    exit(&conflict, 0);
+    assert!(
+        text(&conflict.stdout).contains("conflicts in file.txt"),
+        "{conflict:?}"
+    );
+    assert_eq!(world.reviews(), 3);
+    world.done();
+}
+
+#[test]
+fn advisory_push_reminds_about_the_local_commit_but_never_decides() {
+    let world = World::new("advisory", "ok two\n");
+    let helper = world.bin.join("toimija");
+    fs::write(&helper, "#!/bin/sh\necho \"reminder: $*\"\nexit 4\n").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    exit(
+        &world.sykli(&["hook", "install", "--pre-push", "--remind"], &[]),
+        0,
+    );
+    let feature = world.push(&["--quiet", "origin", "work:elsewhere"]);
+    exit(&feature, 0);
+    let stderr = text(&feature.stderr);
+    assert!(
+        stderr.contains(&format!("reminder: hook remind -- work {}", world.head())),
+        "{stderr}"
+    );
+    let before = git(&world.origin(), &["rev-parse", "main"]);
+    let refused = world.push(&["--quiet", "origin", "work:main"]);
+    assert!(!refused.status.success());
+    assert_eq!(git(&world.origin(), &["rev-parse", "main"]), before);
+    let plain = world.sykli(&["hook", "install", "--pre-push"], &[]);
+    exit(&plain, 0);
+    assert!(text(&plain.stdout).contains("--share: false, --remind: false"));
+    world.done();
+}
+
 /// `install --share` and a plain install replace each other's pre-push
 /// script without `--force`: both are sykli's own.
 #[test]

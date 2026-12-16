@@ -157,6 +157,14 @@ declared inputs, the toolchain and everything upstream are unchanged. Receipts
 bind a tree, not a commit: a pass for one commit holds for every commit with
 the same tree, and for no other.
 
+## Check open pull requests
+
+On Linux and macOS, `sykli tend --max 0 .` lists work without running PR
+code. Use `sykli tend .` to check and review up to two PRs in separate
+worktrees. Only name clones whose same-repository PRs you trust to run
+locally. [One pass](docs/reference.md#check-open-pull-requests) fetches
+from origin and asks GitHub what is open; it never pushes or lands a PR.
+
 ## What it does not do
 
 - It does not replace your build tools or install them.
@@ -180,8 +188,8 @@ the same tree, and for no other.
   the change cannot know, and records what it saw; that stops a planted
   verdict line, not a reviewer that was persuaded
   ([measured](docs/reference.md#a-change-that-addresses-its-reviewer)).
-- It runs no server. Outside the repository and its Git directory it keeps
-  one thing: a registry of clones, one small file per clone in
+- It runs no server. Apart from the worktrees, reports and state of an
+  explicit `tend` pass, it keeps a registry of clones, one small file per clone in
   `$XDG_STATE_HOME/sykli/clones/` (or `~/.local/state/sykli/clones/`), so that
   every clone's build caches share one budget. Only a run whose contract uses
   `${worktree_cache}`, and `sykli clean --apply`, write it (Linux and macOS).

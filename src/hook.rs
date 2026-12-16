@@ -219,6 +219,7 @@ pub(crate) fn pre_commit(contract: Option<&Path>) -> ExitCode {
 
 /// One line of git's pre-push input.
 struct Update {
+    local_ref: String,
     local_sha: String,
     remote_ref: String,
     remote_sha: String,
@@ -232,10 +233,11 @@ fn updates(input: &str) -> Result<Vec<Update>, String> {
         .filter(|line| !line.trim().is_empty())
         .map(
             |line| match line.split_whitespace().collect::<Vec<_>>()[..] {
-                [_, local_sha, remote_ref, remote_sha]
+                [local_ref, local_sha, remote_ref, remote_sha]
                     if object_id(local_sha) && object_id(remote_sha) =>
                 {
                     Ok(Update {
+                        local_ref: local_ref.into(),
                         local_sha: local_sha.into(),
                         remote_ref: remote_ref.into(),
                         remote_sha: remote_sha.into(),
@@ -971,6 +973,7 @@ pub(crate) fn pre_push(
     contract: Option<&Path>,
     branches: &[String],
     share_branches: bool,
+    remind: bool,
 ) -> ExitCode {
     const HOOK: &str = "pre-push";
     let branch_named = !branches.is_empty();
@@ -1517,7 +1520,69 @@ pub(crate) fn pre_push(
             ),
         }
     }
+    if remind {
+        reminders(&updates);
+    }
     ExitCode::SUCCESS
+}
+
+// Only after the last refusal point. No stdin, note pushes, deletions or
+// refspec guesses. One short wait budget for the entire push.
+fn reminders(updates: &[Update]) {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let mut seen = std::collections::BTreeSet::new();
+    for update in updates {
+        if absent(&update.local_sha) || !update.remote_ref.starts_with("refs/heads/") {
+            continue;
+        }
+        let branch = if update.local_ref == "HEAD" {
+            // Resolve HEAD in the bounded reminder, never in the gate.
+            Some("HEAD")
+        } else {
+            update.local_ref.strip_prefix("refs/heads/")
+        };
+        let Some(branch) = branch else { continue };
+        if !seen.insert((branch, &update.local_sha)) {
+            continue;
+        }
+        if start.elapsed() >= Duration::from_secs(2) {
+            eprintln!("sykli hook: stopped waiting for reminders");
+            return;
+        }
+        let mut child = match Command::new("toimija")
+            .args(["hook", "remind", "--", branch, &update.local_sha])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(std::io::stderr()))
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                eprintln!("sykli hook: reminders unavailable: {error}");
+                return;
+            }
+        };
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        eprintln!("sykli hook: reminder unavailable ({status})");
+                    }
+                    break;
+                }
+                Ok(None) if start.elapsed() < Duration::from_secs(2) => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    eprintln!("sykli hook: stopped waiting for reminders");
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Where accepted pushes' receipts are kept: `sykli/receipts/rcpt_<sha256 of
@@ -1653,21 +1718,32 @@ fn prune_evidence(directory: &Path, keep: &Path) {
 /// The marker line is how a later install recognises its own file.
 const MARKER: &str = "# Installed by `sykli hook install`; the check lives in sykli.";
 
-fn script(name: &str, share: bool) -> String {
+fn script(name: &str, share: bool, remind: bool) -> String {
     let share = if share && name == "pre-push" {
         " --share"
     } else {
         ""
     };
-    format!("#!/bin/sh\n{MARKER}\nexec sykli hook {name}{share} \"$@\"\n")
+    let remind = if remind && name == "pre-push" {
+        " --remind"
+    } else {
+        ""
+    };
+    format!("#!/bin/sh\n{MARKER}\nexec sykli hook {name}{share}{remind} \"$@\"\n")
 }
 
 /// `sykli hook install`: thin hooks in the common git directory, so every
 /// worktree of the repository shares them. `share` writes the pre-push hook
 /// with `--share` (and selects that hook); either form of sykli's own script
 /// is replaced by the other without `--force`.
-pub(crate) fn install(pre_commit: bool, pre_push: bool, share: bool, force: bool) -> ExitCode {
-    let pre_push = pre_push || share;
+pub(crate) fn install(
+    pre_commit: bool,
+    pre_push: bool,
+    share: bool,
+    force: bool,
+    remind: bool,
+) -> ExitCode {
+    let pre_push = pre_push || share || remind;
     let names = match (pre_commit, pre_push) {
         (false, false) => vec!["pre-commit", "pre-push"],
         _ => [("pre-commit", pre_commit), ("pre-push", pre_push)]
@@ -1700,13 +1776,21 @@ pub(crate) fn install(pre_commit: bool, pre_push: bool, share: bool, force: bool
     let mut plan = Vec::new();
     for name in names {
         let path = directory.join(name);
-        let wanted = script(name, share);
+        let wanted = script(name, share, remind);
         // Only sykli's exact script is its own: a file carrying the marker
         // with other lines has been edited, and is someone's work too.
         let state = match std::fs::read(&path) {
             Err(_) => "installed",
             Ok(existing) if existing == wanted.as_bytes() => "unchanged",
-            Ok(existing) if existing == script(name, !share).as_bytes() => "updated",
+            Ok(existing)
+                if [false, true].iter().any(|&s| {
+                    [false, true]
+                        .iter()
+                        .any(|&r| existing == script(name, s, r).as_bytes())
+                }) =>
+            {
+                "updated"
+            }
             Ok(_) if force => "replaced",
             Ok(existing) => {
                 let why = if String::from_utf8_lossy(&existing).contains(MARKER) {
@@ -1745,11 +1829,8 @@ pub(crate) fn install(pre_commit: bool, pre_push: bool, share: bool, force: bool
                 path.display(),
                 kept.display()
             ),
-            None if state == "updated" && share => {
-                println!("{state}: {} (now with --share)", path.display())
-            }
             None if state == "updated" => println!(
-                "{state}: {} (no longer with --share: pushes to other branches share nothing)",
+                "{state}: {} (--share: {share}, --remind: {remind})",
                 path.display()
             ),
             None => println!("{state}: {}", path.display()),
