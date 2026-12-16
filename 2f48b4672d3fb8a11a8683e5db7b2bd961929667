@@ -1,0 +1,37 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "2f48b4672d3fb8a11a8683e5db7b2bd961929667",
+  "head": "45d364e5c057637f8cba707487f376703b78300d",
+  "base": "3e36e4cf9ba33250b019c39ee1af55db264ff608",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "src/tend.rs:111 A branch deleted between listing and fetching aborts the entire clone’s queue, leaving unrelated open PRs unchecked."
+    },
+    {
+      "level": "look",
+      "text": "src/tend.rs:250 Removing a retained worktree with `git worktree remove` leaves its branch behind, so every subsequent attempt to recreate it with `-b` fails until someone manually removes the branch."
+    },
+    {
+      "level": "look",
+      "text": "src/tend.rs:505 A corrupt saved PR record produces exit 4 and skips subsequent PRs in that clone, although the reference documents exit 1 for state failures."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1797383731,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  }
+}
