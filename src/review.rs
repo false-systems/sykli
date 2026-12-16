@@ -765,10 +765,16 @@ pub(crate) fn review(
     // another base is another diff. One without the reviewer's evidence (a
     // note written by hand, or by an older sykli) is not a review the hook
     // takes, so it is not taken here either: it is reviewed again.
-    if let Some(kept) = read_record(root, &tree)?
-        .filter(|kept| kept.base == base && unproven(kept, forbidden).is_none())
-    {
-        return Ok(Some(kept));
+    if let Some(kept) = read_record(root, &tree)? {
+        if kept.base == base && unproven(&kept, forbidden).is_none() {
+            return Ok(Some(kept));
+        }
+        if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
+            return Err(
+                "existing review cannot be reused; run `sykli review` explicitly to refresh it"
+                    .into(),
+            );
+        }
     }
     let range = format!("{base}..{head}");
     let trailers = git(

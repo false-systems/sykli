@@ -1148,6 +1148,28 @@ exec "$@""#,
     let tree = world.tree();
     let note = git(&world.work, &["notes", "--ref", REVIEWS, "show", &tree]);
     let mut note: serde_json::Value = serde_json::from_str(&note).unwrap();
+    let mut stale = note.clone();
+    stale.as_object_mut().unwrap().remove("reviewer_program");
+    git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-f",
+            "-m",
+            &stale.to_string(),
+            &tree,
+        ],
+    );
+    let deferred = pass(free, &listing.replace("\"number\":7", "\"number\":8"), "1");
+    exit(&deferred, 4);
+    assert_eq!(
+        world.reviews(),
+        1,
+        "do not start a reviewer that cannot save"
+    );
     note["level"] = serde_json::json!("blocking");
     note["overruled"] = serde_json::json!({"why":"accepted", "at":1});
     git(

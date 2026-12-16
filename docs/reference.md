@@ -1439,8 +1439,9 @@ including lock conflicts. It runs `sykli run sykli.json` in a separate
 `tend/…` worktree, then reviews a pass against that target and checks
 the result against `status`. No pushes, approvals, GitHub comments or
 changes to the original checkout. Reviews use the clone's usual Git
-notes. If the same tree already has a review against another base, the
-pass defers rather than replacing that record. Results for unchanged branch names
+notes. If the same tree already has a review against another base or
+without usable evidence, the pass defers rather than replacing that
+record. Review explicitly to refresh it. Results for unchanged branch names
 and commits are **historical**; they do not grant permission to land.
 Unfinished work is retried, least recently tried first.
 
