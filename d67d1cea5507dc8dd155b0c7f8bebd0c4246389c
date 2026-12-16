@@ -1,0 +1,30 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "d67d1cea5507dc8dd155b0c7f8bebd0c4246389c",
+  "head": "af08b2624055035622d6442756d88da65d4e2da3",
+  "base": "10d8cab4313512d64385a1b61126ed904a4c0372",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "src/review.rs:1489 An existing same-base review without usable reviewer evidence triggers a fresh review, but the create-only write cannot replace that note, so every subsequent tend pass repeats the review and fails until someone intervenes."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1797380540,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  },
+  "follows": "4bb16d5a48932576d553b691bb9c148e6a02c3f2"
+}
