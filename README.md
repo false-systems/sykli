@@ -2,8 +2,8 @@
 
 # sykli
 
-Sykli is one binary that runs your repository's checks as a declared graph
-and keeps proof of what passed. *Sykli* is Finnish for *cycle*.
+**Sykli is one binary that runs your repository's checks as a declared graph
+and keeps proof of what passed.** *Sykli* is Finnish for *cycle*.
 
 It is for someone who works with coding agents such as Claude Code, Codex, pi
 or opencode, and for anyone tired of re-running every check. Reach for it when
@@ -156,6 +156,20 @@ A task's cached pass is reused only when its declaration, the contents of its
 declared inputs, the toolchain and everything upstream are unchanged. Receipts
 bind a tree, not a commit: a pass for one commit holds for every commit with
 the same tree, and for no other.
+
+## How it fits
+
+Sykli is one of four small tools for working with coding agents. Each one does
+one job and works alone.
+
+<img src="docs/assets/loop.svg" alt="A piece of work moves through five steps: start, check, review, land, deploy. toimija starts it. sykli checks and reviews it, lets it land on main only with proof and a review, and runs the deploy. ohjaa holds what agents know, and vessa counts what agents used and points each commit back to its session." width="100%">
+
+- **toimija** starts the session and tells the agent where the work stands.
+- **sykli** decides whether a change may reach main: it runs the declared checks, keeps the proof and has a second agent review the change, and its hook refuses a push to main without both. Deploys run through it too.
+- **ohjaa** holds what agents are told, and writes it into each agent's own instruction file. A person decides it.
+- **vessa** counts what agents used, and points each commit back to the agent sessions behind it.
+
+[Your first loop](https://github.com/false-systems/toimija/blob/main/docs/first-loop.md) walks one small change through all four.
 
 ## What it does not do
 
