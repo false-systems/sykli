@@ -12,13 +12,15 @@ jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.85"
-          # The tests run `cargo fmt` and `cargo clippy` inside graphs they
-          # build, as CI does.
-          components: clippy, rustfmt
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # rust-toolchain.toml decides which toolchain cargo runs here, so that
+      # is the one installed: nothing else would be used. The tests run
+      # `cargo fmt` and `cargo clippy` inside graphs they build, as CI does.
+      - name: Install the pinned toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --component rustfmt --component clippy
       - name: Verify release tag
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -67,7 +69,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential file musl-tools
       # rust-toolchain.toml decides which toolchain cargo runs here, so the
@@ -104,7 +106,7 @@ jobs:
             "$binary" --help >/dev/null
             tar -czf "$name.tar.gz" -C "$(dirname "$binary")" sykli
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sykli-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
@@ -118,7 +120,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: sykli-*
           merge-multiple: true

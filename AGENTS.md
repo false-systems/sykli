@@ -36,14 +36,14 @@ A new source, test or fixture file goes into the `inputs` of the `fmt`, `clippy`
 
 ## Toolchain constraints
 
-- Edition 2024, `rust-version = "1.85"`. `rust-toolchain.toml` pins 1.98, so CI builds with 1.98, where let-chains (`if let … && …`, stable since 1.88) compile without a warning yet break 1.85. Keep them out (`Option::filter`, `is_some_and`, a nested `if`) and run `cargo +1.85 check --workspace --all-targets --locked` before pushing.
+- Edition 2024, `rust-version = "1.85"`. `rust-toolchain.toml` pins 1.98, so CI builds with 1.98, where let-chains (`if let … && …`, stable since 1.88) compile without a warning yet break 1.85. Keep them out (`Option::filter`, `is_some_and`, a nested `if`) and run `cargo +1.85 check --workspace --all-targets --locked` before pushing; CI runs the same check as its own job.
 - No dependencies beyond clap, serde, serde_json, sha2. Unix syscalls are declared once, in `unsafe extern "C"` blocks in `src/journal.rs`, not via libc; on Windows, `BCryptGenRandom` once, in `windows_random` in `src/main.rs`.
 - `src/journal.rs`, `src/runs.rs`, `status` and `resume` are `#[cfg(unix)]` (on Windows `runs` is a stub of uninhabited types); anything only Unix code uses must be `cfg_attr(not(unix), allow(dead_code))`.
 
 ## Working rules
 
 - Never push to `main`; branch, push, open a PR. Never merge without the owner's explicit approval of that PR. Push a branch only when it is complete and say so: merges here have repeatedly caught branches mid-push.
-- Validate locally before pushing (the gate above, and any check your launch prompt names). CI runs the Linux gate and the Windows tests on every pull request and on `main`, on `ubuntu-latest` and `windows-latest`. Do not push a release tag (`release.yml` builds five targets) unless told to.
+- Validate locally before pushing (the gate above, and any check your launch prompt names). CI runs the Linux gate, the minimum-version check and the Windows tests on every pull request and on `main`, on `ubuntu-latest` and `windows-latest`. Do not push a release tag (`release.yml` builds five targets) unless told to.
 - What `land` in `sykli.json` says waits for a person waits for the owner's `sykli approve`: never approve, overrule or `--no-verify` it yourself.
 - `.sykli/` and other tools' local state directories are ignored.
 
