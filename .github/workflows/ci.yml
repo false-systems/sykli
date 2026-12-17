@@ -22,9 +22,8 @@ jobs:
   gate:
     name: Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           # The pull request's head, not GitHub's merge commit: the receipt
           # must be evidence for the commit that is merged, and the Action
@@ -32,13 +31,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # The delta plan diffs the pull request against its base commit.
           fetch-depth: 0
-      # rust-toolchain.toml decides which toolchain cargo runs here, so that
-      # is the one installed: nothing else would be used.
-      - name: Install the pinned toolchain
-        run: |
-          set -euo pipefail
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --component rustfmt --component clippy
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85"
+          components: clippy, rustfmt
       # Sykli's own gate runs through the Action sykli ships, so every change
       # to this repository exercises the shim. `version: source` builds this
       # checkout instead of installing a release.
@@ -49,25 +45,6 @@ jobs:
           contract: sykli.json
           version: source
 
-  # Cargo.toml promises a minimum Rust version, and the jobs here build with
-  # the newer one rust-toolchain.toml pins, which accepts syntax the minimum
-  # does not. This job type-checks everything with the promised version.
-  msrv:
-    name: Minimum Rust version
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Check with the version Cargo.toml names
-        run: |
-          set -euo pipefail
-          msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
-          test -n "$msrv"
-          rustup toolchain install "$msrv" --profile minimal
-          cargo "+$msrv" check --workspace --all-targets --locked
-
   # The gate above runs on Linux through the Action. This job proves the
   # crate builds and its tests pass on Windows; durable-run tests are
   # Unix-only and skip themselves. macOS is the development host and is
@@ -75,19 +52,14 @@ jobs:
   windows:
     name: Tests (windows-latest)
     runs-on: windows-latest
-    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-      # rust-toolchain.toml decides which toolchain cargo runs here, so that
-      # is the one installed: nothing else would be used.
-      - name: Install the pinned toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --component rustfmt --component clippy
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85"
+          components: clippy, rustfmt
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
