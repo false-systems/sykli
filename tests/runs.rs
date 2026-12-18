@@ -273,6 +273,32 @@ impl Fixture {
             .collect()
     }
 
+    /// The one receipt's digest and the occurrence emitted beside it.
+    fn occurrence(&self) -> (String, Value) {
+        let receipts = self.receipts();
+        assert_eq!(receipts.len(), 1, "{receipts:?}");
+        let name = receipts[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let digest = name
+            .strip_prefix("rcpt_")
+            .unwrap()
+            .strip_suffix(".json")
+            .unwrap()
+            .to_owned();
+        let path = self
+            .repo
+            .join(".sykli/receipts")
+            .join(format!("occ_{digest}.json"));
+        let occurrence: Value = serde_json::from_slice(
+            &fs::read(&path).unwrap_or_else(|error| panic!("{path:?}: {error}")),
+        )
+        .unwrap();
+        (digest, occurrence)
+    }
+
     fn resume(&self, run: &str) -> Output {
         self.output(&["resume", "--run", run, "--json"])
     }
@@ -341,6 +367,42 @@ fn records_in(dir: &Path) -> usize {
         .map(|entry| entry.unwrap().file_name())
         .filter(|name| !name.to_string_lossy().starts_with('.'))
         .count()
+}
+
+/// A concluded run emits exactly one `check.finished` occurrence, beside its
+/// receipt, whose id is the receipt digest and whose causation is the commit.
+#[test]
+fn a_concluded_run_emits_one_occurrence_beside_its_receipt() {
+    let fixture = Fixture::new("occurrence", "hello\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    let out = fixture.output(&["run", "sykli.json", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let (digest, occurrence) = fixture.occurrence();
+    assert_eq!(occurrence["id"], digest);
+    assert_eq!(occurrence["source"], "sykli");
+    assert_eq!(occurrence["type"], "check.finished");
+    assert_eq!(occurrence["severity"], "info");
+    assert_eq!(occurrence["outcome"], "success");
+    assert_eq!(occurrence["schema_id"], "sdlc.check.finished");
+    assert_eq!(occurrence["schema_version"], "1");
+    assert_eq!(occurrence["enrichment_state"], "raw");
+    assert_eq!(
+        occurrence["causation_id"],
+        fixture.git(&["rev-parse", "HEAD"])
+    );
+}
+
+/// A failed run still emits the occurrence — as failure, warning severity.
+#[test]
+fn a_failed_run_emits_a_failed_occurrence() {
+    let fixture = Fixture::new("occurrence-failed", "hello\n", |_| {
+        vec![("fail".into(), "false".into(), vec![])]
+    });
+    let _ = fixture.output(&["run", "sykli.json", "--json"]);
+    let (_, occurrence) = fixture.occurrence();
+    assert_eq!(occurrence["severity"], "warning");
+    assert_eq!(occurrence["outcome"], "failure");
 }
 
 #[test]

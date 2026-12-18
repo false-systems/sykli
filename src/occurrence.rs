@@ -1,14 +1,16 @@
 //! Emit one `Occurrence` when a run concludes, and nothing else.
 //!
 //! This is the return of `occurrences` under Leon: sykli writes a single
-//! `check.finished` occurrence beside the kept receipt when a run concludes.
-//! It is local-only — a file, no server, no network, no new route out — and it
-//! is bounded: one file per concluded run, evicted with the run it belongs to.
+//! `check.finished` occurrence beside the receipt when a run concludes. It
+//! is local-only — a file, no server, no network, no new route out — and it
+//! is bounded: the occurrence lives and dies with its receipt, so the same
+//! receipt budget evicts both.
 //!
 //! The occurrence is the FALSE Protocol's event *shape*; the vocabulary
-//! (`check.finished`, `sdlc.check.finished`) is sykli's own, declared here, not
-//! in the crate.
+//! (`check.finished`, `sdlc.check.finished`) is sykli's own, declared here,
+//! not in the crate.
 
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use false_protocol::occurrence::{Occurrence, Outcome as FpOutcome, Severity};
@@ -72,11 +74,9 @@ fn rfc3339_now() -> Result<String, String> {
 
 /// Build the `check.finished` occurrence for a concluded run.
 ///
-/// The receipt's digest is the occurrence's id; the run id is the correlation
-/// key that names the stack; the commit that was checked is the causation.
+/// The receipt's digest is the occurrence's id, and the commit that was
+/// checked is the causation.
 pub(crate) fn check_finished(
-    run: &str,
-    generation: u64,
     digest: &str,
     outcome: crate::Outcome,
     head_commit: Option<&str>,
@@ -88,10 +88,7 @@ pub(crate) fn check_finished(
         .with_schema("sdlc.check.finished", "1")
         .severity(severity)
         .outcome(fp_outcome)
-        .with_correlation_key(run)
         .with_data(serde_json::json!({
-            "run": run,
-            "generation": generation,
             "commit": head_commit,
             "outcome": serde_json::to_value(outcome).ok(),
         }));
@@ -99,6 +96,19 @@ pub(crate) fn check_finished(
         builder = builder.with_causation(commit);
     }
     builder.build().map_err(|error| error.to_string())
+}
+
+/// Write `occ_<digest>.json` beside the receipt. Best-effort: the run is
+/// already concluded by the receipt, so a missing occurrence must never undo
+/// it. Idempotent — the same digest has the same bytes.
+pub(crate) fn write(
+    receipts_dir: &Path,
+    digest: &str,
+    occurrence: &Occurrence,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(occurrence).map_err(|error| error.to_string())?;
+    let path = receipts_dir.join(format!("occ_{digest}.json"));
+    std::fs::write(&path, bytes).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -121,17 +131,26 @@ mod tests {
     }
 
     #[test]
-    fn builds_a_valid_occurrence() {
-        let occurrence = check_finished(
-            "run-id",
-            1,
-            "abc123",
-            crate::Outcome::Passed,
-            Some("deadbeef"),
-        )
-        .unwrap();
+    fn a_passing_check_is_info_success_and_names_its_commit() {
+        let occurrence =
+            check_finished("abc123", crate::Outcome::Passed, Some("deadbeef")).unwrap();
         assert_eq!(occurrence.id, "abc123");
         assert_eq!(occurrence.source, "sykli");
-        assert!(occurrence.causation_id.as_deref() == Some("deadbeef"));
+        assert_eq!(occurrence.occurrence_type.as_str(), "check.finished");
+        assert_eq!(occurrence.schema_id, "sdlc.check.finished");
+        assert_eq!(occurrence.severity, Severity::Info);
+        assert_eq!(occurrence.outcome, Some(FpOutcome::Success));
+        assert_eq!(occurrence.causation_id.as_deref(), Some("deadbeef"));
+    }
+
+    #[test]
+    fn a_failed_check_is_warning_failure_and_an_error_is_error() {
+        let failed = check_finished("d", crate::Outcome::Failed, None).unwrap();
+        assert_eq!(failed.severity, Severity::Warning);
+        assert_eq!(failed.outcome, Some(FpOutcome::Failure));
+        assert_eq!(failed.causation_id, None);
+
+        let errored = check_finished("d", crate::Outcome::Errored, None).unwrap();
+        assert_eq!(errored.severity, Severity::Error);
     }
 }

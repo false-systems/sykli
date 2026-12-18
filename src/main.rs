@@ -24,7 +24,6 @@ mod init;
 #[cfg(unix)]
 mod journal;
 mod land;
-#[cfg(unix)]
 mod occurrence;
 mod repo;
 #[cfg(unix)]
@@ -5031,6 +5030,19 @@ fn conclude(
     }
     let (path, digest, bytes) = write_receipt(&receipt)?;
     checkpoint("after-receipt")?;
+    // Emit the occurrence beside the receipt. Best-effort: the run is already
+    // concluded by the receipt, so a missing occurrence must not undo it.
+    let receipts_dir = Path::new(&receipt.subject.repository).join(".sykli/receipts");
+    let occurrence = occurrence::check_finished(
+        &digest,
+        receipt.outcome,
+        receipt.subject.head_commit.as_deref(),
+    );
+    if let Err(error) =
+        occurrence.and_then(|occurrence| occurrence::write(&receipts_dir, &digest, &occurrence))
+    {
+        eprintln!("occurrence write failed: {error}");
+    }
     if let Some(coordinator) = coordinator {
         coordinator.conclude(&path, &digest, &bytes, receipt.outcome)?;
     }
@@ -6592,6 +6604,15 @@ impl LocalCache {
         let over = (total - budget).min(files.len());
         for (path, _) in files.iter().take(over) {
             let _ = fs::remove_file(path);
+            // The occurrence lives and dies with its receipt: evict both.
+            if let Some(hash) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("rcpt_"))
+                .and_then(|name| name.strip_suffix(".json"))
+            {
+                let _ = fs::remove_file(self.receipts.join(format!("occ_{hash}.json")));
+            }
         }
     }
 

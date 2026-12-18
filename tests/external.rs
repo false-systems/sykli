@@ -226,7 +226,11 @@ fn run_lock_plan_and_verify_take_a_contract_outside_the_repository() {
         value["lock_digest"].as_str(),
         Some(sha256(&scratch.config.join("sykli.lock")).as_str())
     );
-    assert_eq!(names(&repo.join(".sykli/receipts")).len(), 1);
+    assert_eq!(
+        names(&repo.join(".sykli/receipts")).len(),
+        2,
+        "a receipt and its occurrence"
+    );
     // A relative path to the contract works too, and reuses the pass.
     let relative = Path::new("..").join("..").join("config").join("sykli.json");
     let (_, value) = receipt(&scratch, &sub, &relative);
