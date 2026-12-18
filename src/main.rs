@@ -24,6 +24,8 @@ mod init;
 #[cfg(unix)]
 mod journal;
 mod land;
+#[cfg(unix)]
+mod occurrence;
 mod repo;
 #[cfg(unix)]
 mod review;

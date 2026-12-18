@@ -143,6 +143,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "false-protocol"
+version = "0.2.0"
+source = "git+https://github.com/false-systems/false-protocol.git?tag=v0.2.0#726384b2e2cf116df6590cca530a4ff16e69289a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -271,6 +282,7 @@ name = "sykli"
 version = "0.9.0"
 dependencies = [
  "clap",
+ "false-protocol",
  "serde",
  "serde_json",
  "sha2",
@@ -285,6 +297,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]

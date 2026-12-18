@@ -1344,7 +1344,20 @@ impl Coordinator {
             receipt: receipt.to_string_lossy().into(),
             digest: digest.into(),
             outcome,
-        })
+        })?;
+        // Emit the occurrence beside the kept receipt. One file per concluded
+        // run, evicted with the run it belongs to — the same bound as the
+        // receipt. Local-only: this writes a file and nothing else.
+        let head_commit = self.request().subject.head_commit;
+        let occurrence = crate::occurrence::check_finished(
+            self.id(),
+            self.generation(),
+            digest,
+            outcome,
+            head_commit.as_deref(),
+        )?;
+        let json = serde_json::to_vec(&occurrence).map_err(|error| error.to_string())?;
+        publish(&self.directory.join(format!("occ_{digest}.json")), &json)
     }
 
     /// Hand the run to a coordinator in its own session that outlives this
