@@ -16,7 +16,7 @@ clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-false-protocol = { version = "0.2.0", git = "https://github.com/false-systems/false-protocol.git", tag = "v0.2.0" }
+false-protocol = { version = "0.2.1", git = "https://github.com/false-systems/false-protocol.git", tag = "v0.2.1" }
 
 [profile.release]
 lto = "thin"

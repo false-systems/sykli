@@ -5030,16 +5030,19 @@ fn conclude(
     }
     let (path, digest, bytes) = write_receipt(&receipt)?;
     checkpoint("after-receipt")?;
-    // Emit the occurrence beside the receipt. Best-effort: the run is already
-    // concluded by the receipt, so a missing occurrence must not undo it.
-    let receipts_dir = Path::new(&receipt.subject.repository).join(".sykli/receipts");
+    // The occurrence in the shared location: under the common git dir, which
+    // is never part of the worktree, so no receipt tree or hook sees it.
     let occurrence = occurrence::check_finished(
         &digest,
         receipt.outcome,
         receipt.subject.head_commit.as_deref(),
     );
-    if let Err(error) =
-        occurrence.and_then(|occurrence| occurrence::write(&receipts_dir, &digest, &occurrence))
+    let occurrences = crate::repo::repository()
+        .and_then(|repository| absolute(&repository.common_dir))
+        .map(|common| common.join("false/occurrences"))
+        .unwrap_or_else(|_| Path::new(&receipt.subject.repository).join(".git/false/occurrences"));
+    if let Err(error) = occurrence
+        .and_then(|occurrence| false_protocol::occurrence::save(&occurrences, &occurrence))
     {
         eprintln!("occurrence write failed: {error}");
     }
@@ -6604,15 +6607,6 @@ impl LocalCache {
         let over = (total - budget).min(files.len());
         for (path, _) in files.iter().take(over) {
             let _ = fs::remove_file(path);
-            // The occurrence lives and dies with its receipt: evict both.
-            if let Some(hash) = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_prefix("rcpt_"))
-                .and_then(|name| name.strip_suffix(".json"))
-            {
-                let _ = fs::remove_file(self.receipts.join(format!("occ_{hash}.json")));
-            }
         }
     }
 

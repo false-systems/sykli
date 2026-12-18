@@ -290,8 +290,8 @@ impl Fixture {
             .to_owned();
         let path = self
             .repo
-            .join(".sykli/receipts")
-            .join(format!("occ_{digest}.json"));
+            .join(".git/false/occurrences")
+            .join(format!("{digest}.json"));
         let occurrence: Value = serde_json::from_slice(
             &fs::read(&path).unwrap_or_else(|error| panic!("{path:?}: {error}")),
         )

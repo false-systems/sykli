@@ -228,8 +228,8 @@ fn run_lock_plan_and_verify_take_a_contract_outside_the_repository() {
     );
     assert_eq!(
         names(&repo.join(".sykli/receipts")).len(),
-        2,
-        "a receipt and its occurrence"
+        1,
+        "the receipt, and only the receipt"
     );
     // A relative path to the contract works too, and reuses the pass.
     let relative = Path::new("..").join("..").join("config").join("sykli.json");
