@@ -1044,20 +1044,37 @@ fn merged_observation_needs_github_and_the_actual_target_history() {
         ],
     );
     let tip = git(&world.work, &["rev-parse", "origin/main"]);
-    let observed = |merged: bool, result: &str, target: &str| {
-        let response = serde_json::json!({"data":{"repository":{
+    let answer = |merged: bool, result: &str, target: &str| {
+        serde_json::json!({"data":{"repository":{
             "nameWithOwner":"acme/widget","pullRequest":{
                 "number":7,"merged":merged,"mergeCommit":{"oid":result},
                 "baseRefName":"main","baseRef":{"name":"main","target":{"oid":target}}
             }
         }}})
-        .to_string();
+        .to_string()
+    };
+    let observed = |merged: bool, result: &str, target: &str| {
+        let response = answer(merged, result, target);
         world.sykli(
             &["tend", "--merged", "7", "."],
             &[("GIT_ALLOW_PROTOCOL", "file"), ("ANSWER", &response)],
         )
     };
     let dir = world.work.join(".git/false/occurrences");
+    // A Git hook can pass its own clone's location into a command
+    // explicitly asked to observe another checkout.
+    let response = answer(true, &tip, &tip);
+    let redirected = world.sykli(
+        &["tend", "--merged", "7", ".."],
+        &[
+            ("GIT_DIR", world.work.join(".git").to_str().unwrap()),
+            ("GIT_ALLOW_PROTOCOL", "file"),
+            ("ANSWER", &response),
+        ],
+    );
+    exit(&redirected, 4);
+    assert!(text(&redirected.stderr).contains("unset GIT_DIR"));
+    assert!(!dir.exists());
     exit(&observed(false, &tip, &tip), 4);
     exit(&observed(true, &world.head(), &tip), 4);
     exit(&observed(true, &tip, &"f".repeat(40)), 4);
