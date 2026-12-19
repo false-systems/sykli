@@ -5066,10 +5066,12 @@ fn conclude(
         receipt.run.as_deref(),
         operation,
     );
-    if let Err(error) = crate::repo::repository()
-        .and_then(|repository| occurrence::store::save(&repository.common_dir, &occurrence))
-    {
-        eprintln!("occurrence write failed: {error}");
+    // No repository, no shared store: a run outside one records nothing,
+    // silently, like a launch outside a repository.
+    if let Ok(repository) = crate::repo::repository() {
+        if let Err(error) = occurrence::store::save(&repository.common_dir, &occurrence) {
+            eprintln!("occurrence write failed: {error}");
+        }
     }
     let receipt_name = path.file_name().unwrap().to_string_lossy();
     for (task, record) in contract.tasks.iter().zip(&receipt.tasks) {
