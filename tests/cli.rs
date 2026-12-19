@@ -927,6 +927,21 @@ fn graph_repo(name: &str, contract: &str) -> std::path::PathBuf {
     root
 }
 
+#[test]
+fn an_unreadable_plan_explains_its_error_as_json() {
+    for contract in ["absent.json", "other.rs"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(["plan", contract, "--explain", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], 2);
+        assert!(error["message"].as_str().unwrap().contains("JSON"));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn selected_run_never_proves_the_commit() {
@@ -1405,9 +1420,10 @@ fn a_cargo_graph_is_not_reused_across_a_toolchain_change() {
     use std::os::unix::fs::PermissionsExt;
     let root = graph_repo(
         "toolchain",
-        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"check","run":"cargo check","inputs":["Cargo.toml"]}]}"#,
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"check","run":"cargo check","inputs":["Cargo.toml"]},{"name":"probe","run":"rustc -vV","inputs":["probe.txt"]}]}"#,
     );
     fs::write(root.join("Cargo.toml"), "[package]\nname = \"t\"\n").unwrap();
+    fs::write(root.join("probe.txt"), "probe").unwrap();
     let bin = root.with_extension("bin");
     fs::create_dir(&bin).unwrap();
     let toolchain = |version: &str| {
@@ -1443,11 +1459,34 @@ fn a_cargo_graph_is_not_reused_across_a_toolchain_change() {
             .unwrap()
             .to_string()
     };
+    let selected = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(["run", "sykli.json", "--changed", "probe.txt", "--json"])
+            .env("PATH", &path)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let receipt: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(receipt["tasks"][0]["name"], "probe");
+        receipt["tasks"][0]["outcome"].clone()
+    };
     toolchain("1.89.0");
     assert_eq!(run(), "passed");
     assert_eq!(run(), "cached");
     assert_eq!(explain(), "available");
+    assert_eq!(selected(), "cached", "the full gate already ran this task");
     toolchain("1.98.1");
+    assert_eq!(
+        selected(),
+        "passed",
+        "the selected graph still binds the compiler"
+    );
     assert_eq!(
         explain(),
         "missing",

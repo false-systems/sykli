@@ -4,9 +4,9 @@ For a declared graph (`sykli.json`), the loop is `sykli plan --changed PATH
 --explain --json` to learn which tasks a change requires, `sykli run --json` to run them
 and receive a `sykli-receipt.v1`, and `sykli verify RECEIPT` to check that a
 receipt still describes the tree in front of you. Exit codes are the answer:
-`run` 0 all passed or cached, 1 a task failed, 2 could not evaluate; `verify`
-0 verified, 1 the work failed, 2 cannot verify, 3 the tree or inputs changed,
-4 the contract changed. A verified receipt is consistent, not proven: verify
+`run` 0 all passed or cached, 1 a task failed, 2 could not evaluate, 4 selected tasks passed (partial); `verify`
+0 verified, 1 the work failed, 2 cannot verify, 3 the tree, inputs, contract or lock changed,
+4 partial. `run --changed PATH` never supplies landing proof. A verified receipt is consistent, not proven: verify
 establishes a valid schema, consistent records, the contract's identity, and
 the tree and every declared input's bytes and execute bit, read from the
 checkout (or, with `--commit`, from the commit at each input's exact path,
@@ -68,7 +68,7 @@ without `--commit`; with `--commit` the commit's tree is still checked. Every re
 SHA-256 of the lock file it ran with (null without one), and for a contract
 outside the repository verify requires it to match the lock file beside the
 contract now: a receipt from another version of the contract or its lock
-exits 4. With no lock on either side they match, and the contract hash alone
+exits 3. With no lock on either side they match, and the contract hash alone
 binds the receipt. The digest covers the whole lock file, one entry per
 contract in its directory, so keep one contract per directory.
 `hook pre-push --contract PATH --branch NAME REMOTE URL` gates pushes to
@@ -370,7 +370,7 @@ with its trust tiers. Never infer a result from a receipt you parsed yourself.
 The way to the default branch is `sykli run`, `sykli review`,
 `git push origin HEAD:main`, with `sykli hook install --pre-push` run once
 per clone. The pre-push hook is the decision (Linux and macOS): it refuses
-(exit 1, and git does not push) a push to the default branch unless the
+(exit 3, and git does not push) a push to the default branch unless the
 pushed commit has a passing receipt that verifies for it, the tip it
 replaces is its ancestor, and its tree has a review against exactly that tip,
 carrying the reviewer's evidence (`reviewer_program`: the canonical path of

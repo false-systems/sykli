@@ -2630,15 +2630,23 @@ fn main() -> ExitCode {
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
                 {
-                    eprintln!(
-                        "plan {flag} reads JSON contracts only; use sykli.json or create it with sykli init"
+                    diagnostic(
+                        2,
+                        &format!(
+                            "plan {flag} reads JSON contracts only; use sykli.json or create it with sykli init"
+                        ),
+                        None,
                     );
                     return ExitCode::from(2);
                 }
                 if !contract.exists() {
-                    eprintln!(
-                        "JSON contract {} does not exist; use sykli init to create one",
-                        contract.display()
+                    diagnostic(
+                        2,
+                        &format!(
+                            "JSON contract {} does not exist; use sykli init to create one",
+                            contract.display()
+                        ),
+                        None,
                     );
                     return ExitCode::from(2);
                 }
@@ -2897,7 +2905,10 @@ fn exit_for(ran: Ran, json: bool) -> ExitCode {
 /// worktree, contract, lock and runtime are shown to be what it recorded,
 /// and decide what it left undecided.
 #[cfg(unix)]
-fn recorded_contract(request: &runs::Request) -> Result<(Contract, Vec<Vec<usize>>), String> {
+type RecordedGraph = (Contract, Vec<Vec<usize>>, ShellRuntime);
+
+#[cfg(unix)]
+fn recorded_contract(request: &runs::Request) -> Result<RecordedGraph, String> {
     let (full, levels, hash) = ValidContract::parse(request.contract.as_bytes())
         .map_err(|error| error.to_string())?
         .into_parts();
@@ -2914,7 +2925,7 @@ fn recorded_contract(request: &runs::Request) -> Result<(Contract, Vec<Vec<usize
     } else {
         sykli::validate(&contract).map_err(|e| e.to_string())?
     };
-    Ok((contract, levels))
+    Ok((contract, levels, graph_runtime(&full)?))
 }
 
 #[cfg(unix)]
@@ -2939,7 +2950,7 @@ fn resume_run(run: &str, assume_ended: bool, json: bool) -> Result<Ran, String> 
             request.workdir
         )
     })?;
-    let (contract, levels) = recorded_contract(&request)?;
+    let (contract, levels, runtime) = recorded_contract(&request)?;
     let ((_, _, hash), lock) = load_pinned(Path::new(&request.contract_path))?;
     if hash != request.contract_hash || lock != request.lock_digest {
         return Err(format!(
@@ -2947,7 +2958,6 @@ fn resume_run(run: &str, assume_ended: bool, json: bool) -> Result<Ran, String> 
             request.contract_path
         ));
     }
-    let runtime = graph_runtime(&contract)?;
     if runtime.fingerprint != request.runtime {
         return Err(format!(
             "the runtime (shell, environment or toolchain) is not what run {run} recorded; \
@@ -2995,8 +3005,7 @@ fn coordinator_main(run: &str, fd: i32) -> Result<Ran, String> {
     let coordinator = runs::Coordinator::received(run, fd)?;
     let request = coordinator.request();
     let started = (|| {
-        let (contract, levels) = recorded_contract(&request)?;
-        let runtime = graph_runtime(&contract)?;
+        let (contract, levels, runtime) = recorded_contract(&request)?;
         if runtime.fingerprint != request.runtime {
             return Err("the runtime changed before the run's coordinator started".to_string());
         }
@@ -4075,6 +4084,8 @@ fn run(
             &affected(contract, levels, changed)?,
         ))
     };
+    // A selected task must use exactly the key plan and a full gate use.
+    let runtime = graph_runtime(contract)?;
     let projected = selection::project(contract, selected.as_deref())?;
     let contract = projected.as_ref();
     let narrowed;
@@ -4088,7 +4099,6 @@ fn run(
     // Before the run is recorded: a directory that cannot be made or held
     // is a run that cannot be evaluated, not a task that errored.
     worktree_cache::prepare(contract)?;
-    let runtime = graph_runtime(contract)?;
     let cache = LocalCache::new(Path::new(&subject.repository));
     cache.bound();
     let progress = Progress::of(json);

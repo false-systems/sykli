@@ -400,6 +400,11 @@ contract declares it (`init --force` does).
 > local evidence, not a guaranteed outcome. See
 > [the coverage limits](agents.md).
 
+Yair uses this fast check for the Leon edit loop (Sykli #140); Toimija
+previews it. Only explicit paths may narrow execution, and the receipt must
+distinguish that selection from proof of the whole graph. The cache key still
+uses the full graph's toolchain and environment, even on resume.
+
 Both `plan` and `run` accept repeated `--changed PATH` arguments. Supply the paths
 yourself; neither command discovers a Git diff. The plan lists tasks with matching
 inputs and their downstream tasks, and identifies the additional prerequisites
@@ -497,7 +502,7 @@ task is retried as a new attempt that supersedes the old one, which stays in
 the history. Resume exits 75 while the run's coordinator, or a process of
 one of its attempts, is still alive (its lease is held, or its process group
 still exists; `--assume-ended` overrides the group check when that id now
-belongs to an unrelated process), and when the worktree's source, the
+belongs to an unrelated process). It exits 2 when the worktree’s source, the
 contract, its lock or the runtime is not what the run recorded: its receipt
 would then claim a tree that did not produce it. Each coordinator that takes
 a run over opens a new generation, and every record carries its generation,
