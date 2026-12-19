@@ -1477,6 +1477,52 @@ fn a_failed_write_is_never_acknowledged() {
     nothing_unknown_passed(&f, &status);
 }
 
+/// Only the omitted task names Cargo. Both coordinator paths must still
+/// reconstruct the full runtime, but never execute that task or claim proof.
+#[test]
+fn detached_and_resumed_selections_keep_the_full_runtime() {
+    for detach in [true, false] {
+        if !detach && hooks_missing() {
+            continue;
+        }
+        let f = Fixture::new("selected-runtime", "one\n", one_task);
+        fs::write(f.repo.join("Cargo.toml"), "[workspace]\n").unwrap();
+        fs::write(
+            f.repo.join("sykli.json"),
+            json!({
+                "schema": "sykli-contract.v1",
+                "tasks": [
+                    {"name":"probe","run":"rustc -vV","inputs":["file.txt"]},
+                    {"name":"omitted","run":"cargo --version; exit 1","inputs":["Cargo.toml"]}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(f.output(&["lock", "sykli.json"]).status.success());
+        f.commit("selected graph");
+        let mut args = vec!["run", "sykli.json", "--changed", "file.txt", "--json"];
+        if detach {
+            args.push("--detach");
+            let out = f.output(&args);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+        } else {
+            f.kill_at(&args, "after-record");
+            let out = f.resume(&f.run_id());
+            assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+        }
+        let run = f.run_id();
+        wait_until(|| f.status(&run)["state"] == "completed");
+        let status = f.status(&run);
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(status["receipt"]["path"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(receipt["selected"], json!(["probe"]));
+        assert_eq!(receipt["outcome"], "partial");
+        assert_eq!(f.commit_status("HEAD")["verdict"], "partial");
+    }
+}
+
 /// `run --detach` answers once the run is durable, and the run outlives the
 /// command that started it.
 #[test]
