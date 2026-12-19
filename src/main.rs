@@ -4930,7 +4930,14 @@ fn run(
             outcome: Outcome::Passed,
             run: None,
         };
-        conclude(contract, receipt, None, &cache, progress)
+        conclude(
+            contract,
+            receipt,
+            None,
+            &cache,
+            progress,
+            occurrence::operation().as_deref(),
+        )
     }
 }
 
@@ -4995,7 +5002,14 @@ fn coordinate(
         outcome: Outcome::Passed,
         run: Some(coordinator.id().into()),
     };
-    conclude(contract, receipt, Some(coordinator), cache, progress)
+    conclude(
+        contract,
+        receipt,
+        Some(coordinator),
+        cache,
+        progress,
+        request.operation.as_deref(),
+    )
 }
 
 /// Write the receipt (its outcome follows from its tasks), record the run
@@ -5007,6 +5021,7 @@ fn conclude(
     coordinator: Option<&runs::Coordinator>,
     cache: &LocalCache,
     progress: Progress,
+    operation: Option<&str>,
 ) -> Result<Ran, String> {
     let tasks = &receipt.tasks;
     receipt.outcome = if tasks.iter().any(|task| task.outcome == Outcome::Errored) {
@@ -5030,24 +5045,23 @@ fn conclude(
     }
     let (path, digest, bytes) = write_receipt(&receipt)?;
     checkpoint("after-receipt")?;
+    if let Some(coordinator) = coordinator {
+        coordinator.conclude(&path, &digest, &bytes, receipt.outcome)?;
+    }
     // The occurrence in the shared location: under the common git dir, which
     // is never part of the worktree, so no receipt tree or hook sees it.
     let occurrence = occurrence::check_finished(
         &digest,
         receipt.outcome,
         receipt.subject.head_commit.as_deref(),
+        receipt.run.as_deref(),
+        operation,
     );
-    let occurrences = crate::repo::repository()
-        .and_then(|repository| absolute(&repository.common_dir))
-        .map(|common| common.join("false/occurrences"))
-        .unwrap_or_else(|_| Path::new(&receipt.subject.repository).join(".git/false/occurrences"));
-    if let Err(error) = occurrence
-        .and_then(|occurrence| false_protocol::occurrence::save(&occurrences, &occurrence))
-    {
+    if let Err(error) = occurrence.and_then(|event| {
+        let repository = crate::repo::repository()?;
+        occurrence::store::save(&repository.common_dir, &event)
+    }) {
         eprintln!("occurrence write failed: {error}");
-    }
-    if let Some(coordinator) = coordinator {
-        coordinator.conclude(&path, &digest, &bytes, receipt.outcome)?;
     }
     let receipt_name = path.file_name().unwrap().to_string_lossy();
     for (task, record) in contract.tasks.iter().zip(&receipt.tasks) {

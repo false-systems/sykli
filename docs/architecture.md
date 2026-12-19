@@ -202,6 +202,14 @@ receipt.
 `conclude` keeps the receipt as `rcpt_<digest>.json` in the run's directory
 (`publish`, named by digest so a fenced coordinator cannot replace it)
 before it records `concluded`; `status --run` reports it as `receipt.kept`.
+Only after that record succeeds does Sykli emit a local `check.finished`
+under the common Git directory's `false/occurrences/` (200 events shared
+across producers). A write failure warns without changing the receipt.
+The receipt digest identifies the event; its run ID and checked commit
+are data. When Toimija supplies a matching worktree, session and start ID,
+the request keeps the operation key through detachment or resume. The
+event names that start as its cause. Standalone checks have no parent.
+Neither events nor their links count as proof.
 `status --run` is a pure view of the journal and leases; `resume --run`
 re-checks worktree, contract, lock, runtime and subject before taking over;
 `run --detach` hands the lease to a `setsid` coordinator

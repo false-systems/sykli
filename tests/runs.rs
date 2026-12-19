@@ -108,6 +108,7 @@ impl Fixture {
             .args(args)
             .current_dir(&self.repo)
             .env("SYKLI_TEST_PAUSE_DIR", &self.base)
+            .env_remove("TOIMIJA_WORK_STARTED_ID")
             .env_remove("SYKLI_TEST_PAUSE_AT")
             .env_remove("SYKLI_TEST_FAIL_AT")
             .stdin(Stdio::null());
@@ -369,8 +370,7 @@ fn records_in(dir: &Path) -> usize {
         .count()
 }
 
-/// A concluded run emits exactly one `check.finished` occurrence, beside its
-/// receipt, whose id is the receipt digest and whose causation is the commit.
+/// A checked commit is data, never the ID of a causing event.
 #[test]
 fn a_concluded_run_emits_one_occurrence_beside_its_receipt() {
     let fixture = Fixture::new("occurrence", "hello\n", |_| {
@@ -387,10 +387,46 @@ fn a_concluded_run_emits_one_occurrence_beside_its_receipt() {
     assert_eq!(occurrence["schema_id"], "sdlc.check.finished");
     assert_eq!(occurrence["schema_version"], "1");
     assert_eq!(occurrence["enrichment_state"], "raw");
+    assert!(occurrence["causation_id"].is_null());
     assert_eq!(
-        occurrence["causation_id"],
+        occurrence["data"]["commit"],
         fixture.git(&["rev-parse", "HEAD"])
     );
+    assert_eq!(occurrence["data"]["run"], fixture.run_id());
+}
+
+#[test]
+fn a_check_keeps_its_original_start_across_a_failed_conclusion_and_resume() {
+    if hooks_missing() {
+        return;
+    }
+    let f = Fixture::new("linked", "hello\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    let out = f
+        .sykli(&["run", "sykli.json", "--json"])
+        .env("TOIMIJA_SESSION", "100-42")
+        .env("TOIMIJA_WORK_STARTED_ID", "work-100-42")
+        .env("TOIMIJA_REPO_ROOT", &f.repo)
+        .env("SYKLI_TEST_FAIL_AT", "before-concluded")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert_eq!(f.receipts().len(), 1);
+    assert!(!f.repo.join(".git/false/occurrences").exists());
+    let run = f.run_id();
+    let resumed = f
+        .sykli(&["resume", "--run", &run, "--json"])
+        .env("TOIMIJA_SESSION", "101-43")
+        .env("TOIMIJA_WORK_STARTED_ID", "work-101-43")
+        .env("TOIMIJA_REPO_ROOT", &f.repo)
+        .output()
+        .unwrap();
+    assert!(resumed.status.success(), "{}", text(&resumed.stderr));
+    let (_, event) = f.occurrence();
+    assert_eq!(event["correlation_keys"], json!(["100-42"]));
+    assert_eq!(event["causation_id"], "work-100-42");
+    assert_eq!(event["data"]["run"], run);
 }
 
 /// A failed run still emits the occurrence — as failure, warning severity.
