@@ -120,6 +120,9 @@ pub(crate) struct Request {
     /// The directory declared paths resolve from.
     pub(crate) workdir: String,
     pub(crate) common_dir: String,
+    /// Optional local trace context. It never grants proof or changes a task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) operation: Option<String>,
     pub(crate) subject: SubjectRecord,
     pub(crate) tasks: Vec<String>,
     pub(crate) runtime: String,
@@ -156,6 +159,7 @@ impl Request {
                 .to_string_lossy()
                 .into(),
             subject: subject.into(),
+            operation: crate::occurrence::operation(),
             tasks,
             runtime,
             started_at_ms,
@@ -1339,6 +1343,7 @@ impl Coordinator {
             return Err("the receipt to keep is not the one written".into());
         }
         publish(&kept_receipt(&self.directory, digest), bytes)?;
+        crate::checkpoint("before-concluded")?;
         self.append(Fact::Concluded {
             generation: self.generation(),
             receipt: receipt.to_string_lossy().into(),
@@ -2120,6 +2125,7 @@ mod tests {
             lock_digest: None,
             workdir: "/r".into(),
             common_dir: "/r/.git".into(),
+            operation: None,
             subject: SubjectRecord {
                 repository: "/r".into(),
                 tree_oid: "a".repeat(40),

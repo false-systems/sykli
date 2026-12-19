@@ -435,6 +435,24 @@ fn setting(key: &str, xdg: &str, default: &str, tail: &str) -> Result<PathBuf> {
     Ok(home.join(tail))
 }
 
+// Both tend modes address clones by path. Git location variables inherited
+// from a hook must not redirect a read, fetch or event into another clone.
+fn check_environment() -> Result<()> {
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ] {
+        if env::var_os(key).is_some() {
+            return Err(format!("unset {key} before checking other clones"));
+        }
+    }
+    Ok(())
+}
+
 fn pass(mut repositories: Vec<PathBuf>, mut left: usize, drafts: bool) -> Result<u8> {
     if repositories.is_empty() {
         let path = setting(
@@ -463,18 +481,7 @@ fn pass(mut repositories: Vec<PathBuf>, mut left: usize, drafts: bool) -> Result
             return Err("no repositories listed".into());
         }
     }
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    ] {
-        if env::var_os(key).is_some() {
-            return Err(format!("unset {key} before checking other clones"));
-        }
-    }
+    check_environment()?;
     let state = setting(
         "TEND_STATE_DIR",
         "XDG_STATE_HOME",
@@ -534,6 +541,125 @@ fn pass(mut repositories: Vec<PathBuf>, mut left: usize, drafts: bool) -> Result
     save(&state.join("report"), report.as_bytes())?;
     print!("{report}");
     Ok(if partial { 4 } else { 0 })
+}
+
+/// Explicit observation only. Do not select candidates, start agents, push,
+/// or use whichever repository gh might otherwise infer from the directory.
+pub(super) fn observe(repositories: &[PathBuf], number: u64) -> ExitCode {
+    let [root] = repositories else {
+        eprintln!("sykli tend --merged needs one local GitHub clone");
+        return ExitCode::from(2);
+    };
+    match observe_merge(root, number) {
+        Ok(commit) => {
+            println!("sykli tend: confirmed PR #{number} merged at {commit}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("sykli tend: incomplete evidence for PR #{number}: {why}");
+            ExitCode::from(4)
+        }
+    }
+}
+
+fn github_origin(url: &str) -> Option<(&str, &str)> {
+    let path = [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find_map(|prefix| url.strip_prefix(prefix))?
+    .trim_end_matches('/');
+    let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
+    [owner, name]
+        .iter()
+        .all(|s| {
+            !s.is_empty()
+                && *s != "."
+                && *s != ".."
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        })
+        .then_some((owner, name))
+}
+
+/// One GitHub response binds the merged result and target branch tip to
+/// the same PR and repository. No user-controlled query or shell fragments.
+fn observe_merge(root: &Path, number: u64) -> Result<String> {
+    check_environment()?;
+    let url = git(root, &["config", "--get", "remote.origin.url"])?;
+    let (owner, name) = github_origin(&url).ok_or("origin is not a supported GitHub URL")?;
+    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){number merged mergeCommit{oid} baseRefName baseRef{name target{oid}}}}}";
+    let raw = output(Command::new("gh").current_dir(root).args([
+        "api",
+        "--hostname",
+        "github.com",
+        "graphql",
+        "-f",
+        &format!("query={query}"),
+        "-f",
+        &format!("owner={owner}"),
+        "-f",
+        &format!("name={name}"),
+        "-F",
+        &format!("number={number}"),
+    ]))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|_| "invalid GitHub response")?;
+    let repo = &value["data"]["repository"];
+    let full_name = format!("{owner}/{name}");
+    let pr = &repo["pullRequest"];
+    if value.get("errors").is_some()
+        || !repo["nameWithOwner"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&full_name))
+        || pr["number"] != number
+        || pr["merged"] != true
+    {
+        return Err("GitHub did not confirm this PR was merged".into());
+    }
+    let target = &pr["baseRef"];
+    let branch = pr["baseRefName"]
+        .as_str()
+        .filter(|s| repo::branch_name(s) && target["name"] == *s)
+        .ok_or("missing or inconsistent GitHub target branch")?;
+    fn oid(value: &serde_json::Value) -> Result<&str> {
+        value
+            .as_str()
+            .filter(|s| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| "missing or invalid GitHub commit".into())
+    }
+    let commit = oid(&pr["mergeCommit"]["oid"])?;
+    let tip = oid(&target["target"]["oid"])?;
+    // Fetch the precise observed tip without moving tracking branches,
+    // changing FETCH_HEAD, or relying on a stale origin/<branch>.
+    git(
+        root,
+        &[
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--refmap=",
+            "origin",
+            tip,
+        ],
+    )?;
+    git(
+        root,
+        &[
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            commit,
+            tip,
+        ],
+    )
+    .map_err(|_| "the merge commit could not be confirmed in the target history")?;
+    crate::occurrence::land_merged(root, &full_name, number, branch, commit)?;
+    Ok(commit.to_owned())
 }
 
 pub(super) fn run(repositories: Vec<PathBuf>, max: Option<usize>, drafts: bool) -> ExitCode {

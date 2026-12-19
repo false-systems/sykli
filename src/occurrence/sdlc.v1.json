@@ -1,0 +1,32 @@
+{
+  "namespace": "sdlc.v1",
+  "events": {
+    "toimija": ["work.started"],
+    "sykli": ["check.finished", "review.verdict", "land.merged"],
+    "vessa": ["session.traced"],
+    "ohjaa": ["knowledge.proposed", "knowledge.accepted"]
+  },
+  "rows": [
+    ["work", "bound_to", "knowledge", "toimija"],
+    ["check", "verifies", "work", "sykli"],
+    ["check", "supports", "land", "sykli"],
+    ["land", "requires", "check", "sykli"],
+    ["check", "invalidates", "check", "sykli"],
+    ["land", "sealed_by", "check", "sykli"],
+    ["trace", "caused_by", "check", "vessa"],
+    ["trace", "supports", "work", "vessa"],
+    ["knowledge", "supports", "work", "ohjaa"],
+    ["knowledge", "invalidates", "knowledge", "ohjaa"]
+  ],
+  "deny": [
+    ["work", "verifies", "check", "sykli"],
+    ["knowledge", "bound_to", "work", "toimija"],
+    ["check", "caused_by", "trace", "vessa"],
+    ["work", "supports", "knowledge", "ohjaa"],
+    ["trace", "supports", "work", "sykli"],
+    ["check", "invalidates", "check", "ohjaa"],
+    ["knowledge", "invalidates", "knowledge", "sykli"],
+    ["work", "approves", "land", "toimija"],
+    ["check", "verifies", "work", "unknown"]
+  ]
+}

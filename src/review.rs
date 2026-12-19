@@ -921,6 +921,9 @@ pub(crate) fn review(
         follows: earlier.map(|(_, record)| record.head),
     };
     write_record(root, &record)?;
+    if let Err(error) = crate::occurrence::review_verdict(root, &record) {
+        eprintln!("sykli: review recorded; occurrence write failed: {error}");
+    }
     Ok(Some(record))
 }
 
@@ -2545,6 +2548,19 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(again, record);
         assert_eq!(calls.get(), 1);
+
+        let events: Vec<_> = fs::read_dir(root.join(".git/false/occurrences"))
+            .unwrap()
+            .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(events.len(), 1, "kept reviews are not new verdicts");
+        let event: serde_json::Value = serde_json::from_slice(&events[0]).unwrap();
+        assert_eq!(event["type"], "review.verdict");
+        assert_eq!(event["data"]["verdict"], "blocking");
+        assert_eq!(event["data"]["commit"], record.head);
+        assert_eq!(event["data"]["tree"], record.tree);
+        assert_eq!(event["data"]["base"], record.base);
+        assert!(!String::from_utf8_lossy(&events[0]).contains("wrong."));
 
         let overruled = overrule(&root, BASE, "known and accepted").unwrap();
         assert_eq!(exit_code(&overruled), 0);

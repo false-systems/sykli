@@ -24,6 +24,7 @@ mod init;
 #[cfg(unix)]
 mod journal;
 mod land;
+mod occurrence;
 mod repo;
 #[cfg(unix)]
 mod review;
@@ -146,6 +147,9 @@ enum Command {
         /// Include draft PRs
         #[arg(long)]
         drafts: bool,
+        /// Observe one already merged GitHub PR in one named clone; never review or merge it
+        #[arg(long, value_name="PR", conflicts_with_all=["max","drafts"], value_parser=clap::value_parser!(u64).range(1..))]
+        merged: Option<u64>,
     },
     /// Preview reclaimable managed build caches; --apply removes eligible caches (Linux and macOS)
     #[cfg(unix)]
@@ -2531,7 +2535,11 @@ fn main() -> ExitCode {
             repositories,
             max,
             drafts,
-        } => tend::run(repositories, max, drafts),
+            merged,
+        } => match merged {
+            Some(number) => tend::observe(&repositories, number),
+            None => tend::run(repositories, max, drafts),
+        },
         #[cfg(unix)]
         Command::Review {
             remote,
@@ -4929,7 +4937,14 @@ fn run(
             outcome: Outcome::Passed,
             run: None,
         };
-        conclude(contract, receipt, None, &cache, progress)
+        conclude(
+            contract,
+            receipt,
+            None,
+            &cache,
+            progress,
+            occurrence::operation().as_deref(),
+        )
     }
 }
 
@@ -4994,7 +5009,14 @@ fn coordinate(
         outcome: Outcome::Passed,
         run: Some(coordinator.id().into()),
     };
-    conclude(contract, receipt, Some(coordinator), cache, progress)
+    conclude(
+        contract,
+        receipt,
+        Some(coordinator),
+        cache,
+        progress,
+        request.operation.as_deref(),
+    )
 }
 
 /// Write the receipt (its outcome follows from its tasks), record the run
@@ -5006,6 +5028,7 @@ fn conclude(
     coordinator: Option<&runs::Coordinator>,
     cache: &LocalCache,
     progress: Progress,
+    operation: Option<&str>,
 ) -> Result<Ran, String> {
     let tasks = &receipt.tasks;
     receipt.outcome = if tasks.iter().any(|task| task.outcome == Outcome::Errored) {
@@ -5031,6 +5054,24 @@ fn conclude(
     checkpoint("after-receipt")?;
     if let Some(coordinator) = coordinator {
         coordinator.conclude(&path, &digest, &bytes, receipt.outcome)?;
+    }
+    // The occurrence in the shared location: under the common git dir, which
+    // is never part of the worktree, so no receipt tree or hook sees it.
+    let occurrence = occurrence::check_finished(
+        &digest,
+        receipt.outcome,
+        receipt.subject.head_commit.as_deref(),
+        &receipt.subject.tree_oid,
+        receipt.subject.dirty,
+        receipt.run.as_deref(),
+        operation,
+    );
+    // No repository, no shared store: a run outside one records nothing,
+    // silently, like a launch outside a repository.
+    if let Ok(repository) = crate::repo::repository() {
+        if let Err(error) = occurrence::store::save(&repository.common_dir, &occurrence) {
+            eprintln!("occurrence write failed: {error}");
+        }
     }
     let receipt_name = path.file_name().unwrap().to_string_lossy();
     for (task, record) in contract.tasks.iter().zip(&receipt.tasks) {

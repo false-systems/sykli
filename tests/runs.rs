@@ -108,6 +108,7 @@ impl Fixture {
             .args(args)
             .current_dir(&self.repo)
             .env("SYKLI_TEST_PAUSE_DIR", &self.base)
+            .env_remove("TOIMIJA_WORK_STARTED_ID")
             .env_remove("SYKLI_TEST_PAUSE_AT")
             .env_remove("SYKLI_TEST_FAIL_AT")
             .stdin(Stdio::null());
@@ -273,6 +274,32 @@ impl Fixture {
             .collect()
     }
 
+    /// The one receipt's digest and the occurrence emitted beside it.
+    fn occurrence(&self) -> (String, Value) {
+        let receipts = self.receipts();
+        assert_eq!(receipts.len(), 1, "{receipts:?}");
+        let name = receipts[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let digest = name
+            .strip_prefix("rcpt_")
+            .unwrap()
+            .strip_suffix(".json")
+            .unwrap()
+            .to_owned();
+        let path = self
+            .repo
+            .join(".git/false/occurrences")
+            .join(format!("{digest}.json"));
+        let occurrence: Value = serde_json::from_slice(
+            &fs::read(&path).unwrap_or_else(|error| panic!("{path:?}: {error}")),
+        )
+        .unwrap();
+        (digest, occurrence)
+    }
+
     fn resume(&self, run: &str) -> Output {
         self.output(&["resume", "--run", run, "--json"])
     }
@@ -341,6 +368,136 @@ fn records_in(dir: &Path) -> usize {
         .map(|entry| entry.unwrap().file_name())
         .filter(|name| !name.to_string_lossy().starts_with('.'))
         .count()
+}
+
+/// A checked commit is data, never the ID of a causing event.
+#[test]
+fn a_concluded_run_emits_one_occurrence_beside_its_receipt() {
+    let fixture = Fixture::new("occurrence", "hello\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    let out = fixture.output(&["run", "sykli.json", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let (digest, occurrence) = fixture.occurrence();
+    assert_eq!(occurrence["id"], digest);
+    assert_eq!(occurrence["source"], "sykli");
+    assert_eq!(occurrence["type"], "check.finished");
+    assert_eq!(occurrence["severity"], "info");
+    assert_eq!(occurrence["outcome"], "success");
+    assert_eq!(occurrence["schema_id"], "sdlc.check.finished");
+    assert_eq!(occurrence["schema_version"], "1");
+    assert_eq!(occurrence["enrichment_state"], "raw");
+    assert!(occurrence["causation_id"].is_null());
+    assert_eq!(
+        occurrence["data"]["commit"],
+        fixture.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(occurrence["data"]["run"], fixture.run_id());
+}
+
+#[test]
+fn retention_evicts_the_oldest_raw_event_only() {
+    let f = Fixture::new("retention", "original\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    let dir = f.repo.join(".git/false/occurrences");
+    fs::create_dir_all(&dir).unwrap();
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    for i in 0..201 {
+        let (source, kind) = if i % 2 == 0 {
+            ("vessa", "session.traced")
+        } else {
+            ("toimija", "work.started")
+        };
+        let event = json!({
+            "id": i.to_string(), "source": source, "type": kind, "severity": "info",
+            "timestamp": "2026-01-01T00:00:00Z", "schema_id": format!("sdlc.{kind}"),
+            "schema_version": "1", "data": {}, "enrichment_state": if i == 200 { "entity_resolved" } else { "raw" }
+        });
+        let path = dir.join(format!("{i}.json"));
+        fs::write(&path, event.to_string()).unwrap();
+        if i == 0 || i == 200 {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+    for (name, data) in [("notes.json", "{}"), ("broken.json", "{")] {
+        fs::write(dir.join(name), data).unwrap();
+    }
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let (_, check) = f.occurrence();
+    assert_eq!(check["type"], "check.finished");
+    assert!(!dir.join("0.json").exists());
+    assert!(dir.join("200.json").is_file());
+    assert_eq!(fs::read_to_string(dir.join("notes.json")).unwrap(), "{}");
+    assert_eq!(fs::read_to_string(dir.join("broken.json")).unwrap(), "{");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 203);
+}
+
+#[test]
+fn a_dirty_run_names_the_tested_tree_not_the_untested_commit() {
+    let f = Fixture::new("dirty-event", "original\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    fs::write(f.repo.join("file.txt"), "changed\n").unwrap();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (_, event) = f.occurrence();
+    assert!(event["data"]["commit"].is_null(), "{event}");
+    assert_eq!(event["data"]["tree"], receipt["subject"]["tree_oid"]);
+    assert_eq!(event["data"]["dirty"], true);
+}
+
+#[test]
+fn a_check_keeps_its_original_start_across_a_failed_conclusion_and_resume() {
+    if hooks_missing() {
+        return;
+    }
+    let f = Fixture::new("linked", "hello\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    let out = f
+        .sykli(&["run", "sykli.json", "--json"])
+        .env("TOIMIJA_SESSION", "100-42")
+        .env("TOIMIJA_WORK_STARTED_ID", "work-100-42")
+        .env("TOIMIJA_REPO_ROOT", &f.repo)
+        .env("SYKLI_TEST_FAIL_AT", "before-concluded")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert_eq!(f.receipts().len(), 1);
+    assert!(!f.repo.join(".git/false/occurrences").exists());
+    let run = f.run_id();
+    let resumed = f
+        .sykli(&["resume", "--run", &run, "--json"])
+        .env("TOIMIJA_SESSION", "101-43")
+        .env("TOIMIJA_WORK_STARTED_ID", "work-101-43")
+        .env("TOIMIJA_REPO_ROOT", &f.repo)
+        .output()
+        .unwrap();
+    assert!(resumed.status.success(), "{}", text(&resumed.stderr));
+    let (_, event) = f.occurrence();
+    assert_eq!(event["correlation_keys"], json!(["100-42"]));
+    assert_eq!(event["causation_id"], "work-100-42");
+    assert_eq!(event["data"]["run"], run);
+}
+
+/// A failed run still emits the occurrence — as failure, warning severity.
+#[test]
+fn a_failed_run_emits_a_failed_occurrence() {
+    let fixture = Fixture::new("occurrence-failed", "hello\n", |_| {
+        vec![("fail".into(), "false".into(), vec![])]
+    });
+    let _ = fixture.output(&["run", "sykli.json", "--json"]);
+    let (_, occurrence) = fixture.occurrence();
+    assert_eq!(occurrence["severity"], "warning");
+    assert_eq!(occurrence["outcome"], "failure");
 }
 
 #[test]

@@ -1419,6 +1419,20 @@ Where each branch stands is in [`sykli status`](#what-is-cooking).
 
 ## Check open pull requests
 
+On Linux and macOS, `sykli tend --merged 42 .` is a separate, explicit
+observation of PR #42 in the named clone. It uses that clone's github.com
+origin, not the current gh default. It asks GitHub for the merged result
+and current target tip together, fetches that exact tip and checks the
+result is in its history. It runs no PR code and never pushes, approves
+or merges. It does not update the checkout, tracking branches or FETCH_HEAD.
+It requires one clone and cannot be combined with `--max` or `--drafts`.
+
+A confirmed result writes a local `land.merged` event (exit 0). Repeating
+the observation keeps the same event. Unmerged or unconfirmed PRs, an
+unavailable remote, or unreadable or unwritable evidence are incomplete
+(exit 4); incorrect usage exits 2. A local push never records a landing.
+Ordinary `tend` still checks only open PRs.
+
 ```sh
 sykli tend --max 0 .           # fetch and list only
 sykli tend --max 1 . ../other  # start at most one check across both clones
