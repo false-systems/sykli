@@ -164,6 +164,9 @@ code. Use `sykli tend .` to check and review up to two PRs in separate
 worktrees. Only name clones whose same-repository PRs you trust to run
 locally. [One pass](docs/reference.md#check-open-pull-requests) fetches
 from origin and asks GitHub what is open; it never pushes or lands a PR.
+To record a confirmed merge instead, use `sykli tend --merged 42 .`.
+It verifies the merged result against the target's history without
+reviewing or merging anything.
 
 ## How it fits
 

@@ -83,12 +83,8 @@ impl<D> Occurrence<D> {
             && rfc3339(&self.timestamp).is_some()
             && self.schema_id == format!("sdlc.{}", self.occurrence_type)
             && self.schema_version == "1"
-            && matches!(
-                (self.source.as_str(), self.occurrence_type.as_str()),
-                ("toimija", "work.started")
-                    | ("sykli", "check.finished")
-                    | ("vessa", "session.traced")
-            )
+            && self.source != "ohjaa"
+            && super::sdlc::recognizes(&self.source, &self.occurrence_type)
     }
 }
 
@@ -184,5 +180,73 @@ pub(super) fn rfc3339(text: &str) -> Option<()> {
         0..=59 => Some(()),
         60 if (day == last && utc_minute == 1439) || (day == 1 && utc_minute == -1) => Some(()),
         _ => None,
+    }
+}
+
+// Product and Relation from semantic.rs, with string errors.
+
+/// A predicate name, not a declaration of its meaning or allowed endpoints.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Relation {
+    pub namespace: String,
+    pub name: String,
+}
+
+impl Relation {
+    pub fn new(namespace: impl Into<String>, name: impl Into<String>) -> Result<Self, String> {
+        let relation = Self {
+            namespace: namespace.into(),
+            name: name.into(),
+        };
+        relation.validate()?;
+        Ok(relation)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        validate_name(&self.namespace)?;
+        validate_name(&self.name)
+    }
+}
+fn validate_name(value: &str) -> Result<(), String> {
+    if !value.split('.').all(|part| {
+        let mut bytes = part.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }) {
+        return Err(String::from("invalid namespace, kind or relation name"));
+    }
+    Ok(())
+}
+/// A product's own name, as it self-declares. The protocol defines the *shape*
+/// of a fact — not which products exist or what each may assert. A product
+/// names itself, and its authority grammar lives in its own repository.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Product(String);
+
+impl TryFrom<String> for Product {
+    type Error = String;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        Self::new(id)
+    }
+}
+
+impl Product {
+    pub fn new(id: impl Into<String>) -> Result<Self, String> {
+        let id = id.into();
+        if id.trim().is_empty()
+            || id.contains(char::is_control)
+            || id.contains(['\u{2028}', '\u{2029}'])
+        {
+            return Err(String::from(
+                "product name must be nonempty and fit one line",
+            ));
+        }
+        Ok(Self(id))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }

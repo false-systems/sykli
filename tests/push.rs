@@ -1026,6 +1026,61 @@ fn a_receipt_for_another_branch_that_cannot_be_shared_only_warns() {
 }
 
 #[test]
+fn merged_observation_needs_github_and_the_actual_target_history() {
+    let world = World::new("observed-merge", "ok two\n");
+    let gh = world.bin.join("gh");
+    fs::write(&gh, "#!/bin/sh\nprintf '%s' \"$ANSWER\"\n").unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    // The test transport can only fetch from this local bare origin.
+    let url = "https://github.com/acme/widget.git";
+    let remote = world.dir.join("origin.git");
+    git(&world.work, &["remote", "set-url", "origin", url]);
+    git(
+        &world.work,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", remote.display()),
+            url,
+        ],
+    );
+    let tip = git(&world.work, &["rev-parse", "origin/main"]);
+    let observed = |merged: bool, result: &str, target: &str| {
+        let response = serde_json::json!({"data":{"repository":{
+            "nameWithOwner":"acme/widget","pullRequest":{
+                "number":7,"merged":merged,"mergeCommit":{"oid":result},
+                "baseRefName":"main","baseRef":{"name":"main","target":{"oid":target}}
+            }
+        }}})
+        .to_string();
+        world.sykli(
+            &["tend", "--merged", "7", "."],
+            &[("GIT_ALLOW_PROTOCOL", "file"), ("ANSWER", &response)],
+        )
+    };
+    let dir = world.work.join(".git/false/occurrences");
+    exit(&observed(false, &tip, &tip), 4);
+    exit(&observed(true, &world.head(), &tip), 4);
+    exit(&observed(true, &tip, &"f".repeat(40)), 4);
+    assert!(!dir.exists());
+    exit(&observed(true, &tip, &tip), 0);
+    exit(&observed(true, &tip, &tip), 0);
+    let paths: Vec<_> = fs::read_dir(dir).unwrap().collect();
+    assert_eq!(
+        paths.len(),
+        1,
+        "a second observation is not another landing"
+    );
+    let bytes = fs::read(paths[0].as_ref().unwrap().path()).unwrap();
+    let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(event["type"], "land.merged");
+    assert_eq!(event["data"]["commit"], tip);
+    assert_eq!(event["data"]["pr"], 7);
+    assert_eq!(event["data"]["target"], "main");
+    assert_eq!(world.reviews(), 0);
+    world.done();
+}
+
+#[test]
 fn tend_checks_an_isolated_branch_once_and_defers_busy_or_unverified_work() {
     let world = World::new("tend", "ok two\n");
     let state = world.dir.join("state");

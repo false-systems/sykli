@@ -374,6 +374,17 @@ defers a check. Separately, an opted-in pre-push hook may ask Toimija
 for local reminders only after the gate accepts; the answer has no vote.
 Neither integration adds a build dependency.
 
+**Local Leon transitions (Sykli #139).** A new review note emits
+`review.verdict` after the note is saved, including blocking verdicts
+but not findings, identity or program paths. Reuse and a personal
+overrule are not new reviews. A write failure warns without changing
+the review result. For the maintainer observing an already merged
+GitHub PR, `tend --merged PR CLONE` uses the explicit tend network
+boundary only to read the PR and fetch its observed target tip. Only a
+confirmed result in that history emits `land.merged`, never the hook's
+local permission to push. Neither event starts an agent or creates
+authority to land; both use the same local event store as checks.
+
 **The landing workflow (`land`, `sykli approve`), by the owner's decision of 2026-12-02.** Named user: the owner's repositories that land through this hook, sykli first, whose rule was prose in their agent instructions: routine changes land on proof and a review, while agent instructions, security and what other tools read wait for the owner's word. The contract declares it (`land.review`, `land.person`), the hook enforces it, and `status` and `plan --land` show it. Condition for the growth: it is optional and additive to `sykli-contract.v1`, and a contract without `land` is judged, written and costs exactly as before; it adds no network beyond the hook's own note push; a push can never relax it on its own say (a change to what `land` means always waits for a person, and the stricter of the tip's and the push's review rule applies); and an approval is a record with the same limits as an overrule, never a replacement for the proof or a review the contract asks for. The `sykli land` command stays removed. It goes if no contract declares `land` any longer.
 
 **Receipts for other branches (`pre-push --share`), by the owner's decision of 2026-12-02.** Named user: Habitat's CI, which verifies the receipt note on a pull request's head (`verify --commit`) instead of running its graph again, and runs every task nightly on the default branch. Condition for the growth: it is opt-in per clone; it adds nothing to the contract or receipt schemas and no network beyond the push's own remote while the push runs; it never refuses a push and never shares a review; and the gated path's verdicts and evidence are as without it. It goes if no repository's CI reads shared receipts any longer. Pull-request evidence beyond this (statuses, comments, a service that collects receipts) stays removed.

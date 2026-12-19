@@ -27,6 +27,9 @@ pub(crate) fn directory(common: &Path, create: bool) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn save(common: &Path, event: &Occurrence) -> Result<(), String> {
+    if !super::sdlc::writer(&event.source, &event.occurrence_type) {
+        return Err("unrecognized local event producer or type".into());
+    }
     publish(common, event).map_err(|error| error.to_string())
 }
 
@@ -48,8 +51,40 @@ fn publish(common: &Path, event: &Occurrence) -> io::Result<()> {
         fs::hard_link(&temp, &path)
     });
     fs::remove_file(temp)?;
-    result?;
+    // Re-observing a confirmed landing does not replace the first observation.
+    // A symlink, invalid record or different payload is still a conflict.
+    if let Err(e) = result {
+        if e.kind() != io::ErrorKind::AlreadyExists
+            || event.occurrence_type != "land.merged"
+            || !same_landing(&path, event)
+        {
+            return Err(e);
+        }
+    }
     prune(&dir)
+}
+
+fn same_landing(path: &Path, event: &Occurrence) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > 65536 {
+        return false;
+    }
+    let Some(old) = fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Occurrence>(&b).ok())
+    else {
+        return false;
+    };
+    old.valid()
+        && old.id == event.id
+        && old.occurrence_type == event.occurrence_type
+        && old.data == event.data
+        && old.correlation_keys == event.correlation_keys
+        && old.causation_id.is_none()
+        && old.outcome == event.outcome
+        && old.severity == event.severity
 }
 
 fn prune(dir: &Path) -> io::Result<()> {

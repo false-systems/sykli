@@ -147,6 +147,9 @@ enum Command {
         /// Include draft PRs
         #[arg(long)]
         drafts: bool,
+        /// Observe one already merged GitHub PR in one named clone; never review or merge it
+        #[arg(long, value_name="PR", conflicts_with_all=["max","drafts"], value_parser=clap::value_parser!(u64).range(1..))]
+        merged: Option<u64>,
     },
     /// Preview reclaimable managed build caches; --apply removes eligible caches (Linux and macOS)
     #[cfg(unix)]
@@ -2532,7 +2535,11 @@ fn main() -> ExitCode {
             repositories,
             max,
             drafts,
-        } => tend::run(repositories, max, drafts),
+            merged,
+        } => match merged {
+            Some(number) => tend::observe(&repositories, number),
+            None => tend::run(repositories, max, drafts),
+        },
         #[cfg(unix)]
         Command::Review {
             remote,
