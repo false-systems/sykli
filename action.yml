@@ -12,7 +12,7 @@ inputs:
     default: sykli.json
   version:
     description: >-
-      Release tag to install (vX.Y.Z), or 'source' to build the checkout with cargo.
+      Release tag to install (vX.Y.Z), or 'source' to build the pinned Action source with cargo.
       Defaults to the ref this Action was called with, so `uses: org/sykli@v0.1.0`
       installs v0.1.0.
     default: ""

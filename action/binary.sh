@@ -1,7 +1,7 @@
 #!/bin/sh
 # Resolve the sykli binary this run will use, and prove it runs. Either a
-# checked release tarball (the normal path) or a build of the caller's own
-# checkout (how sykli dogfoods this Action before a release exists).
+# checked release tarball (the normal path) or a build of the Action's own
+# source, never the calling repository's manifest.
 set -eu
 
 version=${SYKLI_VERSION:-}
