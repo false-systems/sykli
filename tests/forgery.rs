@@ -257,7 +257,7 @@ fn a_passing_receipt_rebound_to_a_failing_commit_does_not_verify() {
     );
     assert!(refusal(&out).contains("inputs"), "{}", refusal(&out));
     let out = scratch.push(&forged, &c3);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     // The hook keeps nothing as evidence for a push it refuses.
     assert!(
         !scratch.repo.join(".git/sykli/receipts").exists(),
@@ -432,7 +432,7 @@ fn an_older_receipt_verifies_only_where_the_commit_bears_it_out() {
     let out = scratch.verify(&older(&genuine), &head);
     exits(&out, 3, "older receipt, ignored input");
     assert!(refusal(&out).contains("local.txt"), "{}", refusal(&out));
-    exits(&scratch.push(&genuine, &head), 1, "hook, ignored input");
+    exits(&scratch.push(&genuine, &head), 3, "hook, ignored input");
 }
 
 /// A declared input that neither the run nor the commit has is judged
@@ -581,7 +581,7 @@ fn a_passing_receipt_with_the_failing_commits_entries_copied_in_does_not_verify(
 
     // The hook refuses the push and keeps nothing as evidence.
     let out = scratch.push(&forged, &c3);
-    exits(&out, 1, "hook, two-field forgery");
+    exits(&out, 3, "hook, two-field forgery");
     assert!(
         !scratch.repo.join(".git/sykli/receipts").exists(),
         "a refused push keeps nothing"
@@ -636,7 +636,7 @@ fn the_two_field_forgery_is_refused_where_a_checkout_converts_line_endings() {
         3,
         "two-field forgery, converted",
     );
-    exits(&scratch.push(&forged, &c3), 1, "hook, converted");
+    exits(&scratch.push(&forged, &c3), 3, "hook, converted");
     assert!(!scratch.repo.join(".git/sykli/receipts").exists());
 }
 
@@ -685,7 +685,7 @@ fn an_execute_bit_copied_into_a_receipt_does_not_verify() {
     let out = scratch.verify(&forged, &c3);
     exits(&out, 3, "object swapped, mode 0");
     assert!(refusal(&out).contains("tool.sh"), "{}", refusal(&out));
-    exits(&scratch.push(&forged, &c3), 1, "hook, object swapped");
+    exits(&scratch.push(&forged, &c3), 3, "hook, object swapped");
     assert!(!scratch.repo.join(".git/sykli/receipts").exists());
 
     // Without `mode` the digest is the same (an absent mode hashes as 0),
@@ -789,7 +789,7 @@ fn a_symbolic_link_whose_target_is_not_declared_cannot_be_judged() {
         3,
         "rebound, target undeclared",
     );
-    exits(&scratch.push(&forged, &c3), 1, "hook, target undeclared");
+    exits(&scratch.push(&forged, &c3), 3, "hook, target undeclared");
     assert!(!scratch.repo.join(".git/sykli/receipts").exists());
 }
 
@@ -889,7 +889,7 @@ fn a_link_to_no_file_is_judged_by_its_text_which_never_stands_for_a_file() {
     let mut forged = genuine.clone();
     rebind(&mut forged, &scratch.tree(&c2));
     exits(&scratch.verify(&forged, &c2), 3, "link retargeted");
-    exits(&scratch.push(&forged, &c2), 1, "hook, link retargeted");
+    exits(&scratch.push(&forged, &c2), 3, "hook, link retargeted");
 
     // The record of `link.txt`, a link to a file, swapped for its text.
     let mut forged = genuine.clone();
@@ -967,7 +967,7 @@ fn a_link_target_with_dotdot_after_a_name_cannot_be_judged() {
     exits(&scratch.verify(&forged, &c3), 3, "rebound across deep/x");
     exits(
         &scratch.push(&forged, &c3),
-        1,
+        3,
         "hook, rebound across deep/x",
     );
     assert!(!scratch.repo.join(".git/sykli/receipts").exists());
@@ -1010,7 +1010,7 @@ fn a_converted_input_is_judged_by_the_commits_attributes() {
     );
     exits(
         &scratch.push(&forged, &c3),
-        1,
+        3,
         "hook, uncommitted .gitattributes",
     );
     assert!(!scratch.repo.join(".git/sykli/receipts").exists());
@@ -1162,7 +1162,7 @@ fn a_symbolic_link_in_the_checkout_cannot_redirect_a_declared_input() {
         3,
         "rebound, src linked to old",
     );
-    exits(&scratch.push(&forged, &c3), 1, "hook, src linked to old");
+    exits(&scratch.push(&forged, &c3), 3, "hook, src linked to old");
     assert!(!scratch.repo.join(".git/sykli/receipts").exists());
 }
 
@@ -1287,7 +1287,7 @@ fn an_input_spelled_differently_from_git_cannot_be_judged() {
             3,
             &format!("{label}: rebound"),
         );
-        exits(&scratch.push(&forged, &c3), 1, &format!("{label}: hook"));
+        exits(&scratch.push(&forged, &c3), 3, &format!("{label}: hook"));
     }
 }
 

@@ -1,5 +1,10 @@
 # sykli reference
 
+Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy.
+With `--json`, command errors on stderr have `code`, `message` and `cause`.
+A report on stdout can still carry warnings. A partial report is not complete.
+
+
 Everything sykli does, in detail. The [README](../README.md) is the short version.
 
 ## See it in 30 seconds
@@ -395,10 +400,21 @@ contract declares it (`init --force` does).
 > local evidence, not a guaranteed outcome. See
 > [the coverage limits](agents.md).
 
-`--changed` takes paths **you supply** and filters the displayed plan to
-matching inputs and their downstream tasks. It does not discover a Git diff and
-does not restrict a later `run`, which evaluates the whole graph and decides
-reuse from content keys.
+Both `plan` and `run` accept repeated `--changed PATH` arguments. Supply the paths
+yourself; neither command discovers a Git diff. The plan lists tasks with matching
+inputs and their downstream tasks, and identifies the additional prerequisites
+needed to run those tasks. A shared prerequisite does not select unrelated siblings.
+
+```sh
+sykli plan sykli.json --changed src/lib.rs --explain
+sykli run sykli.json --changed src/lib.rs --json
+sykli run sykli.json  # full proof before landing
+```
+
+A selected run records `selected` task names under the full contract identity.
+Even if the selection covers every task or none, success is **partial** (exit 4),
+never proof for a commit. A failed task still fails the run. A later plain
+`run` evaluates the whole graph and decides reuse from content keys.
 
 ## Runs that survive a crash
 
@@ -1105,7 +1121,7 @@ review with the reviewer's evidence can be overruled.
 hook runs the gate on every commit, and a review costs a paid agent minutes.
 
 **`git push`** to the default branch goes through the
-[pre-push hook](#git-hooks), which refuses it (exit 1, saying what is missing
+[pre-push hook](#git-hooks), which refuses it (exit 3, saying what is missing
 and the command that supplies it) unless the pushed commit's tree has a
 passing receipt that verifies for the commit, the tip git names as the
 remote's (the remote sha on the hook's input) is an ancestor of the commit
@@ -1338,7 +1354,7 @@ ancestor:
    pattern of either covers, or changes what `land` means.
 
 It names everything that is missing, the review first, each with the
-command that supplies it, and refuses (exit 1):
+command that supplies it, and refuses (exit 3):
 
 ```console
 $ git push origin HEAD:main
@@ -1677,10 +1693,10 @@ directory:
 - `verify` reads the contract and its lock from their files, with or without
   `--commit`, since no commit carries them; the `--commit` checks on the
   commit's tree are unchanged. A receipt from another version of the contract
-  exits 4 (`contract`). Every receipt also records `lock_digest`, the SHA-256
+  exits 3 (`contract`). Every receipt also records `lock_digest`, the SHA-256
   of the lock file it ran with (null without one), and for a contract outside
   the repository verify requires the receipt's `lock_digest` to match the lock
-  file beside the contract now, or exits 4 (`lock`). Without a lock on either
+  file beside the contract now, or exits 3 (`lock`). Without a lock on either
   side, they match, and the contract hash alone binds the receipt. The digest
   covers the whole lock file, which holds one entry per contract in its
   directory, so keep one contract per directory: locking a second contract
@@ -1748,7 +1764,8 @@ error behavior.
 | `1` | The recorded work failed. |
 | `2` | The receipt cannot be verified. |
 | `3` | The tree or declared inputs differ from the receipt's (changed since the run, or, with `--commit`, not that commit's), or, with `--commit`, the run read an input the commit cannot show. |
-| `4` | The contract or lock differs. |
+| `3` | The contract or lock differs. Use `verify --json` to identify the failing stage. |
+| `4` | Selected tasks passed but the receipt is partial. |
 
 A receipt is a JSON file. It is not signed, and anyone who can write the
 checkout can edit it. So a successful `verify` says three different things,

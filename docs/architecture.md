@@ -75,7 +75,7 @@ changes) is never offered to `Cache::restore` by `execute` and never stored by
 `record_contradiction` refuses it recorded as `cached`. The receipt's subject
 binds the git tree OID (computed from a temporary index seeded from HEAD, with
 `.sykli/` excluded on both sides) and the declared-inputs digest. `verify` is
-staged: schema and record consistency (2), contract lock and contract hash (4),
+staged: schema and record consistency (2), contract lock and contract hash (3),
 tree and inputs (3), outcome (1). It proves consistency, not authorship; the
 README says so. With `--commit` the inputs stage (`inputs_check`,
 `InputsAt::judge`) judges each declared input at its exact path (`found_at`
@@ -106,7 +106,7 @@ paths and enter that toplevel first (`enter_for_contract`); hooks absolutize
 `--contract` and enter the root themselves. Receipts record `lock_digest`
 (SHA-256 of the lock file, read once with the pin in `load_pinned`); `verify`
 reads an outside contract and its lock from their files even with
-`--commit`, and only for such a contract compares `lock_digest` (exit 4).
+`--commit`, and only for such a contract compares `lock_digest` (exit 3).
 A task of such a contract declares the files beside it that it reads as
 `contract_inputs`, paths from the contract's directory: the run reads them
 once into the subject (`contract_input_records`, no tree entry), their

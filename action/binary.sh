@@ -25,7 +25,7 @@ if [ "$version" = source ]; then
   # tree the receipt describes, and the target directory is otherwise wherever
   # the caller's cargo config says it is.
   target=${CARGO_TARGET_DIR:-$install_dir/target}
-  CARGO_TARGET_DIR="$target" cargo build --locked --quiet
+  CARGO_TARGET_DIR="$target" cargo build --manifest-path "$action_path/Cargo.toml" --locked --quiet
   binary=$target/debug/sykli
   [ -f "$binary.exe" ] && binary=$binary.exe
 else

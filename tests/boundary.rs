@@ -221,7 +221,7 @@ fn pre_commit_refuses_when_the_disk_is_not_what_is_staged() {
         "a run checks the disk, which passes"
     );
     let out = sykli(&root, &["hook", "pre-commit"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let message = text(&out.stderr);
     assert!(message.contains("file.txt"), "{message}");
     assert!(
@@ -236,7 +236,7 @@ fn pre_commit_refuses_untracked_files_the_commit_would_not_carry() {
     let root = repo("untracked", READS_FILE);
     fs::write(root.join("new.txt"), "scratch\n").unwrap();
     let out = sykli(&root, &["hook", "pre-commit"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("new.txt"),
         "{}",
@@ -257,7 +257,7 @@ fn pre_commit_runs_the_graph_on_exactly_what_is_staged() {
     fs::write(root.join("file.txt"), "broken\n").unwrap();
     git(&root, &["add", "file.txt"]);
     let out = sykli(&root, &["hook", "pre-commit"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("refusing"),
         "{}",
@@ -321,7 +321,7 @@ fn pre_push_to_main_requires_a_passing_receipt_of_the_pushed_commit() {
     let root = repo("push", READS_FILE);
     let head = git(&root, &["rev-parse", "HEAD"]);
     let out = pre_push(&root, "origin", &[update(&head, "refs/heads/main")]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("sykli run sykli.json"),
         "the refusal names the command that produces a receipt: {}",
@@ -339,7 +339,7 @@ fn pre_push_to_main_requires_a_passing_receipt_of_the_pushed_commit() {
         pre_push(&root, "origin", &[update(&head, "refs/heads/main")])
             .status
             .code(),
-        Some(1)
+        Some(3)
     );
     fs::write(root.join(".sykli/receipt.json"), receipt.stdout).unwrap();
     let out = pre_push(&root, "origin", &[update(&head, "refs/heads/main")]);
@@ -355,7 +355,7 @@ fn pre_push_refuses_a_failing_commit_on_main() {
     let broken = commit(&root, "broken");
     assert_eq!(sykli(&root, &["run", "sykli.json"]).status.code(), Some(1));
     let out = pre_push(&root, "origin", &[update(&broken, "refs/heads/main")]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("outcome"),
         "{}",
@@ -383,11 +383,11 @@ fn pre_push_gates_only_the_default_branch() {
     // tip to review against: refused, with the way to do it on purpose.
     let delete = format!("(delete) {ZEROS} refs/heads/main {head}");
     let out = pre_push(&root, "origin", &[feature, delete]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("--no-verify"));
     // Without the remote's HEAD, main and master are the default branch.
     let master = pre_push(&root, "origin", &[update(&head, "refs/heads/master")]);
-    assert_eq!(master.status.code(), Some(1));
+    assert_eq!(master.status.code(), Some(3));
     // With it, the remote's HEAD names the one default branch.
     git(&root, &["update-ref", "refs/remotes/origin/trunk", &head]);
     git(
@@ -399,7 +399,7 @@ fn pre_push_gates_only_the_default_branch() {
         ],
     );
     let trunk = pre_push(&root, "origin", &[update(&head, "refs/heads/trunk")]);
-    assert_eq!(trunk.status.code(), Some(1), "{}", text(&trunk.stderr));
+    assert_eq!(trunk.status.code(), Some(3), "{}", text(&trunk.stderr));
     let main = pre_push(&root, "origin", &[update(&head, "refs/heads/main")]);
     assert_eq!(main.status.code(), Some(0), "{}", text(&main.stderr));
     fs::remove_dir_all(root).unwrap();
@@ -467,7 +467,7 @@ fn install_replaces_a_foreign_hook_only_with_force() {
     let mine = "#!/bin/sh\necho mine\n";
     fs::write(hooks_dir(&root).join("pre-push"), mine).unwrap();
     let out = sykli(&root, &["hook", "install", "--pre-push"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("--force"),
         "{}",
@@ -502,7 +502,7 @@ fn install_replaces_a_foreign_hook_only_with_force() {
     );
     fs::write(hooks_dir(&root).join("pre-push"), &edited).unwrap();
     let out = sykli(&root, &["hook", "install", "--pre-push"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("edited"),
         "{}",
@@ -520,7 +520,7 @@ fn install_refuses_when_core_hooks_path_points_elsewhere() {
     let root = repo("hookspath", PASSING);
     git(&root, &["config", "core.hooksPath", "elsewhere"]);
     let out = sykli(&root, &["hook", "install"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("core.hooksPath"),
         "{}",
@@ -716,7 +716,7 @@ fn verify_commit_judges_the_commit_not_the_checkout() {
     let out = verify_commit(&root, &r1, "HEAD");
     assert_eq!(
         out.status.code(),
-        Some(4),
+        Some(3),
         "the commit's contract differs: {}",
         text(&out.stderr)
     );
@@ -724,7 +724,7 @@ fn verify_commit_judges_the_commit_not_the_checkout() {
     fs::remove_file(root.join("editor.swp")).unwrap();
     let (r2, _) = receipt(&root);
     let out = verify_commit(&root, &r2, &first);
-    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     fs::write(root.join("editor.swp"), "x").unwrap();
     let out = verify_commit(&root, &r2, "HEAD");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -790,7 +790,7 @@ fn pre_push_judges_the_pushed_commit_not_the_checkout() {
     let said = text(&out.stderr);
     assert!(said.contains("is a passing run of its tree"), "{said}");
     if cfg!(unix) {
-        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert_eq!(out.status.code(), Some(3), "{said}");
         assert!(said.contains("has commits"), "{said}");
     } else {
         assert_eq!(out.status.code(), Some(0), "{said}");
@@ -879,7 +879,7 @@ fn pre_push_refuses_a_commit_that_takes_the_gate_off_main() {
     // The remote's main, the line's fourth field, has the contract.
     let over = format!("refs/heads/main {dropped} refs/heads/main {gated}");
     let out = pre_push(&root, "origin", &[over]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).contains("--no-verify"),
         "{}",
@@ -891,20 +891,20 @@ fn pre_push_refuses_a_commit_that_takes_the_gate_off_main() {
         "refs/heads/main {dropped} refs/heads/main 1111111111111111111111111111111111111111"
     );
     let out = pre_push(&root, "origin", std::slice::from_ref(&unknown));
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     // Putting the contract back on disk does not change the pushed commit.
     git(
         &root,
         &["checkout", &gated, "--", "sykli.json", "sykli.lock"],
     );
     let out = pre_push(&root, "origin", &[unknown]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
 
     // And a pushed commit with a contract is gated with none on disk.
     git(&root, &["checkout", "--quiet", &gated]);
     fs::remove_file(root.join("sykli.json")).unwrap();
     let out = pre_push(&root, "origin", &[update(&gated, "refs/heads/main")]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -934,7 +934,7 @@ fn a_push_with_one_refused_ref_is_refused_whole() {
             update(&head, "refs/heads/main"),
         ],
     );
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -949,7 +949,7 @@ fn pre_commit_compares_the_run_with_the_tree_it_commits() {
         fs::write(root.join("file.txt"), "one\n").unwrap();
         git(&root, &["update-index", bit, "file.txt"]);
         let out = sykli(&root, &["hook", "pre-commit"]);
-        assert_eq!(out.status.code(), Some(1), "{bit}: {}", text(&out.stderr));
+        assert_eq!(out.status.code(), Some(3), "{bit}: {}", text(&out.stderr));
         assert!(
             text(&out.stderr).contains("not the tree being committed"),
             "{bit}: {}",
@@ -1107,7 +1107,7 @@ fn a_refused_push_keeps_nothing() {
             update(&unverified, "refs/heads/master"),
         ],
     );
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(kept_receipts(&root).is_empty());
     // Runs are journaled under .git/sykli/runs; nothing is kept as evidence.
     assert!(!root.join(".git/sykli/receipts").exists());
@@ -1322,7 +1322,7 @@ fn pre_push_branch_gates_exactly_the_named_branches() {
     assert_eq!(push(&[], "refs/heads/main").status.code(), Some(0));
     // Named, main is gated whatever origin/HEAD says ...
     let out = push(&["--branch", "main"], "refs/heads/main");
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("refusing to push"));
     // ... and nothing else is, with no guess and no note about one.
     for other in ["refs/heads/develop", "refs/heads/feature"] {
@@ -1338,7 +1338,7 @@ fn pre_push_branch_gates_exactly_the_named_branches() {
     let both = ["--branch", "main", "--branch", "trunk2"];
     for gated in ["refs/heads/main", "refs/heads/trunk2"] {
         let out = push(&both, gated);
-        assert_eq!(out.status.code(), Some(1), "{gated}: {}", text(&out.stderr));
+        assert_eq!(out.status.code(), Some(3), "{gated}: {}", text(&out.stderr));
     }
     assert_eq!(push(&both, "refs/heads/feature").status.code(), Some(0));
     // A tag passes, as it always has; a deletion of a named branch is
@@ -1346,7 +1346,7 @@ fn pre_push_branch_gates_exactly_the_named_branches() {
     let tag = format!("refs/tags/v1 {head} refs/tags/v1 {ZEROS}");
     let out = pre_push_flags(&root, &both, std::slice::from_ref(&tag));
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    for (deleted, code) in [("main", 1), ("feature", 0)] {
+    for (deleted, code) in [("main", 3), ("feature", 0)] {
         let delete = format!("(delete) {ZEROS} refs/heads/{deleted} {head}");
         let out = pre_push_flags(&root, &both, &[delete]);
         assert_eq!(
@@ -1401,7 +1401,7 @@ fn pre_push_takes_an_origin_head_naming_a_missing_ref_as_unknown() {
         ],
     );
     let out = pre_push(&root, "origin", &[update(&head, "refs/heads/main")]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let message = text(&out.stderr);
     for said in [
         "refs/remotes/origin/master, which does not exist",
@@ -1430,7 +1430,7 @@ fn pre_push_names_sykli_lock_when_the_commit_contract_drifted() {
     .unwrap();
     let head = commit(&root, "edited, not locked");
     let out = pre_push(&root, "origin", &[update(&head, "refs/heads/main")]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let message = text(&out.stderr);
     assert!(message.contains("sykli lock sykli.json"), "{message}");
     fs::remove_dir_all(root).unwrap();
@@ -1460,7 +1460,7 @@ fn pre_push_reads_the_remote_head_as_git_does() {
         let out = pre_push(&root, "origin", &to_trunk());
         assert_eq!(
             out.status.code(),
-            Some(1),
+            Some(3),
             "{spelling:?}: {}",
             text(&out.stderr)
         );
@@ -1481,7 +1481,7 @@ fn pre_push_reads_the_remote_head_as_git_does() {
         let out = pre_push(&root, remote, &to_trunk());
         assert_eq!(
             out.status.code(),
-            Some(1),
+            Some(3),
             "remote {remote}: {}",
             text(&out.stderr)
         );

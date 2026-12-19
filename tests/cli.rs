@@ -623,7 +623,7 @@ fn verify_accepts_fresh_receipts_and_rejects_stale_trees() {
     assert!(String::from_utf8_lossy(&stale_input.stdout).contains("mismatch: inputs"));
     fs::write(root.join("ignored.txt"), "one").unwrap();
 
-    // Exit codes are stages: a stale tree is 3, contract drift is 4, and a
+    // A stale tree or contract drift is a refusal (3), and a
     // bad or incomplete outcome is 1.
     fs::write(root.join("tracked.txt"), "two").unwrap();
     let stale = verify(&root);
@@ -636,7 +636,7 @@ fn verify_accepts_fresh_receipts_and_rejects_stale_trees() {
         r#"{"schema":"sykli-contract.v1","tasks":[{"name":"noop","run":"false","inputs":["ignored.txt"]}]}"#,
     )
     .unwrap();
-    assert_eq!(verify(&root).status.code(), Some(4));
+    assert_eq!(verify(&root).status.code(), Some(3));
     fs::write(root.join("contract.json"), contract_text).unwrap();
 
     let receipt_bytes = fs::read(&receipt).unwrap();
@@ -925,6 +925,57 @@ fn graph_repo(name: &str, contract: &str) -> std::path::PathBuf {
         );
     }
     root
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_run_never_proves_the_commit() {
+    let root = graph_repo(
+        "selected",
+        r#"{"schema":"sykli-contract.v1","tasks":[
+        {"name":"setup","run":"true"},
+        {"name":"test","run":"true","inputs":["sykli.json"],"after":["setup"]},
+        {"name":"unrelated","run":"exit 7","after":["setup"]}
+    ]}"#,
+    );
+    let invoke = |args: &[&str], code| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(args)
+            .arg("--json")
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let receipt = invoke(&["run", "--changed", "sykli.json"], 4);
+    assert_eq!(receipt["outcome"], "partial");
+    assert_eq!(receipt["selected"], serde_json::json!(["setup", "test"]));
+    assert_eq!(receipt["tasks"].as_array().unwrap().len(), 2);
+    let verify = |value: &serde_json::Value, code| {
+        fs::write(root.join(".sykli/sample"), value.to_string()).unwrap();
+        invoke(&["verify", ".sykli/sample", "--commit", "HEAD"], code)
+    };
+    let checked = verify(&receipt, 4);
+    assert_eq!(checked["verified"], false);
+    assert_eq!(checked["stage"], "selection");
+    assert_eq!(invoke(&["verify", ".sykli/sample"], 4)["verified"], false);
+    assert_eq!(
+        invoke(&["status", "--commit", "HEAD"], 0)["verdict"],
+        "partial"
+    );
+    let mut invalid = receipt.clone();
+    invalid["outcome"] = "passed".into();
+    assert_eq!(verify(&invalid, 2)["verified"], false);
+    let empty = invoke(&["run", "--changed", "unused"], 4);
+    assert_eq!(empty["selected"], serde_json::json!([]));
+    assert_eq!(verify(&empty, 4)["verified"], false);
+    assert_eq!(invoke(&["run"], 1)["outcome"], "failed");
+    assert_eq!(
+        invoke(&["status", "--commit", "HEAD"], 0)["verdict"],
+        "failed"
+    );
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn run_json(root: &std::path::Path) -> (Option<i32>, serde_json::Value) {
@@ -2485,4 +2536,28 @@ fn a_task_working_in_a_subfolder_is_checked_like_any_other_folder() {
     let message = String::from_utf8_lossy(&out.stderr);
     assert!(message.contains("sub/extra.txt (task w)"), "{message}");
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn leon_reports_json_usage_without_polluting_stdout() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["not-a-command", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], 2);
+    assert_eq!(error["message"], "wrong usage");
+    assert!(error["cause"].as_str().unwrap().contains("not-a-command"));
+    assert_eq!(error.as_object().unwrap().len(), 3);
+    let help = run(&["--help"]);
+    assert!(
+        String::from_utf8(help.stdout).unwrap().contains(
+            "Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy."
+        )
+    );
 }

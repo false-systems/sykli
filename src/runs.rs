@@ -111,6 +111,8 @@ impl From<&Subject> for SubjectRecord {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) selected: Option<Vec<String>>,
     /// The contract as it ran, canonical JSON whose SHA-256 is `contract_hash`.
     pub(crate) contract: String,
     /// Where it was read from, absolute.
@@ -147,6 +149,7 @@ impl Request {
     ) -> Result<Self, String> {
         let repository = crate::repo::repository()?;
         Ok(Request {
+            selected: None,
             contract,
             contract_path: crate::absolute(contract_path)?.to_string_lossy().into(),
             contract_hash,
@@ -602,7 +605,7 @@ impl History {
                     // Exit 0 can still fail: a declared output is missing.
                     Outcome::Failed => true,
                     Outcome::Errored => true,
-                    Outcome::Cached | Outcome::Blocked => false,
+                    Outcome::Partial | Outcome::Cached | Outcome::Blocked => false,
                 };
                 if !consistent || (state.started.is_none() && *outcome != Outcome::Errored) {
                     return Err("a terminal record inconsistent with its exit".into());
@@ -2119,6 +2122,7 @@ mod tests {
     fn request() -> Request {
         let contract = r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true"}]}"#;
         Request {
+            selected: None,
             contract: contract.into(),
             contract_path: "/r/sykli.json".into(),
             contract_hash: crate::sha256(contract.as_bytes()),
