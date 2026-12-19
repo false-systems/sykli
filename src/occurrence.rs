@@ -3,11 +3,12 @@
 //! This is the return of `occurrences` under Leon: sykli writes a single
 //! occurrence when a run concludes, local-only — a file, no server, no
 //! network. The vocabulary (`check.finished`, `sdlc.check.finished`) is
-//! sykli's own; the timestamp and the bounded write come from the protocol.
+//! sykli's own. The raw envelope is vendored with this crate.
 
+mod protocol;
 pub(crate) mod store;
 
-use false_protocol::occurrence::{Occurrence, Outcome as FpOutcome, Severity};
+use protocol::{Occurrence, Outcome as FpOutcome, Severity};
 
 /// Capture the launch once, not the environment of whoever resumes a run.
 /// A tool invoked in a different checkout is not part of this launch.
@@ -40,27 +41,31 @@ pub(crate) fn check_finished(
     digest: &str,
     outcome: crate::Outcome,
     head_commit: Option<&str>,
+    tree: &str,
+    dirty: bool,
     run: Option<&str>,
     operation: Option<&str>,
-) -> Result<Occurrence, String> {
+) -> Occurrence {
     let (severity, fp_outcome) = map(outcome);
-    let mut builder = Occurrence::new("sykli", "check.finished")
-        .with_id(digest)
-        .with_timestamp(false_protocol::occurrence::timestamp_now())
-        .with_schema("sdlc.check.finished", "1")
-        .severity(severity)
-        .outcome(fp_outcome)
-        .with_data(serde_json::json!({
-            "commit": head_commit,
+    let mut event = Occurrence::raw(
+        "sykli",
+        "check.finished",
+        digest,
+        severity,
+        fp_outcome,
+        serde_json::json!({
+            "commit": head_commit.filter(|_| !dirty),
+            "tree": tree,
+            "dirty": dirty,
             "run": run,
-            "outcome": serde_json::to_value(outcome).ok(),
-        }));
+            "outcome": outcome,
+        }),
+    );
     if let Some(key) = operation {
-        builder = builder
-            .with_correlation_key(key)
-            .with_causation(format!("work-{key}"));
+        event.correlation_keys.push(key.into());
+        event.causation_id = Some(format!("work-{key}"));
     }
-    builder.build().map_err(|error| error.to_string())
+    event
 }
 
 #[cfg(test)]
@@ -73,10 +78,11 @@ mod tests {
             "abc123",
             crate::Outcome::Passed,
             Some("deadbeef"),
+            "tree",
+            false,
             Some("attempt"),
             Some("100-42"),
-        )
-        .unwrap();
+        );
         assert_eq!(occurrence.id, "abc123");
         assert_eq!(occurrence.source, "sykli");
         assert_eq!(occurrence.occurrence_type.as_str(), "check.finished");
@@ -89,11 +95,11 @@ mod tests {
 
     #[test]
     fn a_failed_check_is_warning_and_an_error_is_error() {
-        let failed = check_finished("d", crate::Outcome::Failed, None, None, None).unwrap();
+        let failed = check_finished("d", crate::Outcome::Failed, None, "t", false, None, None);
         assert_eq!(failed.severity, Severity::Warning);
         assert_eq!(failed.outcome, Some(FpOutcome::Failure));
 
-        let errored = check_finished("d", crate::Outcome::Errored, None, None, None).unwrap();
+        let errored = check_finished("d", crate::Outcome::Errored, None, "t", false, None, None);
         assert_eq!(errored.severity, Severity::Error);
     }
 }

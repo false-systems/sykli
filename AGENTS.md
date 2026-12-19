@@ -37,7 +37,7 @@ A new source, test or fixture file goes into the `inputs` of the `fmt`, `clippy`
 ## Toolchain constraints
 
 - Edition 2024, `rust-version = "1.85"`. `rust-toolchain.toml` pins 1.98, so CI builds with 1.98, where let-chains (`if let … && …`, stable since 1.88) compile without a warning yet break 1.85. Keep them out (`Option::filter`, `is_some_and`, a nested `if`) and run `cargo +1.85 check --workspace --all-targets --locked` before pushing.
-- No dependencies beyond clap, serde, serde_json, sha2, `false-protocol` (pinned tag). Unix syscalls are declared once, in `unsafe extern "C"` blocks in `src/journal.rs`, not via libc; on Windows, `BCryptGenRandom` once, in `windows_random` in `src/main.rs`.
+- No dependencies beyond clap, serde, serde_json, sha2. Unix syscalls are declared once, in `unsafe extern "C"` blocks in `src/journal.rs`, not via libc; on Windows, `BCryptGenRandom` once, in `windows_random` in `src/main.rs`.
 - `src/journal.rs`, `src/runs.rs`, `status` and `resume` are `#[cfg(unix)]` (on Windows `runs` is a stub of uninhabited types); anything only Unix code uses must be `cfg_attr(not(unix), allow(dead_code))`.
 
 ## Working rules

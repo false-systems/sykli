@@ -396,6 +396,21 @@ fn a_concluded_run_emits_one_occurrence_beside_its_receipt() {
 }
 
 #[test]
+fn a_dirty_run_names_the_tested_tree_not_the_untested_commit() {
+    let f = Fixture::new("dirty-event", "original\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    fs::write(f.repo.join("file.txt"), "changed\n").unwrap();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (_, event) = f.occurrence();
+    assert!(event["data"]["commit"].is_null(), "{event}");
+    assert_eq!(event["data"]["tree"], receipt["subject"]["tree_oid"]);
+    assert_eq!(event["data"]["dirty"], true);
+}
+
+#[test]
 fn a_check_keeps_its_original_start_across_a_failed_conclusion_and_resume() {
     if hooks_missing() {
         return;

@@ -205,8 +205,10 @@ before it records `concluded`; `status --run` reports it as `receipt.kept`.
 Only after that record succeeds does Sykli emit a local `check.finished`
 under the common Git directory's `false/occurrences/` (200 events shared
 across producers). A write failure warns without changing the receipt.
-The receipt digest identifies the event; its run ID and checked commit
-are data. When Toimija supplies a matching worktree, session and start ID,
+The receipt digest identifies the event. The run ID, tested tree and dirty
+flag are data; a dirty run names no checked commit. The raw envelope is
+vendored from false-protocol v0.2.1, so the crate builds independently.
+When Toimija supplies a matching worktree, session and start ID,
 the request keeps the operation key through detachment or resume. The
 event names that start as its cause. Standalone checks have no parent.
 Neither events nor their links count as proof.

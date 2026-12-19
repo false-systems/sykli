@@ -1,6 +1,6 @@
 //! Local Leon store. Keep only complete event files in the shared budget;
 //! never follow a link, replace another writer's file or prune unrelated data.
-use false_protocol::occurrence::{BUDGET, Occurrence};
+use super::protocol::{BUDGET, Occurrence};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ pub(crate) fn save(common: &Path, event: &Occurrence) -> Result<(), String> {
 }
 
 fn publish(common: &Path, event: &Occurrence) -> io::Result<()> {
-    if event.id.is_empty() || event.id.contains(['/', '\\', ':']) {
+    if !event.valid() || event.id.contains(['/', '\\', ':']) {
         return Err(io::Error::other("invalid event id"));
     }
     let dir = directory(common, true)?;
@@ -58,7 +58,11 @@ fn prune(dir: &Path) -> io::Result<()> {
         let entry = entry?;
         let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "json") && entry.file_type()?.is_file() {
-            files.push((entry.metadata()?.modified()?, path));
+            match entry.metadata() {
+                Ok(meta) => files.push((meta.modified()?, path)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            }
         }
     }
     if files.len() <= BUDGET {
@@ -67,16 +71,28 @@ fn prune(dir: &Path) -> io::Result<()> {
     files.sort_unstable();
     let mut kept = 0;
     for (_, path) in files.into_iter().rev() {
-        let bytes = fs::read(&path)?;
-        let Ok(event) = serde_json::from_slice::<Occurrence>(&bytes) else {
+        // A concurrent producer may already have evicted this record.
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        // Retention needs the envelope, never a copy of the payload.
+        let Ok(event) = serde_json::from_reader::<_, Occurrence<serde::de::IgnoredAny>>(
+            io::BufReader::new(file),
+        ) else {
             continue;
         };
-        if path.file_stem().and_then(|s| s.to_str()) != Some(event.id.as_str()) {
+        if !event.valid() || path.file_stem().and_then(|s| s.to_str()) != Some(event.id.as_str()) {
             continue;
         }
         kept += 1;
         if kept > BUDGET {
-            fs::remove_file(path)?;
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
         }
     }
     Ok(())

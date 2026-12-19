@@ -5054,13 +5054,14 @@ fn conclude(
         &digest,
         receipt.outcome,
         receipt.subject.head_commit.as_deref(),
+        &receipt.subject.tree_oid,
+        receipt.subject.dirty,
         receipt.run.as_deref(),
         operation,
     );
-    if let Err(error) = occurrence.and_then(|event| {
-        let repository = crate::repo::repository()?;
-        occurrence::store::save(&repository.common_dir, &event)
-    }) {
+    if let Err(error) = crate::repo::repository()
+        .and_then(|repository| occurrence::store::save(&repository.common_dir, &occurrence))
+    {
         eprintln!("occurrence write failed: {error}");
     }
     let receipt_name = path.file_name().unwrap().to_string_lossy();
