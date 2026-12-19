@@ -446,7 +446,7 @@ fn run_verify_and_pre_push_stay_within_their_git_budgets() {
         within(
             &format!("pre-push, refused{label}"),
             scratch.counted(&accepted, Some(&line(&unverified))),
-            1,
+            3,
             push,
         );
         fs::write(scratch.repo.join("file.txt"), "one\n").unwrap();

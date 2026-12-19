@@ -12,7 +12,7 @@ inputs:
     default: sykli.json
   version:
     description: >-
-      Release tag to install (vX.Y.Z), or 'source' to build the checkout with cargo.
+      Release tag to install (vX.Y.Z), or 'source' to build the pinned Action source with cargo.
       Defaults to the ref this Action was called with, so `uses: org/sykli@v0.1.0`
       installs v0.1.0.
     default: ""
@@ -57,7 +57,7 @@ outputs:
     description: Tasks the pull request's changed files affect, comma-separated.
     value: ${{ steps.plan.outputs.affected }}
   verify-code:
-    description: Exit code from sykli verify — 0 verified, 1 work failed, 2 cannot verify, 3 stale receipt, 4 contract drift.
+    description: Exit code from sykli verify — 0 verified, 1 work failed, 2 cannot verify, 3 refused (see stage), 4 partial.
     value: ${{ steps.verify.outputs.code }}
 
 runs:

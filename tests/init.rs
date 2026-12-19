@@ -1180,7 +1180,9 @@ fn a_declared_path_through_a_link_out_of_the_repository_is_refused() {
         assert!(refused(&stderr), "{stderr}");
         let (code, _, stderr) = sykli(&root, &["plan", "--explain", "--json"]);
         assert_eq!(code, Some(2), "plan, {field} {named}: {stderr}");
-        assert!(refused(&stderr), "{stderr}");
+        let error: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+        assert_eq!(error["code"], 2);
+        assert!(refused(error["cause"].as_str().unwrap()), "{stderr}");
         let (code, _, stderr) = sykli(&root, &["run", "sykli.json"]);
         assert_eq!(code, Some(2), "run, {field} {named}: {stderr}");
         assert!(refused(&stderr), "{stderr}");

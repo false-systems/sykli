@@ -1,7 +1,7 @@
 #!/bin/sh
 # Resolve the sykli binary this run will use, and prove it runs. Either a
-# checked release tarball (the normal path) or a build of the caller's own
-# checkout (how sykli dogfoods this Action before a release exists).
+# checked release tarball (the normal path) or a build of the Action's own
+# source, never the calling repository's manifest.
 set -eu
 
 version=${SYKLI_VERSION:-}
@@ -25,7 +25,7 @@ if [ "$version" = source ]; then
   # tree the receipt describes, and the target directory is otherwise wherever
   # the caller's cargo config says it is.
   target=${CARGO_TARGET_DIR:-$install_dir/target}
-  CARGO_TARGET_DIR="$target" cargo build --locked --quiet
+  CARGO_TARGET_DIR="$target" cargo build --manifest-path "$action_path/Cargo.toml" --locked --quiet
   binary=$target/debug/sykli
   [ -f "$binary.exe" ] && binary=$binary.exe
 else

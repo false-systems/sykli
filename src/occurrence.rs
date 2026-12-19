@@ -114,6 +114,7 @@ pub(crate) fn land_merged(
 /// sykli's run outcome, on the occurrence's own vocabulary.
 fn map(outcome: crate::Outcome) -> (Severity, FpOutcome) {
     match outcome {
+        crate::Outcome::Partial => (Severity::Info, FpOutcome::Unknown),
         crate::Outcome::Passed | crate::Outcome::Cached => (Severity::Info, FpOutcome::Success),
         crate::Outcome::Failed | crate::Outcome::Blocked => (Severity::Warning, FpOutcome::Failure),
         crate::Outcome::Errored => (Severity::Error, FpOutcome::Failure),

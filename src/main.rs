@@ -26,6 +26,11 @@ mod journal;
 mod land;
 mod occurrence;
 mod repo;
+mod selection;
+#[cfg(unix)]
+mod status;
+#[cfg(unix)]
+use status::{branch_status, commit_status, describe_branches, describe_commit};
 #[cfg(unix)]
 mod review;
 #[cfg(unix)]
@@ -107,6 +112,7 @@ const VERSION: &str = concat!(
 #[derive(Parser)]
 #[command(
     name = "sykli",
+    after_help="Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy.",
     version = VERSION,
     about = "Content-addressed evaluator for declared work graphs"
 )]
@@ -214,6 +220,7 @@ enum Command {
         1  a task failed, errored, or was blocked\n  \
         2  could not evaluate: unreadable contract, lock drift, undeclared Cargo inputs, no git or sh,\n     \
            or the run's journal could not be written (nothing unrecorded is reported as passed)\n  \
+        4  selected tasks passed; partial only, never proof for a commit\n  \
         128+N  stopped by signal N (SIGINT 130, SIGTERM 143): running tasks were stopped and\n     \
            recorded as interrupted, whatever they exited with, and no receipt was written;\n     \
            `sykli resume --run ID` continues the run\n\n\
@@ -255,6 +262,9 @@ enum Command {
         /// Path to a sykli-contract.v1 JSON file or a sykli.rs emitter (sykli.json when only it exists); may be outside the repository
         #[arg(default_value = "sykli.rs")]
         contract: PathBuf,
+        /// Run affected tasks and their prerequisites only. Repeat per path. Partial success exits 4.
+        #[arg(long)]
+        changed: Vec<PathBuf>,
         /// Print the run receipt as JSON on stdout; progress and task output go to stderr
         #[arg(long)]
         json: bool,
@@ -373,8 +383,10 @@ enum Command {
     #[command(after_help = "Exit codes:\n  \
         0  the run concluded and passed\n  \
         1  the run concluded and a task failed\n  \
-        2  unknown run, busy, or a run whose source, contract or runtime changed since it\n     \
+        2  unknown run or a run whose source, contract or runtime changed since it\n     \
            was requested\n  \
+        4  selected tasks passed; the check is partial\n  \
+        75  a coordinator or attempt is still running\n  \
         128+N  stopped again by signal N\n\n\
         --run ID continues a graph run whose coordinator ended (crashed, killed, or stopped\n\
         on a signal) from its journal. Tasks with an accepted outcome are kept, failed ones\n\
@@ -451,12 +463,13 @@ enum Command {
         0  verified\n  \
         1  outcome or evidence failed — the work is bad or incomplete\n  \
         2  cannot verify — not a receipt, self-contradictory records, unreadable input, git or contract error\n  \
-        3  tree or input mismatch — receipt is stale; re-run sykli\n     \
+        3  refused: tree or input mismatch — receipt is stale; re-run sykli\n     \
            (with --commit: not a run of that commit's tree or declared inputs,\n     \
            or a run that read an input the commit cannot show at its path)\n  \
-        4  contract mismatch — contract drifted from the receipt; re-lock\n     \
+           contract mismatch — contract drifted from the receipt; re-lock\n     \
            (with --commit: from the contract or lock in that commit;\n     \
            for a contract outside the repository: from it, or from its lock file)\n\n\
+        4  partial — selected tasks only; run the full gate for proof\n\
         Without --commit the subject is the checkout: its tree and declared inputs.\n\
         With --commit the subject is the commit, and no input is read from the\n\
         checkout; REV is resolved in the repository around the current directory.\n\
@@ -637,7 +650,7 @@ enum Hook {
     /// Refuse a commit unless the graph passes on exactly the tree being committed
     #[command(after_help = "Exit codes:\n  \
         0  the graph passed on the staged tree, or there is no sykli.json or sykli.rs\n  \
-        1  refused: unstaged changes or untracked files, or the graph failed\n  \
+        3  refused: unstaged changes or untracked files, or the graph failed\n  \
         2  could not evaluate: no git repository, or a missing or unreadable contract\n\n\
         Runs from the repository root. A tracked file whose disk content differs\n\
         from the index, or an untracked file that is not ignored, would make the\n\
@@ -654,7 +667,7 @@ enum Hook {
     #[command(after_help = "Exit codes:\n  \
         0  nothing pushed to a gated branch, or every such push is proven, reviewed and\n     \
            shared (see below), or there is no sykli.json or sykli.rs\n  \
-        1  refused: a push to a gated branch has no passing receipt that verifies for its\n     \
+        3  refused: a push to a gated branch has no passing receipt that verifies for its\n     \
            commit, the tip it replaces is not an ancestor of it, its tree has no review\n     \
            against exactly that tip, the review lacks the reviewer's evidence, the review\n     \
            is blocking, a person's approval the contract's land asks for is not kept for\n     \
@@ -733,7 +746,7 @@ enum Hook {
     /// Install thin git hooks that call `sykli hook`, shared by every worktree
     #[command(after_help = "Exit codes:\n  \
         0  installed, updated, or already current\n  \
-        1  refused: a hook sykli did not write is in the way (see --force), or\n     \
+        3  refused: a hook sykli did not write is in the way (see --force), or\n     \
            core.hooksPath sends git elsewhere\n  \
         2  not a git repository, or a hook could not be written\n\n\
         Writes $(git rev-parse --git-common-dir)/hooks/<name> as\n  \
@@ -786,6 +799,8 @@ fn lock_key(contract: &Path) -> String {
 
 #[derive(Serialize)]
 struct PlanOutput {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    prerequisites: Vec<String>,
     schema: &'static str,
     contract_hash: String,
     tasks: Vec<String>,
@@ -2253,6 +2268,35 @@ fn enter_for_contract(contract: &mut PathBuf, paths: &mut [&mut PathBuf]) -> Res
         .map_err(|error| format!("cannot enter the repository at {}: {error}", root.display()))
 }
 
+/// Keep diagnostics off stdout: it may already hold a receipt or a partial report.
+fn json_requested() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
+}
+
+fn diagnostic(code: i32, message: &str, cause: Option<&str>) {
+    if json_requested() {
+        eprintln!(
+            "{}",
+            serde_json::json!({"code":code,"message":message,"cause":cause})
+        );
+    } else if let Some(why) = cause {
+        eprintln!("{message}: {why}");
+    } else {
+        eprintln!("{message}");
+    }
+}
+
+fn usage(error: clap::Error) -> ! {
+    if error.use_stderr() && json_requested() {
+        diagnostic(2, "wrong usage", Some(error.to_string().trim()));
+        std::process::exit(2);
+    }
+    error.exit()
+}
+
 fn main() -> ExitCode {
     // Rust ignores SIGPIPE, which turns `sykli plan --json | head` into a
     // panic on the first write after the reader leaves. Restore the default
@@ -2262,10 +2306,10 @@ fn main() -> ExitCode {
     unsafe {
         journal::signal(13, 0);
     }
-    let mut cli = Cli::parse();
+    let mut cli = Cli::try_parse().unwrap_or_else(|e| usage(e));
     if let (Some(root), Some(common_dir)) = (cli.repo_root.take(), cli.git_common_dir.take()) {
         if let Err(error) = repo::give(root, common_dir) {
-            eprintln!("error: {error}");
+            diagnostic(2, "error", Some(&error.to_string()));
             return ExitCode::from(2);
         }
     }
@@ -2293,13 +2337,16 @@ fn main() -> ExitCode {
         _ => {}
     }
     let entered = match &mut cli.command {
-        Command::Validate { contract, .. }
-        | Command::Run { contract, .. }
-        | Command::Lock { contract } => enter_for_contract(contract, &mut []),
+        Command::Validate { contract, .. } | Command::Lock { contract } => {
+            enter_for_contract(contract, &mut [])
+        }
         Command::Verify {
             receipt, contract, ..
         } => enter_for_contract(contract, &mut [receipt]),
-        Command::Plan {
+        Command::Run {
+            contract, changed, ..
+        }
+        | Command::Plan {
             contract: Some(contract),
             changed,
             ..
@@ -2319,7 +2366,7 @@ fn main() -> ExitCode {
         _ => Ok(()),
     };
     if let Err(error) = entered {
-        eprintln!("error: {error}");
+        diagnostic(2, "error", Some(&error.to_string()));
         return ExitCode::from(match cli.command {
             Command::Validate { .. } => 1,
             _ => 2,
@@ -2346,7 +2393,7 @@ fn main() -> ExitCode {
                 ExitCode::from(if report.warnings.is_empty() { 0 } else { 4 })
             }
             Err(error) => {
-                eprintln!("error: {error}");
+                diagnostic(2, "error", Some(&error.to_string()));
                 ExitCode::from(2)
             }
         },
@@ -2365,7 +2412,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("error: {error}");
+                diagnostic(2, "error", Some(&error.to_string()));
                 ExitCode::from(2)
             }
         },
@@ -2392,7 +2439,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(error) => {
-                        eprintln!("error: {error}");
+                        diagnostic(2, "error", Some(&error.to_string()));
                         ExitCode::from(2)
                     }
                 };
@@ -2410,7 +2457,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
-                    eprintln!("error: {error}");
+                    diagnostic(2, "error", Some(&error.to_string()));
                     ExitCode::from(2)
                 }
             }
@@ -2423,8 +2470,13 @@ fn main() -> ExitCode {
         } => match resume_run(&run, assume_ended, json) {
             Ok(ran) => exit_for(ran, json),
             Err(error) => {
-                eprintln!("error: {error}");
-                ExitCode::from(2)
+                let code = if error.starts_with("run-busy:") {
+                    75
+                } else {
+                    2
+                };
+                diagnostic(code, "error", Some(&error));
+                ExitCode::from(code as u8)
             }
         },
         #[cfg(unix)]
@@ -2494,14 +2546,17 @@ fn main() -> ExitCode {
         }
         Command::Run {
             contract: path,
+            changed,
             json,
             detach,
         } => match load_pinned(&path).and_then(|((contract, levels, hash), lock)| {
-            run(&path, &contract, &levels, hash, lock, json, detach)
+            run(
+                &path, &contract, &levels, hash, lock, json, detach, &changed,
+            )
         }) {
             Ok(ran) => exit_for(ran, json),
             Err(error) => {
-                eprintln!("error: {error}");
+                diagnostic(2, "error", Some(&error.to_string()));
                 ExitCode::from(2)
             }
         },
@@ -2575,15 +2630,23 @@ fn main() -> ExitCode {
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
                 {
-                    eprintln!(
-                        "plan {flag} reads JSON contracts only; use sykli.json or create it with sykli init"
+                    diagnostic(
+                        2,
+                        &format!(
+                            "plan {flag} reads JSON contracts only; use sykli.json or create it with sykli init"
+                        ),
+                        None,
                     );
                     return ExitCode::from(2);
                 }
                 if !contract.exists() {
-                    eprintln!(
-                        "JSON contract {} does not exist; use sykli init to create one",
-                        contract.display()
+                    diagnostic(
+                        2,
+                        &format!(
+                            "JSON contract {} does not exist; use sykli init to create one",
+                            contract.display()
+                        ),
+                        None,
                     );
                     return ExitCode::from(2);
                 }
@@ -2635,6 +2698,10 @@ fn main() -> ExitCode {
                     schema: "sykli-plan.v1",
                     contract_hash: hash,
                     graph: graph.then(|| plan_graph(&loaded, &levels, &tasks)),
+                    prerequisites: selection::include_dependencies(&loaded, &levels, &tasks)
+                        .into_iter()
+                        .filter(|name| !tasks.contains(name))
+                        .collect(),
                     tasks,
                     explanations,
                     input_coverage,
@@ -2729,10 +2796,13 @@ fn main() -> ExitCode {
                             println!("{task}");
                         }
                     }
+                    if !json && !plan.prerequisites.is_empty() {
+                        println!("prerequisites: {}", plan.prerequisites.join(", "));
+                    }
                     ExitCode::from(if input_error { 2 } else { 0 })
                 }
                 Err(error) => {
-                    eprintln!("invalid {}: {error}", contract.display());
+                    diagnostic(2, &format!("invalid {}", contract.display()), Some(&error));
                     ExitCode::from(2)
                 }
             }
@@ -2757,7 +2827,7 @@ fn main() -> ExitCode {
                 return init::run(&contract, force, !no_lock, &write_lock);
             }
             if let Err(error) = enter_for_contract(&mut contract, &mut []) {
-                eprintln!("error: {error}");
+                diagnostic(2, "error", Some(&error.to_string()));
                 return ExitCode::from(1);
             }
             init::run_outside(&contract, force, !no_lock, &write_lock)
@@ -2768,7 +2838,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("error: {error}");
+                diagnostic(2, "error", Some(&error.to_string()));
                 ExitCode::from(2)
             }
         },
@@ -2785,7 +2855,7 @@ fn main() -> ExitCode {
             match verdict {
                 Ok(checks) => report(&checks),
                 Err(error) => {
-                    eprintln!("error: {error}");
+                    diagnostic(2, "error", Some(&error.to_string()));
                     ExitCode::from(NOT_VERIFIABLE)
                 }
             }
@@ -2797,6 +2867,12 @@ fn main() -> ExitCode {
 /// stopped by signal N; a detached run prints its id.
 fn exit_for(ran: Ran, json: bool) -> ExitCode {
     match ran {
+        Ran::Partial => {
+            if !json {
+                eprintln!("partial: selected tasks only; run the full gate for proof");
+            }
+            ExitCode::from(4)
+        }
         Ran::Concluded { passed, .. } => {
             if passed {
                 ExitCode::SUCCESS
@@ -2829,6 +2905,30 @@ fn exit_for(ran: Ran, json: bool) -> ExitCode {
 /// worktree, contract, lock and runtime are shown to be what it recorded,
 /// and decide what it left undecided.
 #[cfg(unix)]
+type RecordedGraph = (Contract, Vec<Vec<usize>>, ShellRuntime);
+
+#[cfg(unix)]
+fn recorded_contract(request: &runs::Request) -> Result<RecordedGraph, String> {
+    let (full, levels, hash) = ValidContract::parse(request.contract.as_bytes())
+        .map_err(|error| error.to_string())?
+        .into_parts();
+    authored(&full)?;
+    if hash != request.contract_hash {
+        return Err("recorded contract digest changed".into());
+    }
+    let contract = selection::project(&full, request.selected.as_deref())?.into_owned();
+    if !contract.tasks.iter().map(|t| &t.name).eq(&request.tasks) {
+        return Err("recorded tasks disagree with the selection".into());
+    }
+    let levels = if request.selected.is_none() {
+        levels
+    } else {
+        sykli::validate(&contract).map_err(|e| e.to_string())?
+    };
+    Ok((contract, levels, graph_runtime(&full)?))
+}
+
+#[cfg(unix)]
 fn resume_run(run: &str, assume_ended: bool, json: bool) -> Result<Ran, String> {
     let coordinator = runs::Coordinator::reopen(run, assume_ended)?;
     let request = coordinator.request();
@@ -2850,10 +2950,7 @@ fn resume_run(run: &str, assume_ended: bool, json: bool) -> Result<Ran, String> 
             request.workdir
         )
     })?;
-    let (contract, levels, _) = ValidContract::parse(request.contract.as_bytes())
-        .map_err(|error| error.to_string())?
-        .into_parts();
-    authored(&contract)?;
+    let (contract, levels, runtime) = recorded_contract(&request)?;
     let ((_, _, hash), lock) = load_pinned(Path::new(&request.contract_path))?;
     if hash != request.contract_hash || lock != request.lock_digest {
         return Err(format!(
@@ -2861,7 +2958,6 @@ fn resume_run(run: &str, assume_ended: bool, json: bool) -> Result<Ran, String> 
             request.contract_path
         ));
     }
-    let runtime = graph_runtime(&contract)?;
     if runtime.fingerprint != request.runtime {
         return Err(format!(
             "the runtime (shell, environment or toolchain) is not what run {run} recorded; \
@@ -2909,11 +3005,7 @@ fn coordinator_main(run: &str, fd: i32) -> Result<Ran, String> {
     let coordinator = runs::Coordinator::received(run, fd)?;
     let request = coordinator.request();
     let started = (|| {
-        let (contract, levels, _) = ValidContract::parse(request.contract.as_bytes())
-            .map_err(|error| error.to_string())?
-            .into_parts();
-        authored(&contract)?;
-        let runtime = graph_runtime(&contract)?;
+        let (contract, levels, runtime) = recorded_contract(&request)?;
         if runtime.fingerprint != request.runtime {
             return Err("the runtime changed before the run's coordinator started".to_string());
         }
@@ -2981,926 +3073,6 @@ fn describe_run(status: &serde_json::Value) -> String {
     lines.join("\n")
 }
 
-/// `sykli status --commit REV`: every receipt of REV's tree this clone
-/// keeps, judged for REV by the code `verify --commit` uses, and the runs
-/// of that tree (`sykli-commit-status.v1`). A receipt that verifies for REV
-/// now, passed or failed, is current; every other receipt of that tree is
-/// historical: kept and shown, never current evidence. Git is asked once
-/// (one `cat-file --batch` for the commit, its contract and inputs), and
-/// receipts are read from disk.
-///
-/// A current receipt is `recorded` when its run concluded with it in this
-/// clone's journal (a pruned run's tombstone counts). The verdict follows
-/// one rule: a failure is never hidden by a pass. The newest recorded result
-/// for REV's tree and contract decides (a concluded failed run whose receipt
-/// is gone counts too), so a rerun that passes after a failure passes, and a
-/// failure after a pass fails. A result no run recorded has only the time it
-/// claims: it never outranks a recorded failure, whatever that time, and a
-/// failure it claims after the newest recorded pass is not ignored either;
-/// either way the verdict is `conflict`, and `conflict` says why. With no
-/// recorded result, the newest receipt decides.
-#[cfg(unix)]
-fn commit_status(rev: &str, contract_path: &Path) -> Result<serde_json::Value, String> {
-    let repository = repo::repository()
-        .map_err(|_| "not inside a git repository; --commit names a commit".to_string())?;
-    let (judged, at) = commit_facts(repository, rev, contract_path)?;
-    status_of(&judged, &at, contract_path, &kept_receipts(repository))
-}
-
-/// A receipt this clone keeps, read: where it is, its bytes, and what it says.
-#[cfg(unix)]
-struct Kept {
-    path: PathBuf,
-    bytes: Vec<u8>,
-    receipt: serde_json::Value,
-}
-
-#[cfg(unix)]
-fn read_kept(path: PathBuf) -> Option<Kept> {
-    let bytes = fs::read(&path).ok()?;
-    let receipt = serde_json::from_slice(&bytes).ok()?;
-    Some(Kept {
-        path,
-        bytes,
-        receipt,
-    })
-}
-
-/// Every receipt this clone keeps outside its runs, read once: this
-/// worktree's `.sykli/receipt.json` and `.sykli/receipts`, and those the
-/// pre-push hook kept in the common git directory.
-#[cfg(unix)]
-fn kept_receipts(repository: &repo::Repository) -> Vec<Kept> {
-    let mut candidates = vec![repository.root.join(".sykli/receipt.json")];
-    for directory in [
-        repository.root.join(".sykli/receipts"),
-        repository.common_dir.join("sykli/receipts"),
-    ] {
-        if let Ok(entries) = fs::read_dir(directory) {
-            candidates.extend(
-                entries
-                    .flatten()
-                    .map(|entry| entry.path())
-                    .filter(|path| path.extension().is_some_and(|ext| ext == "json")),
-            );
-        }
-    }
-    candidates.into_iter().filter_map(read_kept).collect()
-}
-
-/// `status --commit` for a commit whose facts are read, judging the
-/// receipts `kept` and those of the runs of its tree.
-#[cfg(unix)]
-fn status_of(
-    judged: &Judged,
-    at: &CommitAt,
-    contract_path: &Path,
-    kept: &[Kept],
-) -> Result<serde_json::Value, String> {
-    use serde_json::json;
-    let (runs, unreadable) = runs::runs_of_tree(&at.tree)?;
-    // A run's receipt where it was written, and the copy the run kept, which
-    // outlives the worktree that wrote it; one receipt is judged once.
-    let of_runs = runs
-        .iter()
-        .flat_map(|run| {
-            [&run["receipt"]["path"], &run["receipt"]["kept"]["path"]]
-                .into_iter()
-                .filter_map(|path| path.as_str().map(PathBuf::from))
-        })
-        .filter_map(read_kept)
-        .collect::<Vec<_>>();
-    let mut seen = HashSet::new();
-    let mut current = Vec::new();
-    let mut historical = Vec::new();
-    for Kept {
-        path,
-        bytes,
-        receipt,
-    } in kept.iter().chain(&of_runs)
-    {
-        if receipt["subject"]["tree_oid"].as_str() != Some(at.tree.as_str()) {
-            continue;
-        }
-        let digest = sha256(bytes);
-        if !seen.insert(digest.clone()) {
-            continue;
-        }
-        let path = spelled(path);
-        // A receipt whose run this clone keeps (or pruned) counts only once
-        // that run has concluded with it: a coordinator stopped, or fenced
-        // off, between the receipt and its conclusion did not finish the
-        // run. One whose run's journal cannot be read is not current either.
-        let mut retried = Vec::new();
-        let named = match receipt["run"].as_str() {
-            Some(run) => Some((run, runs::known(run)?)),
-            None => None,
-        };
-        let not_judged = match &named {
-            Some((run, runs::Known::Kept(Ok(status)))) => {
-                let state = status["state"].as_str().unwrap_or("?");
-                if state != "completed" {
-                    Some((
-                        "unconcluded",
-                        format!("its run {run} has not concluded with it (the run is {state})"),
-                    ))
-                } else if status["receipt"]["digest"] != digest.as_str() {
-                    Some((
-                        "unrecorded",
-                        format!(
-                            "its run {run} concluded with another receipt ({})",
-                            status["receipt"]["digest"].as_str().unwrap_or("?")
-                        ),
-                    ))
-                } else {
-                    retried = status["tasks"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|task| task["attempts"].as_array().is_some_and(|a| a.len() > 1))
-                        .map(|task| task["name"].clone())
-                        .collect();
-                    None
-                }
-            }
-            Some((run, runs::Known::Kept(Err(error)))) => Some((
-                "unconcluded",
-                format!("its run {run}'s journal cannot be read: {error}"),
-            )),
-            Some((run, runs::Known::Pruned(note))) => {
-                if note["receipt"]["digest"] == digest.as_str() {
-                    None
-                } else if note["state"] == "completed" {
-                    Some((
-                        "unrecorded",
-                        format!("its run {run} concluded with another receipt, and was pruned"),
-                    ))
-                } else {
-                    Some((
-                        "unconcluded",
-                        format!(
-                            "its run {run} was pruned without concluding with it (it was {})",
-                            note["state"].as_str().unwrap_or("?")
-                        ),
-                    ))
-                }
-            }
-            Some((_, runs::Known::Unknown)) | None => None,
-        };
-        let recorded = not_judged.is_none()
-            && matches!(
-                named,
-                Some((_, runs::Known::Kept(Ok(_)) | runs::Known::Pruned(_)))
-            );
-        let (judgement, stage, refusal_line) = match not_judged {
-            Some((judgement, why)) => (judgement, None, Some(why)),
-            None => match judge(&path, Ok((judged, at))) {
-                Ok(checks) => match checks.iter().find(|check| !check.ok) {
-                    None => ("verified", None, None),
-                    Some(first) => (
-                        match first.failure_code {
-                            OUTCOME_FAILED => "failed",
-                            NOT_VERIFIABLE => "unverifiable",
-                            _ => "not-applicable",
-                        },
-                        Some(first.name),
-                        Some(refusal(first)),
-                    ),
-                },
-                Err(error) => ("unverifiable", None, Some(error)),
-            },
-        };
-        let entry = json!({
-            "receipt": path,
-            "digest": digest,
-            "run": receipt["run"],
-            "started_at_ms": receipt["started_at_ms"],
-            "outcome": receipt["outcome"],
-            "judgement": judgement,
-            "stage": stage,
-            "refusal": refusal_line,
-            "recorded": recorded,
-            "retried": retried,
-        });
-        if matches!(judgement, "verified" | "failed") {
-            current.push(entry);
-        } else {
-            historical.push(entry);
-        }
-    }
-    let newest_first = |entries: &mut Vec<serde_json::Value>| {
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry["started_at_ms"].as_u64()));
-    };
-    newest_first(&mut current);
-    newest_first(&mut historical);
-
-    // Every result for REV: current receipts, and the failure of a run of
-    // this tree and contract that concluded failed and whose receipt is gone.
-    struct Evidence {
-        passed: bool,
-        recorded: bool,
-        at: u64,
-        what: String,
-    }
-    let mut evidence = current
-        .iter()
-        .map(|entry| Evidence {
-            passed: entry["judgement"] == "verified",
-            recorded: entry["recorded"] == true,
-            at: entry["started_at_ms"].as_u64().unwrap_or(0),
-            what: format!(
-                "receipt {}",
-                entry["digest"]
-                    .as_str()
-                    .unwrap_or("?")
-                    .chars()
-                    .take(12)
-                    .collect::<String>()
-            ),
-        })
-        .collect::<Vec<_>>();
-    evidence.extend(
-        runs.iter()
-            .filter(|run| {
-                run["state"] == "completed"
-                    && matches!(run["outcome"].as_str(), Some("failed" | "errored"))
-                    && run["contract_digest"] == judged.hash.as_str()
-                    && run["receipt"]["present"] == false
-                    // Its kept copy stands in only when it is current
-                    // evidence itself.
-                    && !current
-                        .iter()
-                        .any(|entry| entry["digest"] == run["receipt"]["digest"])
-            })
-            .map(|run| Evidence {
-                passed: false,
-                recorded: true,
-                at: run["requested_at_ms"].as_u64().unwrap_or(0),
-                what: format!(
-                    "run {} (its receipt is gone)",
-                    run["run"].as_str().unwrap_or("?")
-                ),
-            }),
-    );
-    // The newest, a failure on a tie.
-    let newest = |recorded: bool| {
-        evidence
-            .iter()
-            .filter(|result| result.recorded == recorded)
-            .max_by_key(|result| (result.at, !result.passed))
-    };
-    let (verdict, conflict) = match newest(true) {
-        Some(last) if last.passed => match evidence
-            .iter()
-            .find(|result| !result.recorded && !result.passed && result.at > last.at)
-        {
-            Some(failure) => (
-                "conflict",
-                Some(format!(
-                    "{} failed, claiming a time after the pass {} recorded",
-                    failure.what, last.what
-                )),
-            ),
-            None => ("passed", None),
-        },
-        Some(last) => match evidence
-            .iter()
-            .find(|result| !result.recorded && result.passed)
-        {
-            Some(pass) => (
-                "conflict",
-                Some(format!(
-                    "{} passed, but no run in this clone recorded it, and {} failed",
-                    pass.what, last.what
-                )),
-            ),
-            None => ("failed", None),
-        },
-        None => match newest(false) {
-            Some(last) if last.passed => ("passed", None),
-            Some(_) => ("failed", None),
-            None if runs
-                .iter()
-                .any(|run| matches!(run["state"].as_str(), Some("requested" | "running"))) =>
-            {
-                ("pending", None)
-            }
-            None => ("none", None),
-        },
-    };
-    let runs = runs
-        .iter()
-        .map(|run| {
-            json!({
-                "run": run["run"],
-                "state": run["state"],
-                "outcome": run["outcome"],
-                "dirty": run["subject"]["dirty"],
-                "receipt": run["receipt"],
-                "tasks": run["tasks"].as_array().into_iter().flatten()
-                    .map(|task| json!({
-                        "name": task["name"],
-                        "state": task["state"],
-                        // Every attempt's outcome, oldest first: a pass that
-                        // came only after a lost or interrupted attempt says so.
-                        "attempts": task["attempts"].as_array().into_iter().flatten()
-                            .map(|attempt| attempt["outcome"].as_str().unwrap_or("running"))
-                            .collect::<Vec<_>>(),
-                    }))
-                    .collect::<Vec<_>>(),
-            })
-        })
-        .collect::<Vec<_>>();
-    Ok(json!({
-        "schema": "sykli-commit-status.v1",
-        "commit": at.id,
-        "tree": at.tree,
-        "contract": {"path": contract_path, "hash": judged.hash},
-        "verdict": verdict,
-        "conflict": conflict,
-        "current": current,
-        "historical": historical,
-        "runs": runs,
-        "unreadable_runs": unreadable,
-        "trust": TRUST,
-    }))
-}
-
-/// `status --commit` for a person.
-#[cfg(unix)]
-fn describe_commit(status: &serde_json::Value) -> String {
-    let short = |value: &serde_json::Value| {
-        value
-            .as_str()
-            .map(|text| text.chars().take(12).collect::<String>())
-            .unwrap_or_else(|| "?".into())
-    };
-    let mut lines = vec![format!(
-        "commit {} (tree {}): {}",
-        short(&status["commit"]),
-        short(&status["tree"]),
-        status["verdict"].as_str().unwrap_or("?")
-    )];
-    for (title, key) in [
-        ("current", "current"),
-        ("historical, not current", "historical"),
-    ] {
-        let entries = status[key].as_array().cloned().unwrap_or_default();
-        if entries.is_empty() {
-            continue;
-        }
-        lines.push(format!("{title}:"));
-        for entry in entries {
-            lines.push(format!(
-                "  {} {} ({}){}",
-                entry["judgement"].as_str().unwrap_or("?"),
-                entry["receipt"].as_str().unwrap_or("?"),
-                entry["outcome"].as_str().unwrap_or("?"),
-                entry["refusal"]
-                    .as_str()
-                    .map(|refusal| format!(": {refusal}"))
-                    .unwrap_or_default()
-            ));
-        }
-    }
-    for run in status["runs"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "run {}: {}",
-            short(&run["run"]),
-            run["state"].as_str().unwrap_or("?")
-        ));
-    }
-    lines.join("\n")
-}
-
-/// `sykli status` with neither `--run` nor `--commit`: what is cooking
-/// (`sykli-branch-status.v1`). One entry per local branch: its commit; its
-/// proof, the verdict `status --commit` gives for it by the contract the
-/// commit carries; the review kept for its tree, against origin's default
-/// branch as this clone last fetched it; and how far it is ahead of and
-/// behind that branch. It reads this clone's refs, notes, receipts and runs,
-/// and nothing else. Git is asked a fixed number of times however many
-/// branches there are: `for-each-ref` for the branches and again for how far
-/// each is from the base, `notes list` for the reviews, and one `cat-file
-/// --batch` for every commit, its contract and inputs, and every review.
-#[cfg(unix)]
-fn branch_status(against: Option<&str>) -> Result<serde_json::Value, String> {
-    use serde_json::json;
-    const REMOTE: &str = "origin";
-    let repository = repo::repository().map_err(|_| "not inside a git repository".to_string())?;
-    // Contracts and receipts are looked for from the top level.
-    std::env::set_current_dir(&repository.root)
-        .map_err(|error| format!("cannot enter {}: {error}", repository.root.display()))?;
-    let contract = resolve_contract(PathBuf::from("sykli.rs"));
-    let mut warnings = Vec::new();
-
-    // Every local branch, and every branch of the remote this clone has.
-    let listed = git(&[
-        "for-each-ref",
-        "--format=%(refname)%00%(objectname)%00%(tree)%00%(HEAD)",
-        "refs/heads/",
-        &format!("refs/remotes/{REMOTE}/"),
-    ])?;
-    struct Branch {
-        name: String,
-        commit: String,
-        tree: String,
-        current: bool,
-    }
-    let mut branches = Vec::new();
-    let mut remote_branches = HashMap::new();
-    for line in listed.lines() {
-        let [refname, commit, tree, head] = line.split('\0').collect::<Vec<_>>()[..] else {
-            return Err(format!("unexpected line from git for-each-ref: {line:?}"));
-        };
-        match refname.strip_prefix("refs/heads/") {
-            Some(name) => branches.push(Branch {
-                name: name.to_string(),
-                commit: commit.to_string(),
-                tree: tree.to_string(),
-                current: head == "*",
-            }),
-            None => {
-                remote_branches.insert(refname.to_string(), commit.to_string());
-            }
-        }
-    }
-
-    // The base, as the pre-push hook and `review` find the default branch:
-    // what refs/remotes/origin/HEAD names, else main or master, whichever
-    // this clone has.
-    let tracking = |branch: &str| format!("refs/remotes/{REMOTE}/{branch}");
-    let target = hook::remote_head(repository, REMOTE);
-    let exists = target
-        .as_deref()
-        .is_some_and(|target| remote_branches.contains_key(target));
-    let candidates = if let Some(name) = against {
-        if !repo::branch_name(name) || !remote_branches.contains_key(&tracking(name)) {
-            return Err(format!("unknown branch {REMOTE}/{name}"));
-        }
-        vec![format!("refs/heads/{name}")]
-    } else {
-        hook::default_branches(Some(REMOTE), target.as_deref(), exists).0
-    };
-    let present = candidates
-        .iter()
-        .filter_map(|name| name.strip_prefix("refs/heads/"))
-        .filter(|branch| remote_branches.contains_key(&tracking(branch)))
-        .collect::<Vec<_>>();
-    let base = match present[..] {
-        [branch] => Some((
-            branch.to_string(),
-            remote_branches[&tracking(branch)].clone(),
-        )),
-        _ => {
-            warnings.push(format!(
-                "{REMOTE}'s default branch is unknown here, so the reviews and how far each \
-                 branch is from it are unknown: name it with `git remote set-head {REMOTE} --auto`"
-            ));
-            None
-        }
-    };
-
-    let mut distance = HashMap::new();
-    let mut notes = None;
-    if let Some((branch, _)) = &base {
-        if !branches.is_empty() {
-            match git(&[
-                "for-each-ref",
-                &format!("--format=%(refname)%00%(ahead-behind:{})", tracking(branch)),
-                "refs/heads/",
-            ]) {
-                Ok(listed) => {
-                    for line in listed.lines() {
-                        let counted = line.split_once('\0').and_then(|(refname, counts)| {
-                            let (ahead, behind) = counts.split_once(' ')?;
-                            Some((
-                                refname.strip_prefix("refs/heads/")?.to_string(),
-                                (ahead.parse::<u64>().ok()?, behind.parse::<u64>().ok()?),
-                            ))
-                        });
-                        distance.extend(counted);
-                    }
-                }
-                Err(error) => warnings.push(format!(
-                    "how far each branch is from {REMOTE}/{branch} is unknown (git 2.41 or \
-                     later counts it): {error}"
-                )),
-            }
-        }
-        match git(&["notes", "--ref", review::NOTES, "list"]) {
-            Ok(listed) => {
-                notes = Some(
-                    listed
-                        .lines()
-                        .filter_map(|line| line.split_once(' '))
-                        .map(|(blob, object)| (object.to_string(), blob.to_string()))
-                        .collect::<HashMap<_, _>>(),
-                );
-            }
-            Err(error) => warnings.push(format!("the reviews could not be listed: {error}")),
-        }
-    }
-
-    // One session: every branch's commit, contract and inputs, then every
-    // review note a branch's tree has.
-    let mut revs = branches
-        .iter()
-        .map(|branch| branch.commit.clone())
-        .collect::<Vec<_>>();
-    revs.sort();
-    revs.dedup();
-    let mut session = repository.session(Vec::new());
-    // The base's landing workflow, which each branch is judged against, as
-    // the pre-push hook judges a push against the tip it replaces.
-    // Read as the hook reads a tip: the root contract the base commit
-    // carries (sykli.json, else sykli.rs, which cannot be read), whatever
-    // the checkout holds.
-    let base_land = match &base {
-        Some((_, commit)) => {
-            let names = hook::ROOT_CONTRACTS.map(|name| format!("{commit}:{name}"));
-            let answers = ask_in(&mut session, names.to_vec())?;
-            Some(match hook::contract_in(&answers, commit) {
-                None => Ok(None),
-                Some(path) => {
-                    ContractNames::new(commit, &path).and_then(|names| names.land(&answers))
-                }
-            })
-        }
-        None => None,
-    };
-    let facts = commits_facts(&mut session, &revs, &contract)?;
-    // Approvals are listed only where some contract declares a landing
-    // workflow: without one, nothing waits for a person.
-    let declared = matches!(base_land, Some(Ok(Some(_)) | Err(_)))
-        || facts.iter().any(|fact| {
-            fact.as_ref()
-                .is_ok_and(|(judged, _)| judged.contract.land.is_some())
-        });
-    let mut approvals = None;
-    if declared && base.is_some() {
-        match git(&["notes", "--ref", land::NOTES, "list"]) {
-            Ok(listed) => {
-                approvals = Some(
-                    listed
-                        .lines()
-                        .filter_map(|line| line.split_once(' '))
-                        .map(|(blob, object)| (object.to_string(), blob.to_string()))
-                        .collect::<HashMap<_, _>>(),
-                );
-            }
-            Err(error) => warnings.push(format!("the approvals could not be listed: {error}")),
-        }
-    }
-    let mut blobs = branches
-        .iter()
-        .filter_map(|branch| notes.as_ref()?.get(&branch.tree).cloned())
-        .collect::<Vec<_>>();
-    blobs.extend(
-        branches
-            .iter()
-            .filter_map(|branch| approvals.as_ref()?.get(&branch.tree).cloned()),
-    );
-    let reviews = ask_in(&mut session, blobs)?;
-    session.finish()?;
-    let fact_of = revs
-        .iter()
-        .map(String::as_str)
-        .zip(&facts)
-        .collect::<HashMap<_, _>>();
-    // The paths each branch changes, in one `git diff-tree`, for the
-    // branches some `land.person` pattern could judge.
-    let mut changed = HashMap::new();
-    if let (Some((_, tip)), Some(base_land)) = (&base, &base_land) {
-        let base_person = base_land
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-            .is_some_and(|land| !land.person.is_empty());
-        let mut asked = branches
-            .iter()
-            .filter(|branch| {
-                distance
-                    .get(&branch.name)
-                    .is_none_or(|(ahead, _)| *ahead > 0)
-            })
-            .filter(|branch| {
-                base_person
-                    || fact_of[branch.commit.as_str()]
-                        .as_ref()
-                        .is_ok_and(|(judged, _)| {
-                            judged
-                                .contract
-                                .land
-                                .as_ref()
-                                .is_some_and(|land| !land.person.is_empty())
-                        })
-            })
-            .map(|branch| branch.commit.clone())
-            .collect::<Vec<_>>();
-        asked.sort();
-        asked.dedup();
-        if !asked.is_empty() {
-            match land::changed_from(&repository.root, tip, &asked) {
-                Ok(found) => changed = found,
-                Err(error) => warnings.push(format!(
-                    "the paths each branch changes are unknown, so what waits for a person is \
-                     too: {error}"
-                )),
-            }
-        }
-    }
-
-    let kept = kept_receipts(repository);
-    let forbidden = review::Forbidden::of(repository);
-    let proofs = revs
-        .iter()
-        .zip(&facts)
-        .map(|(rev, fact)| {
-            let verdict = fact
-                .as_ref()
-                .map_err(String::clone)
-                .and_then(|(judged, at)| {
-                    status_of(judged, at, &contract, &kept)
-                        .map(|status| status["verdict"].as_str().unwrap_or("unknown").to_string())
-                });
-            (rev.as_str(), verdict)
-        })
-        .collect::<HashMap<_, _>>();
-
-    let mut entries = Vec::new();
-    for branch in &branches {
-        let proof = match &proofs[branch.commit.as_str()] {
-            Ok(verdict) if verdict == "passed" => "proven".to_string(),
-            Ok(verdict) => verdict.clone(),
-            Err(why) => {
-                warnings.push(format!("{}: the proof is unknown: {why}", branch.name));
-                "unknown".to_string()
-            }
-        };
-        let (ahead, behind) = distance
-            .get(&branch.name)
-            .map_or((None, None), |(ahead, behind)| {
-                (Some(*ahead), Some(*behind))
-            });
-        // The reviewer's evidence, wherever a review is kept for the tree.
-        let mut reviewer = serde_json::Value::Null;
-        let review = match (&base, &notes) {
-            (Some(_), Some(_)) if ahead == Some(0) => Some("-".to_string()),
-            (Some((_, tip)), Some(notes)) => Some(match notes.get(&branch.tree) {
-                None => "none".to_string(),
-                Some(blob) => {
-                    let read = answer(&reviews, blob)
-                        .ok_or_else(|| format!("its note {blob} cannot be read"))
-                        .and_then(|note| review::record_of(&note.bytes, &branch.tree));
-                    if let Ok(record) = &read {
-                        let program = record.reviewer_program.as_ref();
-                        reviewer = json!({
-                            "agent": record.reviewer,
-                            "path": program.map(|program| &program.path),
-                            "sha256": program.map(|program| &program.sha256),
-                            "interpreter": program.and_then(|program| program.interpreter.as_ref()),
-                        });
-                    }
-                    match read {
-                        Err(why) => {
-                            warnings.push(format!(
-                                "{}: the review kept for its tree: {why}",
-                                branch.name
-                            ));
-                            "unreadable".to_string()
-                        }
-                        // A review answers only for the tip it was read
-                        // against.
-                        Ok(record) if record.base != *tip => "stale".to_string(),
-                        // And only with its reviewer's evidence, as the
-                        // pre-push hook judges it.
-                        Ok(record) if review::unproven(&record, &forbidden).is_some() => {
-                            if let Some(why) = review::unproven(&record, &forbidden) {
-                                warnings.push(format!(
-                                    "{}: the review kept for its tree {why}: the pre-push hook \
-                                     refuses it; run `sykli review` with it checked out",
-                                    branch.name
-                                ));
-                            }
-                            "no-evidence".to_string()
-                        }
-                        Ok(record) if record.overruled.is_some() => "overruled".to_string(),
-                        Ok(record) => record.level.to_string(),
-                    }
-                }
-            }),
-            _ => None,
-        };
-        // The landing workflow the branch's commit declares, and where it
-        // stands against the base.
-        let landing = match fact_of[branch.commit.as_str()] {
-            Err(_) => serde_json::Value::Null,
-            Ok((judged, _)) => {
-                let declared = judged.contract.land.clone().unwrap_or_default();
-                let (needs, approval, approved_by) = match (
-                    &base,
-                    &base_land,
-                    land::standing(ahead, behind),
-                ) {
-                    (_, _, land::Standing::Nothing) => (json!(null), json!("-"), json!(null)),
-                    // The hook asks a branch behind the base to merge it in
-                    // first; nothing else is claimed for it until then, nor
-                    // where git cannot count how far it is.
-                    (Some(_), Some(_), land::Standing::Behind) => {
-                        (json!(null), json!("behind"), json!(null))
-                    }
-                    (Some(_), Some(_), land::Standing::Unknown) => {
-                        (json!(null), json!("unknown"), json!(null))
-                    }
-                    (Some((_, tip)), Some(base_land), land::Standing::Judged) => {
-                        let against = match base_land {
-                            Ok(land) => land::Base::Declared(land.as_ref()),
-                            Err(_) => land::Base::Unknown,
-                        };
-                        let needs = land::needs(judged.contract.land.as_ref(), against, || {
-                            changed
-                                .get(&branch.commit)
-                                .cloned()
-                                .ok_or_else(|| "the paths it changes were not listed".to_string())
-                        });
-                        match needs {
-                            Err(why) => {
-                                warnings.push(format!(
-                                    "{}: what it needs to land is unknown: {why}",
-                                    branch.name
-                                ));
-                                (json!(null), json!(null), json!(null))
-                            }
-                            Ok(needs) => {
-                                let (approval, by) = match (&needs.person, &approvals) {
-                                    (None, _) => ("not-needed", None),
-                                    (Some(_), None) => ("unknown", None),
-                                    (Some(_), Some(approvals)) => {
-                                        let note = approvals.get(&branch.tree).map(|blob| {
-                                            answer(&reviews, blob)
-                                                .map(|note| note.bytes.clone())
-                                                .unwrap_or_default()
-                                        });
-                                        match land::kept(note.as_deref(), &branch.tree, tip) {
-                                            land::Kept::None => ("needed", None),
-                                            land::Kept::Approved(approval) => {
-                                                ("approved", Some(approval.by))
-                                            }
-                                            land::Kept::Elsewhere(_) => ("stale", None),
-                                            land::Kept::Unreadable(why) => {
-                                                warnings.push(format!(
-                                                    "{}: the approval kept for its tree: {why}",
-                                                    branch.name
-                                                ));
-                                                ("unreadable", None)
-                                            }
-                                        }
-                                    }
-                                };
-                                let waits = needs.person.clone();
-                                (
-                                    json!({
-                                        "review": needs.review,
-                                        "person": waits.is_some(),
-                                        "touched": waits.as_ref().map_or(Vec::new(), |waits| waits.paths.clone()),
-                                        "changes_land": waits.is_some_and(|waits| waits.workflow),
-                                    }),
-                                    json!(approval),
-                                    json!(by),
-                                )
-                            }
-                        }
-                    }
-                    _ => (json!(null), json!(null), json!(null)),
-                };
-                json!({
-                    "review": declared.review,
-                    "person": declared.person,
-                    "needs": needs,
-                    "approval": approval,
-                    "approved_by": approved_by,
-                })
-            }
-        };
-        entries.push(json!({
-            "branch": branch.name,
-            "current": branch.current,
-            "commit": branch.commit,
-            "tree": branch.tree,
-            "proof": proof,
-            "review": review,
-            "reviewer": reviewer,
-            "ahead": ahead,
-            "behind": behind,
-            "land": landing,
-        }));
-    }
-    Ok(json!({
-        "schema": "sykli-branch-status.v1",
-        "remote": REMOTE,
-        "base": base.map(|(branch, commit)| json!({"branch": branch, "commit": commit})),
-        "branches": entries,
-        "warnings": warnings,
-    }))
-}
-
-/// `sykli status` for a person: what it is against, then one line per
-/// branch, the one checked out marked `*`.
-#[cfg(unix)]
-fn describe_branches(status: &serde_json::Value) -> String {
-    let short = |value: &serde_json::Value| {
-        value
-            .as_str()
-            .map(|text| text.chars().take(12).collect::<String>())
-            .unwrap_or_else(|| "?".into())
-    };
-    let remote = status["remote"].as_str().unwrap_or("?");
-    let mut text = match status["base"]["branch"].as_str() {
-        Some(branch) => format!(
-            "against {remote}/{branch} at {}, as this clone last fetched it\n",
-            short(&status["base"]["commit"])
-        ),
-        None => format!("against nothing: {remote}'s default branch is unknown here\n"),
-    };
-    let branches = status["branches"].as_array().cloned().unwrap_or_default();
-    let width = branches
-        .iter()
-        .map(|branch| {
-            branch["branch"]
-                .as_str()
-                .map_or(1, |name| name.chars().count())
-        })
-        .max()
-        .unwrap_or(0);
-    for branch in &branches {
-        let count = |key: &str| {
-            branch[key]
-                .as_u64()
-                .map_or_else(|| "?".to_string(), |count| count.to_string())
-        };
-        let reviewer = &branch["reviewer"];
-        let interpreter = match reviewer["interpreter"]["path"].as_str() {
-            Some(path) => format!(
-                "; interpreter {path}, sha256 {}",
-                reviewer["interpreter"]["sha256"].as_str().unwrap_or("?")
-            ),
-            None => String::new(),
-        };
-        let by = match (reviewer["agent"].as_str(), reviewer["path"].as_str()) {
-            (Some(agent), Some(path)) => format!(
-                "  by {agent} ({path}, sha256 {}{interpreter})",
-                reviewer["sha256"].as_str().unwrap_or("?")
-            ),
-            (Some(agent), None) => format!("  by {agent} (no reviewer evidence recorded)"),
-            _ => String::new(),
-        };
-        let land = &branch["land"];
-        // A review the landing workflow does not ask for is not shown.
-        let review = if land["needs"]["review"] == false {
-            "off"
-        } else {
-            branch["review"].as_str().unwrap_or("unknown")
-        };
-        let person = land["approval"].as_str().unwrap_or("unknown");
-        let mut waits = land["needs"]["touched"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|path| path.as_str().map(String::from))
-            .collect::<Vec<_>>();
-        if land["needs"]["changes_land"] == true {
-            waits.push("land itself".to_string());
-        }
-        let waits = if matches!(person, "needed" | "stale" | "unreadable") && !waits.is_empty() {
-            const SHOWN: usize = 5;
-            let more = waits.len().saturating_sub(SHOWN);
-            waits.truncate(SHOWN);
-            if more > 0 {
-                waits.push(format!("and {more} more"));
-            }
-            format!("  waits for a person: {}", waits.join(", "))
-        } else {
-            String::new()
-        };
-        text.push_str(&format!(
-            "{} {:width$}  {}  {:<8}  review {:<10}  person {:<10}  {} ahead  {} behind{waits}{by}\n",
-            if branch["current"] == true { "*" } else { " " },
-            branch["branch"].as_str().unwrap_or("?"),
-            short(&branch["commit"]),
-            branch["proof"].as_str().unwrap_or("?"),
-            review,
-            person,
-            count("ahead"),
-            count("behind"),
-        ));
-    }
-    if branches.is_empty() {
-        text.push_str("no local branch\n");
-    }
-    text
-}
-
 /// `verify --json`: the verdict as one `sykli-verify.v1` document, with
 /// what it establishes and what it does not; the exit code is `report`'s.
 fn report_json(
@@ -3953,10 +3125,18 @@ fn report_json(
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|value| serde_json::from_value::<Outcome>(value["outcome"].clone()).ok());
     if let Some(first) = first {
-        eprintln!("refused: {}", refusal(first));
+        diagnostic(
+            i32::from(exit),
+            if first.name == "selection" {
+                "partial"
+            } else {
+                "refused"
+            },
+            Some(&refusal(first)),
+        );
     }
     if let Some(error) = &error {
-        eprintln!("error: {error}");
+        diagnostic(2, "error", Some(&error.to_string()));
     }
     println!(
         "{}",
@@ -3968,6 +3148,7 @@ fn report_json(
                 None => json!({"kind": "checkout"}),
             },
             "verified": exit == 0,
+            "verdict": match first.map(|check|check.name) { Some("selection") => "partial", _ if exit==0 => "passed", _ => "failed" },
             "claimed_outcome": claimed_outcome,
             "exit": exit,
             "stage": first.map(|check| check.name),
@@ -4468,6 +3649,7 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Outcome {
+    Partial,
     Passed,
     Failed,
     Errored,
@@ -4583,6 +3765,8 @@ fn is_reusable(reuse: &bool) -> bool {
 
 #[derive(Serialize)]
 struct Receipt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected: Option<Vec<String>>,
     schema: &'static str,
     contract_hash: String,
     /// SHA-256 of the bytes of the lock file beside the contract (`sykli.lock`)
@@ -4761,16 +3945,25 @@ fn cache_entries(directory: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)>
 
 /// How a run ended, for its caller.
 enum Ran {
+    Partial,
     /// Every task was decided and the receipt is durable: whether the run
     /// passed, and where its receipt is.
-    Concluded { passed: bool, receipt: PathBuf },
+    Concluded {
+        passed: bool,
+        receipt: PathBuf,
+    },
     /// Stopped on a signal: the attempts sykli signalled are interrupted,
     /// and no receipt is written; `sykli resume --run` continues it.
     #[cfg_attr(not(unix), allow(dead_code))]
-    Interrupted { run: String, signal: i32 },
+    Interrupted {
+        run: String,
+        signal: i32,
+    },
     /// Handed to a detached coordinator once its record was durable.
     #[cfg_attr(not(unix), allow(dead_code))]
-    Detached { run: String },
+    Detached {
+        run: String,
+    },
 }
 
 /// Where progress lines and task output go.
@@ -4859,6 +4052,7 @@ fn checkpoint(point: &str) -> Result<(), String> {
 
 /// Run a contract: record the run durably before any task is dispatched
 /// (Unix), decide every task, and write the receipt from what was accepted.
+#[allow(clippy::too_many_arguments)]
 fn run(
     contract_path: &Path,
     contract: &Contract,
@@ -4867,6 +4061,7 @@ fn run(
     lock_digest: Option<String>,
     json: bool,
     detach: bool,
+    changed: &[PathBuf],
 ) -> Result<Ran, String> {
     // Stamped before any task runs, so the receipt's run time brackets every
     // task time it contains.
@@ -4880,18 +4075,37 @@ fn run(
     if let Some(refusal) = undeclared_refusal(contract, contract_path)? {
         return Err(refusal);
     }
+    let selected = if changed.is_empty() {
+        None
+    } else {
+        Some(selection::include_dependencies(
+            contract,
+            levels,
+            &affected(contract, levels, changed)?,
+        ))
+    };
+    // A selected task must use exactly the key plan and a full gate use.
+    let runtime = graph_runtime(contract)?;
+    let projected = selection::project(contract, selected.as_deref())?;
+    let contract = projected.as_ref();
+    let narrowed;
+    let levels = if selected.is_some() {
+        narrowed = sykli::validate(contract).map_err(|e| e.to_string())?;
+        &narrowed
+    } else {
+        levels
+    };
     let subject = subject(contract, contract_path)?;
     // Before the run is recorded: a directory that cannot be made or held
     // is a run that cannot be evaluated, not a task that errored.
     worktree_cache::prepare(contract)?;
-    let runtime = graph_runtime(contract)?;
     let cache = LocalCache::new(Path::new(&subject.repository));
     cache.bound();
     let progress = Progress::of(json);
     #[cfg(unix)]
     {
         checkpoint("before-record")?;
-        let request = runs::Request::new(
+        let mut request = runs::Request::new(
             canonical_contract(&contract_hash).map_err(|error| error.to_string())?,
             contract_path,
             contract_hash,
@@ -4906,6 +4120,7 @@ fn run(
             run_started_at_ms,
             detach,
         )?;
+        request.selected = selected;
         let coordinator = runs::Coordinator::create(request)?;
         if detach {
             return coordinator.detach().map(|run| Ran::Detached { run });
@@ -4927,6 +4142,7 @@ fn run(
         .map(|record| record.ok_or("a task was left undecided"))
         .collect::<Result<Vec<_>, _>>()?;
         let receipt = Receipt {
+            selected,
             schema: "sykli-receipt.v1",
             contract_hash,
             lock_digest,
@@ -4999,6 +4215,7 @@ fn coordinate(
         .map(|record| record.ok_or("a decided task has no accepted record"))
         .collect::<Result<Vec<_>, _>>()?;
     let receipt = Receipt {
+        selected: request.selected.clone(),
         schema: "sykli-receipt.v1",
         contract_hash: request.contract_hash.clone(),
         lock_digest: request.lock_digest.clone(),
@@ -5043,6 +4260,9 @@ fn conclude(
     } else {
         Outcome::Failed
     };
+    if receipt.selected.is_some() && matches!(receipt.outcome, Outcome::Passed | Outcome::Cached) {
+        receipt.outcome = Outcome::Partial;
+    }
     // Every task, executed or reused, records the inputs as this run read
     // them, the same records the subject's inputs digest covers, and the
     // contract inputs its key covers.
@@ -5102,6 +4322,9 @@ fn conclude(
     {
         worktree_cache::bound();
         worktree_cache::remove_pruned();
+    }
+    if receipt.outcome == Outcome::Partial {
+        return Ok(Ran::Partial);
     }
     Ok(Ran::Concluded {
         passed: matches!(receipt.outcome, Outcome::Passed | Outcome::Cached),
@@ -5249,7 +4472,7 @@ fn execute(
                         Outcome::Passed => progress.line("passed", &task.name),
                         Outcome::Failed => eprintln!("failed: {}", task.name),
                         Outcome::Errored => eprintln!("errored: {}", task.name),
-                        Outcome::Cached | Outcome::Blocked => unreachable!(),
+                        Outcome::Partial | Outcome::Cached | Outcome::Blocked => unreachable!(),
                     }
                     decided[index] = Some(record);
                 }
@@ -7438,6 +6661,7 @@ fn git(args: &[&str]) -> Result<String, String> {
 /// so older sykli binaries can verify receipts from newer ones.
 #[derive(Deserialize)]
 struct ReceiptSummary {
+    selected: Option<Vec<String>>,
     schema: String,
     contract_hash: String,
     /// Checked only for a contract outside the repository; None on receipts
@@ -7598,6 +6822,7 @@ fn verify_checkout(receipt_path: &Path, contract_path: &Path) -> Result<Vec<Chec
     if !contract_checks(&mut checks, &receipt, &contract_hash, lock, outside) {
         return Ok(checks);
     }
+    let contract = selection::project(&contract, receipt.selected.as_deref())?;
     // A receipt's own input records must hash to its inputs digest, the
     // one the checkout's files are compared with below.
     if let Some(check) = records_check(&receipt)? {
@@ -9044,7 +8269,8 @@ pub(crate) fn judge(
     if checks.iter().any(|check| !check.ok) {
         return Ok(checks);
     }
-    checks.push(inputs_check(&receipt, &judged.contract, at)?);
+    let contract = selection::project(&judged.contract, receipt.selected.as_deref())?;
+    checks.push(inputs_check(&receipt, &contract, at)?);
     if checks.iter().any(|check| !check.ok) {
         return Ok(checks);
     }
@@ -9052,14 +8278,14 @@ pub(crate) fn judge(
         .contract_inputs
         .as_ref()
         .map(|(directory, records)| (directory.as_path(), records));
-    if let Some(check) = contract_inputs_check(&receipt, &judged.contract, beside) {
+    if let Some(check) = contract_inputs_check(&receipt, &contract, beside) {
         let ok = check.ok;
         checks.push(check);
         if !ok {
             return Ok(checks);
         }
     }
-    record_checks(&mut checks, &receipt, &judged.contract);
+    record_checks(&mut checks, &receipt, &contract);
     Ok(checks)
 }
 
@@ -9298,7 +8524,11 @@ fn record_checks(checks: &mut Vec<Check>, receipt: &ReceiptSummary, contract: &C
                     .tasks
                     .iter()
                     .all(|r| matches!(r.outcome.as_str(), "passed" | "cached"));
-                let claims_good = matches!(receipt.outcome.as_str(), "passed" | "cached");
+                let claims_good = if receipt.selected.is_some() {
+                    receipt.outcome == "partial"
+                } else {
+                    matches!(receipt.outcome.as_str(), "passed" | "cached")
+                };
                 (all_good != claims_good).then(|| {
                     format!(
                         "receipt outcome {} disagrees with its task records",
@@ -9321,6 +8551,16 @@ fn record_checks(checks: &mut Vec<Check>, receipt: &ReceiptSummary, contract: &C
         .tasks
         .iter()
         .all(|record| record.importable && matches!(record.outcome.as_str(), "passed" | "cached"));
+    if receipt.selected.is_some() && receipt.outcome == "partial" && tasks_ok {
+        checks.push(Check {
+            name: "selection",
+            expected: "a full run".into(),
+            actual: "partial: only selected tasks ran".into(),
+            ok: false,
+            failure_code: PARTIAL,
+        });
+        return;
+    }
     checks.push(Check {
         name: "outcome",
         expected: "passed or cached with complete task records".into(),
@@ -9334,16 +8574,13 @@ fn record_checks(checks: &mut Vec<Check>, receipt: &ReceiptSummary, contract: &C
     });
 }
 
-/// Verify exit codes are stages, like a CI pipeline: checks run in order and
-/// the first failing stage decides, so gates can branch on the code.
-/// 1 — the work is bad; 2 — cannot verify (not a receipt, unreadable input,
-/// git or contract error; matches the house exit-2 misuse convention);
-/// 3 — receipt is stale for this tree, re-run sykli; 4 — the contract
-/// drifted from the receipt, re-lock or investigate.
+/// The first failed check names the stage. Both tree and contract drift
+/// refuse the receipt; partial coverage is never a successful verification.
+const PARTIAL: u8 = 4;
 const OUTCOME_FAILED: u8 = 1;
 const NOT_VERIFIABLE: u8 = 2;
 const TREE_MISMATCH: u8 = 3;
-const CONTRACT_MISMATCH: u8 = 4;
+const CONTRACT_MISMATCH: u8 = 3;
 
 fn report(checks: &[Check]) -> ExitCode {
     for check in checks {
@@ -10254,6 +9491,7 @@ mod tests {
         let cache = LocalCache::new(&root);
         let first = execute_all(&cached_contract, &[vec![0]], &runtime, &cache);
         let receipt = Receipt {
+            selected: None,
             schema: "sykli-receipt.v1",
             contract_hash: "test".into(),
             lock_digest: None,

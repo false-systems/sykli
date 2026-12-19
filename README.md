@@ -173,12 +173,12 @@ reviewing or merging anything.
 Sykli is one of four small tools for working with coding agents. Each one does
 one job and works alone.
 
-<img src="docs/assets/loop.svg" alt="A piece of work moves through five steps: start, check, review, land, deploy. toimija starts it. sykli checks and reviews it, lets it land on main only with proof and a review, and runs the deploy. ohjaa holds what agents know, and vessa counts what agents used and points each commit back to its session." width="100%">
+<img src="docs/assets/loop.svg" alt="Toimija starts a session. Sykli checks and reviews the change. A person or a gated workflow lands it. Vessa traces the commit back to its sessions. Ohjaa records decisions." width="100%">
 
 - **toimija** starts the session and tells the agent where the work stands.
-- **sykli** decides whether a change may reach main: it runs the declared checks, keeps the proof and has a second agent review the change, and its hook refuses a push to main without both. Deploys run through it too.
+- **sykli** runs the checks, verifies receipts and requests an independent review.
 - **ohjaa** holds what agents are told, and writes it into each agent's own instruction file. A person decides it.
-- **vessa** counts what agents used, and points each commit back to the agent sessions behind it.
+- **vessa** links commits to local sessions where the hook finds a match.
 
 [Your first loop](https://github.com/false-systems/toimija/blob/main/docs/first-loop.md) walks one small change through all four.
 

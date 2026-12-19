@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const REFUSED: u8 = 1;
+const REFUSED: u8 = 3;
 const CANNOT_EVALUATE: u8 = 2;
 
 /// Git runs hooks from the repository root; make sure of it, since the
@@ -145,7 +145,7 @@ pub(crate) fn pre_commit(contract: Option<&Path>) -> ExitCode {
         Err(error) => return cannot(error),
     }
     let receipt = match load_pinned(&contract).and_then(|((loaded, levels, hash), lock)| {
-        run(&contract, &loaded, &levels, hash, lock, false, false)
+        run(&contract, &loaded, &levels, hash, lock, false, false, &[])
     }) {
         Ok(crate::Ran::Concluded {
             passed: true,
@@ -159,6 +159,9 @@ pub(crate) fn pre_commit(contract: Option<&Path>) -> ExitCode {
                 "the graph failed on the staged tree; see {}",
                 receipt.display()
             ));
+        }
+        Ok(crate::Ran::Partial) => {
+            return refuse("partial runs cannot prove the staged tree".into());
         }
         Ok(crate::Ran::Interrupted { run, signal }) => {
             return cannot(format!(

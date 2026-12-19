@@ -364,7 +364,7 @@ fn exported_git_locations_do_not_steer_a_given_repository() {
         let out = sykli(&repo, &push, Some(&line));
         assert_eq!(
             out.status.code(),
-            Some(1),
+            Some(3),
             "{env:?}: {}",
             text_of(&out.stderr)
         );

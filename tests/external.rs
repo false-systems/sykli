@@ -390,7 +390,7 @@ fn verify_commit_refuses_a_receipt_of_another_contract_version() {
     let edited = READS_FILE.replace("= one", "= one && true");
     fs::write(&contract, &edited).unwrap();
     let out = verify(repo, &old, &contract, Some("HEAD"));
-    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stdout));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stdout));
     assert!(refusal(&out).contains("contract lock"));
 
     // Locked, it is the contract now, and the old receipt is not a run of it.
@@ -401,7 +401,7 @@ fn verify_commit_refuses_a_receipt_of_another_contract_version() {
     );
     for commit in [Some("HEAD"), None] {
         let out = verify(repo, &old, &contract, commit);
-        assert_eq!(out.status.code(), Some(4), "{}", text(&out.stdout));
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out.stdout));
         let reason = refusal(&out);
         assert!(reason.starts_with("refused: contract expected"), "{reason}");
         assert!(reason.contains(contract.to_str().unwrap()), "{reason}");
@@ -432,7 +432,7 @@ fn a_receipt_for_a_contract_outside_the_repository_must_name_its_lock() {
     );
     for commit in [Some("HEAD"), None] {
         let out = verify(repo, &path, &contract, commit);
-        assert_eq!(out.status.code(), Some(4), "{}", text(&out.stdout));
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out.stdout));
         let reason = refusal(&out);
         assert!(reason.starts_with("refused: lock expected"), "{reason}");
         assert!(reason.contains("sykli.lock"), "{reason}");
@@ -444,7 +444,7 @@ fn a_receipt_for_a_contract_outside_the_repository_must_name_its_lock() {
     value.as_object_mut().unwrap().remove("lock_digest");
     fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     let out = verify(repo, &path, &contract, Some("HEAD"));
-    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stdout));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stdout));
 
     // Without a lock, a receipt that ran without one verifies.
     fs::remove_file(scratch.config.join("sykli.lock")).unwrap();
@@ -1135,7 +1135,7 @@ fn pre_push_with_a_contract_outside_the_repository_gates_the_default_branch() {
     let run = sykli(repo, &["run", contract.to_str().unwrap()]);
     assert_eq!(run.status.code(), Some(1), "{}", text(&run.stderr));
     let out = pre_push(repo, Some(&contract), &broken, "refs/heads/main");
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let message = text(&out.stderr);
     assert!(message.contains("refusing to push"), "{message}");
     assert!(message.contains("outcome"), "{message}");
@@ -1171,7 +1171,7 @@ fn pre_push_with_a_contract_outside_the_repository_gates_the_default_branch() {
             .success()
     );
     let out = pre_push(repo, Some(&contract), &fixed, "refs/heads/main");
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("contract expected"));
 
     // A contract that is not there cannot gate anything.
@@ -1200,7 +1200,7 @@ fn pre_commit_with_a_contract_outside_the_repository_checks_the_staged_tree() {
     fs::write(repo.join("file.txt"), "broken\n").unwrap();
     git(repo, &["add", "file.txt"]);
     let out = hook(&contract);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("refusing the commit"));
 
     fs::write(repo.join("file.txt"), "one\n").unwrap();
@@ -1469,7 +1469,7 @@ fn naming_the_branch_refuses_the_pushes_a_guess_let_through() {
     let head = commit(repo, "no receipt");
     let push = |flags: &[&str], to: &str| pre_push_flags(repo, &contract, flags, &head, to);
     let refused = |out: Output| {
-        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
         assert!(text(&out.stderr).contains("refusing to push"));
     };
 
@@ -1500,7 +1500,7 @@ fn pre_push_refusals_name_the_step_that_helps() {
     // Edited without re-locking: no run passes until the edit is accepted.
     fs::write(&contract, READS_FILE.replace("= one", "= one && true")).unwrap();
     let out = pre_push(repo, Some(&contract), &head, "refs/heads/main");
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let message = text(&out.stderr);
     assert!(
         message.contains(&format!("sykli lock {}", contract.display())),
@@ -1526,7 +1526,7 @@ fn pre_push_refusals_name_the_step_that_helps() {
         };
         fs::write(repo.join(".git/info/exclude"), exclude).unwrap();
         let out = pre_push(repo, Some(&inside), &head, "refs/heads/main");
-        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
         let message = text(&out.stderr);
         assert!(message.contains("outside the worktree"), "{message}");
         assert!(!message.contains("sykli run"), "{message}");
