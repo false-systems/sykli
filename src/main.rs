@@ -383,8 +383,10 @@ enum Command {
     #[command(after_help = "Exit codes:\n  \
         0  the run concluded and passed\n  \
         1  the run concluded and a task failed\n  \
-        2  unknown run, busy, or a run whose source, contract or runtime changed since it\n     \
+        2  unknown run or a run whose source, contract or runtime changed since it\n     \
            was requested\n  \
+        4  selected tasks passed; the check is partial\n  \
+        75  a coordinator or attempt is still running\n  \
         128+N  stopped again by signal N\n\n\
         --run ID continues a graph run whose coordinator ended (crashed, killed, or stopped\n\
         on a signal) from its journal. Tasks with an accepted outcome are kept, failed ones\n\
@@ -2468,8 +2470,13 @@ fn main() -> ExitCode {
         } => match resume_run(&run, assume_ended, json) {
             Ok(ran) => exit_for(ran, json),
             Err(error) => {
-                diagnostic(2, "error", Some(&error.to_string()));
-                ExitCode::from(2)
+                let code = if error.starts_with("run-busy:") {
+                    75
+                } else {
+                    2
+                };
+                diagnostic(code, "error", Some(&error));
+                ExitCode::from(code as u8)
             }
         },
         #[cfg(unix)]

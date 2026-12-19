@@ -494,7 +494,7 @@ budget leaves (`sykli/pruned-runs/`).
 `sykli resume --run ID` takes over a run whose coordinator ended. Tasks with
 a recorded outcome are kept, failed ones included. Each lost or interrupted
 task is retried as a new attempt that supersedes the old one, which stays in
-the history. Resume is refused while the run's coordinator, or a process of
+the history. Resume exits 75 while the run's coordinator, or a process of
 one of its attempts, is still alive (its lease is held, or its process group
 still exists; `--assume-ended` overrides the group check when that id now
 belongs to an unrelated process), and when the worktree's source, the

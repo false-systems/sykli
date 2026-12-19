@@ -774,7 +774,7 @@ fn window_04_an_orphan_that_exits_zero_unobserved_is_lost_not_passed() {
     assert_eq!(status["state"], "lost");
     assert_eq!(state(&status, "t"), "running", "the orphan holds its lease");
     let refused = f.resume(&run);
-    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(refused.status.code(), Some(75));
     assert!(
         text(&refused.stderr).contains("still running"),
         "{}",
@@ -1509,7 +1509,7 @@ fn a_detached_run_outlives_its_client() {
     assert_eq!(f.commit_status("HEAD")["verdict"], "passed");
 }
 
-/// A resume never takes over a run whose coordinator is alive: it exits 2
+/// A resume never takes over a run whose coordinator is alive: it exits 75
 /// with `run-busy`, records nothing, and the run goes on. The words are the
 /// lease's busy error (`journal::Lease::acquire`) as `Coordinator::reopen`
 /// maps it, so a rename on either side alone shows here.
@@ -1528,10 +1528,12 @@ fn resume_refuses_a_run_whose_coordinator_is_alive() {
     let before = records();
 
     let out = f.resume(&run);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(75), "{}", text(&out.stderr));
+    let failure: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(failure["code"], 75);
     assert_eq!(
-        text(&out.stderr),
-        format!("error: run-busy: run {run}'s coordinator is still running\n")
+        failure["cause"],
+        format!("run-busy: run {run}'s coordinator is still running")
     );
     assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
     assert_eq!(records(), before, "a refused resume records nothing");
@@ -2063,7 +2065,7 @@ fn a_task_that_drops_its_lease_is_running_while_its_group_lives() {
     let status = f.status(&run);
     assert_eq!(state(&status, "t"), "running", "{status}");
     let refused = f.resume(&run);
-    assert_eq!(refused.status.code(), Some(2), "{}", text(&refused.stderr));
+    assert_eq!(refused.status.code(), Some(75), "{}", text(&refused.stderr));
     assert!(
         text(&refused.stderr).contains("still running"),
         "{}",
@@ -2126,7 +2128,7 @@ fn an_attempt_whose_end_was_not_recorded_is_running_while_its_lease_is_held() {
     let status = f.status(&run);
     assert_eq!(state(&status, "t"), "running", "{status}");
     let refused = f.resume(&run);
-    assert_eq!(refused.status.code(), Some(2), "{}", text(&refused.stderr));
+    assert_eq!(refused.status.code(), Some(75), "{}", text(&refused.stderr));
     // Refused for the lease, not for a process group.
     assert!(
         text(&refused.stderr).contains("is still running without a coordinator"),

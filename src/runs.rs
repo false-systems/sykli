@@ -974,7 +974,7 @@ impl Coordinator {
             if let Some(group) = group.filter(|group| journal::group_exists(*group)) {
                 if !assume_ended {
                     return Err(format!(
-                        "task {}'s attempt {} may be still running without a coordinator: its \
+                        "run-busy: task {}'s attempt {} may be still running without a coordinator: its \
                          process group {group} still exists. Wait for it to end, or stop it, \
                          then resume; if that group now belongs to an unrelated process, \
                          resume with --assume-ended",
@@ -986,7 +986,7 @@ impl Coordinator {
             }
             if Lease::observe(&directory.join("attempt-leases").join(&attempt.id))? {
                 return Err(format!(
-                    "task {}'s attempt {} is still running without a coordinator (process \
+                    "run-busy: task {}'s attempt {} is still running without a coordinator (process \
                      group {}); wait for it to end, or stop it, then resume",
                     attempt.task,
                     attempt.id,
