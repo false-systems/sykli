@@ -396,6 +396,50 @@ fn a_concluded_run_emits_one_occurrence_beside_its_receipt() {
 }
 
 #[test]
+fn retention_evicts_the_oldest_raw_event_only() {
+    let f = Fixture::new("retention", "original\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    let dir = f.repo.join(".git/false/occurrences");
+    fs::create_dir_all(&dir).unwrap();
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    for i in 0..201 {
+        let (source, kind) = if i % 2 == 0 {
+            ("vessa", "session.traced")
+        } else {
+            ("toimija", "work.started")
+        };
+        let event = json!({
+            "id": i.to_string(), "source": source, "type": kind, "severity": "info",
+            "timestamp": "2026-01-01T00:00:00Z", "schema_id": format!("sdlc.{kind}"),
+            "schema_version": "1", "data": {}, "enrichment_state": if i == 200 { "entity_resolved" } else { "raw" }
+        });
+        let path = dir.join(format!("{i}.json"));
+        fs::write(&path, event.to_string()).unwrap();
+        if i == 0 || i == 200 {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+    for (name, data) in [("notes.json", "{}"), ("broken.json", "{")] {
+        fs::write(dir.join(name), data).unwrap();
+    }
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let (_, check) = f.occurrence();
+    assert_eq!(check["type"], "check.finished");
+    assert!(!dir.join("0.json").exists());
+    assert!(dir.join("200.json").is_file());
+    assert_eq!(fs::read_to_string(dir.join("notes.json")).unwrap(), "{}");
+    assert_eq!(fs::read_to_string(dir.join("broken.json")).unwrap(), "{");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 203);
+}
+
+#[test]
 fn a_dirty_run_names_the_tested_tree_not_the_untested_commit() {
     let f = Fixture::new("dirty-event", "original\n", |_| {
         vec![("pass".into(), "true".into(), vec![])]
