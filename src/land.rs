@@ -291,7 +291,6 @@ pub(crate) fn command(remote: &str, branch: Option<&str>, why: &str) -> std::pro
             }
             review::person_at_terminal_to(
                 "approves a change",
-                &|name| std::env::var_os(name).is_some(),
                 review::processes_above(std::process::id())
                     .and_then(|processes| review::agent_among(&processes, std::process::id())),
                 std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
@@ -939,37 +938,20 @@ mod tests {
 
         #[test]
         fn only_a_person_approves() {
-            let error = crate::review::person_at_terminal_to(
-                "approves a change",
-                &|name| name == "CLAUDECODE",
-                Ok(None),
-                true,
-            )
-            .unwrap_err();
-            assert!(error.contains("only a person approves a change"), "{error}");
-            assert!(error.contains("CLAUDECODE"), "{error}");
+            // A person at a terminal can approve even with an inherited
+            // agent marker (the marker is not proof of an agent).
+            assert!(
+                crate::review::person_at_terminal_to("approves a change", Ok(None), true).is_ok()
+            );
             let above = Ok(Some("codex (pid 7)".to_string()));
             let error =
-                crate::review::person_at_terminal_to("approves a change", &|_| false, above, true)
-                    .unwrap_err();
+                crate::review::person_at_terminal_to("approves a change", above, true).unwrap_err();
             assert!(error.contains("codex (pid 7)"), "{error}");
             assert!(
-                crate::review::person_at_terminal_to(
-                    "approves a change",
-                    &|_| false,
-                    Ok(None),
-                    false
-                )
-                .is_err()
+                crate::review::person_at_terminal_to("approves a change", Ok(None), false).is_err()
             );
             assert!(
-                crate::review::person_at_terminal_to(
-                    "approves a change",
-                    &|_| false,
-                    Ok(None),
-                    true
-                )
-                .is_ok()
+                crate::review::person_at_terminal_to("approves a change", Ok(None), true).is_ok()
             );
         }
     }

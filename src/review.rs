@@ -994,34 +994,29 @@ const AGENT_PROGRAMS: [&str; 6] = [
 /// Programs that run an agent CLI written as a script, named by the script.
 const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 
-/// Overruling is refused to the agent sessions sykli can recognise: one
-/// whose marker is in the environment (`AGENT_MARKERS`), one with an agent
-/// CLI or `toimija run` among the processes that started this one
+/// Overruling is refused to the agent sessions sykli can recognise: one with
+/// an agent CLI or `toimija run` among the processes that started this one
 /// (`agent_above`: what `agent_among` found, or why the processes could not
-/// be read), and anything not at a terminal. It is not proof of a person:
-/// a process can unset the markers, start this one detached from its own
-/// ancestry, and give it a terminal.
+/// be read), and anything not at a terminal. An environment marker
+/// (`AGENT_MARKERS`) is not proof of an agent: a shell opened in an agent
+/// CLI's integrated terminal inherits the marker, so a person typing there
+/// carries it too. The check is not proof of a person either: a process can
+/// unset the markers, start this one detached from its own ancestry, and
+/// give it a terminal.
 pub(crate) fn person_at_terminal(
-    env: &dyn Fn(&str) -> bool,
     agent_above: Result<Option<String>, String>,
     terminal: bool,
 ) -> Result<(), String> {
-    person_at_terminal_to("overrules a review", env, agent_above, terminal)
+    person_at_terminal_to("overrules a review", agent_above, terminal)
 }
 
 /// `person_at_terminal` for what a person does (`act`, as in "only a person
 /// approves a change"): `sykli approve` makes the same check.
 pub(crate) fn person_at_terminal_to(
     act: &str,
-    env: &dyn Fn(&str) -> bool,
     agent_above: Result<Option<String>, String>,
     terminal: bool,
 ) -> Result<(), String> {
-    if let Some(marker) = AGENT_MARKERS.iter().find(|name| env(name)) {
-        return Err(format!(
-            "only a person {act}: this is an agent session ({marker} is set)"
-        ));
-    }
     match agent_above {
         Ok(None) => {}
         Ok(Some(agent)) => {
@@ -2046,7 +2041,6 @@ pub(crate) fn command(remote: &str, branch: Option<&str>, overrule_why: Option<&
                     Err("--overrule takes the reason, in words".to_string())
                 }
                 Some(why) => person_at_terminal(
-                    &|name| std::env::var_os(name).is_some(),
                     processes_above(std::process::id())
                         .and_then(|processes| agent_among(&processes, std::process::id())),
                     std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
@@ -2206,32 +2200,30 @@ pub(crate) mod tests {
         assert_eq!(choose(&claude, &[]), None);
     }
 
+    /// A shell opened in an agent CLI's integrated terminal inherits the
+    /// agent's marker; the person typing there is still a person. The marker
+    /// is not proof of an agent, so it does not refuse on its own.
     #[test]
-    fn a_toimija_session_cannot_overrule_with_the_agents_own_markers_unset() {
-        for marker in ["TOIMIJA_SESSION", "TOIMIJA_RUN", "TOIMIJA_RUN_ID"] {
-            let error = person_at_terminal(&|name| name == marker, Ok(None), true).unwrap_err();
-            assert!(error.contains(marker), "{error}");
-        }
+    fn a_person_at_a_terminal_can_overrule_even_with_an_inherited_marker() {
+        assert!(person_at_terminal(Ok(None), true).is_ok());
     }
 
     #[test]
-    fn an_agent_or_a_pipe_cannot_overrule() {
-        let error = person_at_terminal(&|name| name == "CLAUDECODE", Ok(None), true).unwrap_err();
-        assert!(error.contains("CLAUDECODE"), "{error}");
-        assert!(person_at_terminal(&|_| false, Ok(None), false).is_err());
-        assert!(person_at_terminal(&|_| false, Ok(None), true).is_ok());
+    fn a_pipe_cannot_overrule() {
+        assert!(person_at_terminal(Ok(None), false).is_err());
+        assert!(person_at_terminal(Ok(None), true).is_ok());
     }
 
     /// The audit's way past the markers: unset them, and give the command a
     /// terminal (`script`). The agent is still among the processes above.
     #[test]
-    fn an_agent_above_this_process_cannot_overrule_with_its_markers_unset() {
+    fn an_agent_above_this_process_cannot_overrule() {
         let above = Ok(Some("claude (pid 58209)".to_string()));
-        let error = person_at_terminal(&|_| false, above, true).unwrap_err();
+        let error = person_at_terminal(above, true).unwrap_err();
         assert!(error.contains("claude (pid 58209)"), "{error}");
         assert!(error.contains("only a person overrules"), "{error}");
         // Unreadable is not "no agent".
-        let error = person_at_terminal(&|_| false, Err("no /bin/ps".into()), true).unwrap_err();
+        let error = person_at_terminal(Err("no /bin/ps".into()), true).unwrap_err();
         assert!(error.contains("cannot be read"), "{error}");
         assert!(error.contains("no /bin/ps"), "{error}");
     }
