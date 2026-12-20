@@ -1,0 +1,7 @@
+# Built-in harness.v1 profile. Shape: false-brain agent-tooling/contracts/harness.v1.md.
+# Sykli reads the review facet only; other facets are other tools' data.
+schema: harness.v1
+name: pi
+display: pi
+launch:
+  prompt: positional
