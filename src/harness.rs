@@ -317,4 +317,31 @@ mod tests {
         let error = parse_profile(blank, Path::new("blank.yaml")).unwrap_err();
         assert!(error.contains("name"), "{error}");
     }
+
+    /// The golden fixture of the contract, vendored from false-brain
+    /// `agent-tooling/contracts/harness.v1.fixture.json`. Sykli's reader must
+    /// load it and read its `review` facet: `vibe` declares `can: false`, so
+    /// sykli never starts it as a reviewer, though its authorship markers
+    /// name it as an author.
+    #[test]
+    fn the_golden_fixture_loads_and_delivers() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("harness.v1.fixture.json");
+        let text = fs::read_to_string(&path).unwrap();
+        let profile: HarnessProfile = serde_json::from_str(&text).unwrap();
+        validate(&profile, &path).unwrap();
+        assert_eq!(profile.name, "vibe");
+        let review = profile.review.as_ref().unwrap();
+        assert!(!review.can);
+        assert_eq!(review.adapter, None);
+        assert_eq!(
+            review.authorship,
+            ["vibe".to_string(), "mistral".to_string()]
+        );
+
+        let mut harnesses = Harnesses::builtin();
+        harnesses.insert(profile, Origin::Repository);
+        assert!(!harnesses.can_review("vibe"));
+    }
 }
