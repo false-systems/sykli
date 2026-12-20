@@ -2204,6 +2204,21 @@ pub(crate) mod tests {
         assert_eq!(choose(&claude, &[]), None);
     }
 
+    /// `review.authorship` names an author independently of `review.can`: a
+    /// harness that cannot review still gets credit for a change it wrote.
+    #[test]
+    fn an_author_is_named_even_for_a_harness_that_cannot_review() {
+        let harnesses = Harnesses::with_profile(
+            "schema: harness.v1\nname: vibe\nreview:\n  can: false\n  authorship: [vibe, mistral]\n",
+            crate::harness::Origin::Global,
+        );
+        assert!(!harnesses.can_review("vibe"));
+        assert_eq!(
+            authors("Co-Authored-By: Mistral <bot@mistral.ai>\n", &harnesses),
+            BTreeSet::from(["vibe".to_string()])
+        );
+    }
+
     /// A shell opened in an agent CLI's integrated terminal inherits the
     /// agent's marker; the person typing there is still a person. The marker
     /// is not proof of an agent, so it does not refuse on its own.

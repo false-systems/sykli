@@ -188,14 +188,13 @@ impl Harnesses {
         })
     }
 
-    /// Every (harness name, authorship markers) pair for the reviewable
-    /// harnesses: what `authors` matches a trailer against.
+    /// Every (harness name, authorship markers) pair, independent of whether
+    /// the harness may review: what `authors` matches a trailer against, so a
+    /// change's author is known even for a harness that cannot review it.
     pub fn authorship(&self) -> impl Iterator<Item = (&str, &[String])> {
         self.by_name.values().filter_map(|sourced| {
             let review = sourced.profile.review.as_ref()?;
-            review
-                .can
-                .then_some((sourced.profile.name.as_str(), review.authorship.as_slice()))
+            Some((sourced.profile.name.as_str(), review.authorship.as_slice()))
         })
     }
 
@@ -329,8 +328,8 @@ mod tests {
             .join("fixtures")
             .join("harness.v1.fixture.json");
         let text = fs::read_to_string(&path).unwrap();
-        let profile: HarnessProfile = serde_json::from_str(&text).unwrap();
-        validate(&profile, &path).unwrap();
+        // Through the production reader (serde_yaml), not a JSON-only parse.
+        let profile = parse_profile(&text, &path).unwrap();
         assert_eq!(profile.name, "vibe");
         let review = profile.review.as_ref().unwrap();
         assert!(!review.can);
@@ -342,6 +341,15 @@ mod tests {
 
         let mut harnesses = Harnesses::builtin();
         harnesses.insert(profile, Origin::Repository);
+        // `can: false` keeps vibe out of the reviewers, but its authorship
+        // markers still name it as an author.
         assert!(!harnesses.can_review("vibe"));
+        assert_eq!(
+            harnesses
+                .authorship()
+                .find(|(name, _)| *name == "vibe")
+                .map(|(_, markers)| markers),
+            Some(&["vibe".to_string(), "mistral".to_string()][..])
+        );
     }
 }
