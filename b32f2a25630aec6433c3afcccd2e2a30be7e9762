@@ -1,0 +1,33 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "b32f2a25630aec6433c3afcccd2e2a30be7e9762",
+  "head": "cb58c541767f378ae8458215fb83865dfbd0e61b",
+  "base": "f5ca9ee67a9e2cc57bd0df191fd173245badfd62",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "sykli.json:97 The standalone vendor utility has its own Cargo workspace, so the root formatting and Clippy commands skip it despite listing its source as an input."
+    },
+    {
+      "level": "look",
+      "text": "sykli.json:249 Adding an unexpected Markdown file under `vendor/sdlc.v1/` can reuse a cached test pass because the inventory check reads directory entries while the task declares only individual files and Sykli exempts Markdown from undeclared-file checks."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1797893308,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
