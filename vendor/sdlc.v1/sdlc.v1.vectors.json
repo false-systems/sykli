@@ -1,0 +1,356 @@
+{
+  "schema": "sdlc.v1.vectors.v1",
+  "payloads": {
+    "work.started": {
+      "producer": "toimija",
+      "required": ["program", "session"],
+      "optional": [],
+      "forbidden": ["repository", "path", "prompt", "message", "review_text", "credentials"],
+      "valid": {"program": "claude", "session": "100-42"},
+      "invalid": [
+        {"program": "claude"},
+        {"program": "claude", "session": "100-42", "repository": "/private/repo"}
+      ]
+    },
+    "check.finished": {
+      "producer": "sykli",
+      "required": ["dirty", "outcome", "run", "tree"],
+      "optional": ["commit"],
+      "forbidden": ["repository", "path", "prompt", "message", "review_text", "credentials"],
+      "valid": {
+        "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "dirty": false,
+        "outcome": "passed",
+        "run": "1111111111111111111111111111111111111111111111111111111111111111",
+        "tree": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "invalid": [
+        {"dirty": false, "outcome": "passed", "tree": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"dirty": false, "outcome": "passed", "run": "1111111111111111111111111111111111111111111111111111111111111111", "tree": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "repository": "/private/repo"}
+      ]
+    },
+    "review.verdict": {
+      "producer": "sykli",
+      "required": ["base", "commit", "tree", "verdict"],
+      "optional": [],
+      "forbidden": ["repository", "path", "prompt", "message", "review_text", "credentials"],
+      "valid": {
+        "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "tree": "cccccccccccccccccccccccccccccccccccccccc",
+        "verdict": "fine"
+      },
+      "invalid": [
+        {"base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "tree": "cccccccccccccccccccccccccccccccccccccccc"},
+        {"base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "tree": "cccccccccccccccccccccccccccccccccccccccc", "verdict": "fine", "review_text": "private review"}
+      ]
+    },
+    "land.merged": {
+      "producer": "sykli",
+      "required": ["commit", "pr", "target"],
+      "optional": [],
+      "forbidden": ["repository", "path", "prompt", "message", "review_text", "credentials"],
+      "valid": {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "pr": 7, "target": "main"},
+      "invalid": [
+        {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "pr": 7},
+        {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "pr": 7, "target": "main", "path": "/private/repo"}
+      ]
+    },
+    "session.traced": {
+      "producer": "vessa",
+      "required": ["agent", "commit", "session"],
+      "optional": ["operation", "run", "link_missing"],
+      "forbidden": ["repository", "path", "prompt", "message", "review_text", "credentials"],
+      "valid": {
+        "agent": "claude",
+        "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "operation": "100-42",
+        "run": "1111111111111111111111111111111111111111111111111111111111111111",
+        "session": "native"
+      },
+      "invalid": [
+        {"agent": "claude", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+        {"agent": "claude", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "session": "native", "path": "/private/repo"}
+      ]
+    },
+    "knowledge.proposed": {
+      "producer": "ohjaa",
+      "required": ["id", "kind", "scope"],
+      "optional": [],
+      "forbidden": ["repository", "path", "prompt", "message", "review_text", "credentials", "body", "text"],
+      "valid": {"id": "rust-only", "kind": "decision", "scope": "mine"},
+      "invalid": [
+        {"id": "rust-only", "scope": "mine"},
+        {"id": "rust-only", "kind": "decision", "scope": "mine", "body": "private knowledge"}
+      ]
+    },
+    "knowledge.accepted": {
+      "producer": "ohjaa",
+      "required": ["id", "kind", "scope"],
+      "optional": [],
+      "forbidden": ["repository", "path", "prompt", "message", "review_text", "credentials", "body", "text"],
+      "valid": {"id": "rust-only", "kind": "decision", "scope": "mine"},
+      "invalid": [
+        {"id": "rust-only", "scope": "mine"},
+        {"id": "rust-only", "kind": "decision", "scope": "mine", "text": "private knowledge"}
+      ]
+    }
+  },
+  "chain_defaults": {
+    "timestamp": "2026-01-01T00:00:00Z",
+    "severity": "info",
+    "outcome": "success",
+    "enrichment_state": "raw",
+    "schema_version": "1"
+  },
+  "chains": [
+    {
+      "name": "single-attempt",
+      "tools": ["vessa"],
+      "key": "100-42",
+      "trace_id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "valid": true,
+      "events": [
+        {
+          "id": "work-100-42",
+          "source": "toimija",
+          "type": "work.started",
+          "outcome": "in_progress",
+          "correlation_keys": ["100-42"],
+          "causation_id": null,
+          "data": {"program": "claude", "session": "100-42"}
+        },
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "sykli",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {
+            "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "dirty": false,
+            "outcome": "passed",
+            "run": "1111111111111111111111111111111111111111111111111111111111111111",
+            "tree": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        {
+          "id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "data": {
+            "agent": "claude",
+            "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "operation": "100-42",
+            "run": "1111111111111111111111111111111111111111111111111111111111111111",
+            "session": "native"
+          }
+        }
+      ]
+    },
+    {
+      "name": "retry-attempt-a-remains-readable",
+      "tools": ["vessa"],
+      "key": "100-42",
+      "trace_id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "valid": true,
+      "events": [
+        {
+          "id": "work-100-42",
+          "source": "toimija",
+          "type": "work.started",
+          "outcome": "in_progress",
+          "correlation_keys": ["100-42"],
+          "causation_id": null,
+          "data": {"program": "claude", "session": "100-42"}
+        },
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "sykli",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dirty": false, "outcome": "passed", "run": "1111111111111111111111111111111111111111111111111111111111111111", "tree": "cccccccccccccccccccccccccccccccccccccccc"}
+        },
+        {
+          "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "source": "sykli",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {"commit": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "dirty": false, "outcome": "passed", "run": "2222222222222222222222222222222222222222222222222222222222222222", "tree": "ffffffffffffffffffffffffffffffffffffffff"}
+        },
+        {
+          "id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "data": {"agent": "claude", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "operation": "100-42", "run": "1111111111111111111111111111111111111111111111111111111111111111", "session": "native"}
+        },
+        {
+          "id": "claude-native-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "data": {"agent": "claude", "commit": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "operation": "100-42", "run": "2222222222222222222222222222222222222222222222222222222222222222", "session": "native"}
+        }
+      ]
+    },
+    {
+      "name": "retry-attempt-b-remains-readable",
+      "tools": ["vessa"],
+      "key": "100-42",
+      "trace_id": "claude-native-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "valid": true,
+      "events": [
+        {
+          "id": "work-100-42",
+          "source": "toimija",
+          "type": "work.started",
+          "outcome": "in_progress",
+          "correlation_keys": ["100-42"],
+          "causation_id": null,
+          "data": {"program": "claude", "session": "100-42"}
+        },
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "sykli",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dirty": false, "outcome": "passed", "run": "1111111111111111111111111111111111111111111111111111111111111111", "tree": "cccccccccccccccccccccccccccccccccccccccc"}
+        },
+        {
+          "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "source": "sykli",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {"commit": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "dirty": false, "outcome": "passed", "run": "2222222222222222222222222222222222222222222222222222222222222222", "tree": "ffffffffffffffffffffffffffffffffffffffff"}
+        },
+        {
+          "id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "data": {"agent": "claude", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "operation": "100-42", "run": "1111111111111111111111111111111111111111111111111111111111111111", "session": "native"}
+        },
+        {
+          "id": "claude-native-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "data": {"agent": "claude", "commit": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "operation": "100-42", "run": "2222222222222222222222222222222222222222222222222222222222222222", "session": "native"}
+        }
+      ]
+    },
+    {
+      "name": "missing-start-is-incomplete",
+      "tools": ["vessa"],
+      "key": "100-42",
+      "trace_id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "valid": false,
+      "events": [
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "sykli",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dirty": false, "outcome": "passed", "run": "1111111111111111111111111111111111111111111111111111111111111111", "tree": "cccccccccccccccccccccccccccccccccccccccc"}
+        },
+        {
+          "id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "data": {"agent": "claude", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "operation": "100-42", "run": "1111111111111111111111111111111111111111111111111111111111111111", "session": "native"}
+        }
+      ]
+    },
+    {
+      "name": "duplicate-start-is-ambiguous",
+      "tools": ["vessa"],
+      "key": "100-42",
+      "trace_id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "valid": false,
+      "events": [
+        {
+          "id": "work-100-42",
+          "source": "toimija",
+          "type": "work.started",
+          "outcome": "in_progress",
+          "correlation_keys": ["100-42"],
+          "causation_id": null,
+          "data": {"program": "claude", "session": "100-42"}
+        },
+        {
+          "id": "work-100-42",
+          "source": "toimija",
+          "type": "work.started",
+          "outcome": "in_progress",
+          "correlation_keys": ["100-42"],
+          "causation_id": null,
+          "data": {"program": "claude", "session": "100-42"}
+        },
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "sykli",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dirty": false, "outcome": "passed", "run": "1111111111111111111111111111111111111111111111111111111111111111", "tree": "cccccccccccccccccccccccccccccccccccccccc"}
+        },
+        {
+          "id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "data": {"agent": "claude", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "operation": "100-42", "run": "1111111111111111111111111111111111111111111111111111111111111111", "session": "native"}
+        }
+      ]
+    },
+    {
+      "name": "wrong-check-source-is-incomplete",
+      "tools": ["vessa"],
+      "key": "100-42",
+      "trace_id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "valid": false,
+      "events": [
+        {
+          "id": "work-100-42",
+          "source": "toimija",
+          "type": "work.started",
+          "outcome": "in_progress",
+          "correlation_keys": ["100-42"],
+          "causation_id": null,
+          "data": {"program": "claude", "session": "100-42"}
+        },
+        {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": "toimija",
+          "type": "check.finished",
+          "correlation_keys": ["100-42"],
+          "causation_id": "work-100-42",
+          "data": {"commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dirty": false, "outcome": "passed", "run": "1111111111111111111111111111111111111111111111111111111111111111", "tree": "cccccccccccccccccccccccccccccccccccccccc"}
+        },
+        {
+          "id": "claude-native-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "source": "vessa",
+          "type": "session.traced",
+          "correlation_keys": ["100-42", "native"],
+          "causation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "data": {"agent": "claude", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "operation": "100-42", "run": "1111111111111111111111111111111111111111111111111111111111111111", "session": "native"}
+        }
+      ]
+    }
+  ]
+}

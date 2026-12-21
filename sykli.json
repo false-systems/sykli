@@ -10,6 +10,10 @@
         "docs/verification/TestStdin.lean",
         "docs/verification/test-stdin.md",
         "rust-toolchain.toml",
+        "scripts/sdlc-vendor/.gitignore",
+        "scripts/sdlc-vendor/Cargo.lock",
+        "scripts/sdlc-vendor/Cargo.toml",
+        "scripts/sdlc-vendor/src/main.rs",
         "src/canonical.rs",
         "src/cargo_inputs.rs",
         "src/harness.rs",
@@ -27,7 +31,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/repo.rs",
         "src/review.rs",
@@ -51,7 +54,10 @@
         "tests/snapshot.rs",
         "tests/stdin.rs",
         "tests/support/stdio.rs",
-        "tests/worktree_cache.rs"
+        "tests/worktree_cache.rs",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",
@@ -100,6 +106,10 @@
         "docs/verification/TestStdin.lean",
         "docs/verification/test-stdin.md",
         "rust-toolchain.toml",
+        "scripts/sdlc-vendor/.gitignore",
+        "scripts/sdlc-vendor/Cargo.lock",
+        "scripts/sdlc-vendor/Cargo.toml",
+        "scripts/sdlc-vendor/src/main.rs",
         "src/canonical.rs",
         "src/cargo_inputs.rs",
         "src/harness.rs",
@@ -117,7 +127,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/repo.rs",
         "src/review.rs",
@@ -141,7 +150,10 @@
         "tests/snapshot.rs",
         "tests/stdin.rs",
         "tests/support/stdio.rs",
-        "tests/worktree_cache.rs"
+        "tests/worktree_cache.rs",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",
@@ -150,7 +162,7 @@
     },
     {
       "name": "test",
-      "run": "cargo test --workspace --locked",
+      "run": "sh scripts/vendor-sdlc-contract.sh --check && cargo test --locked --manifest-path scripts/sdlc-vendor/Cargo.toml && cargo test --workspace --locked",
       "after": [
         "fmt"
       ],
@@ -188,6 +200,11 @@
         "fixtures/harness.v1.fixture.json",
         "install.sh",
         "rust-toolchain.toml",
+        "scripts/sdlc-vendor/.gitignore",
+        "scripts/sdlc-vendor/Cargo.lock",
+        "scripts/sdlc-vendor/Cargo.toml",
+        "scripts/sdlc-vendor/src/main.rs",
+        "scripts/vendor-sdlc-contract.sh",
         "src/canonical.rs",
         "src/cargo_inputs.rs",
         "src/harness.rs",
@@ -205,7 +222,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/repo.rs",
         "src/review.rs",
@@ -229,7 +245,12 @@
         "tests/snapshot.rs",
         "tests/stdin.rs",
         "tests/support/stdio.rs",
-        "tests/worktree_cache.rs"
+        "tests/worktree_cache.rs",
+        "vendor/sdlc.v1.contract",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.md",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",

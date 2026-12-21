@@ -3,6 +3,10 @@
 
 mod protocol;
 mod sdlc;
+#[cfg(test)]
+#[rustfmt::skip]
+#[path = "../vendor/sdlc.v1/vectors.rs"]
+mod vectors;
 pub(crate) mod store;
 
 fn product() -> protocol::Product {
@@ -51,51 +55,58 @@ fn common_dir(root: &std::path::Path) -> Result<std::path::PathBuf, String> {
     .map(std::path::PathBuf::from)
 }
 
+/// The `review.verdict` occurrence a fresh review record emits. Pure, so the
+/// emitted payload can be checked against the vendored contract in tests.
 #[cfg(unix)]
-pub(crate) fn review_verdict(
-    root: &std::path::Path,
+fn verdict_event(
+    id: &str,
     record: &crate::review::Record,
-) -> Result<(), String> {
+    operation: Option<String>,
+) -> Occurrence {
     use crate::review::Level;
     let (severity, outcome) = match record.level {
         Level::Fine => (Severity::Info, FpOutcome::Success),
         Level::Look => (Severity::Warning, FpOutcome::Success),
         Level::Blocking => (Severity::Warning, FpOutcome::Failure),
     };
-    // Identify this fresh verdict, not a reuse or a person's overrule.
     // Only the result and Git identifiers leave the note.
-    let id = format!(
-        "review-{}",
-        crate::sha256(&crate::random_key().map_err(|e| e.to_string())?)
-    );
     let mut event = Occurrence::raw(
         "sykli",
         "review.verdict",
-        &id,
+        id,
         severity,
         outcome,
         serde_json::json!({
             "commit": record.head, "tree":record.tree,"base":record.base,"verdict":record.level,
         }),
     );
-    if let Some(key) = root
-        .canonicalize()
-        .ok()
-        .and_then(|path| operation_at(&path))
-    {
+    if let Some(key) = operation {
         event.correlation_keys.push(key);
     }
-    store::save(&common_dir(root)?, &event)
+    event
 }
 
 #[cfg(unix)]
-pub(crate) fn land_merged(
+pub(crate) fn review_verdict(
     root: &std::path::Path,
-    repo: &str,
-    pr: u64,
-    branch: &str,
-    commit: &str,
+    record: &crate::review::Record,
 ) -> Result<(), String> {
+    // Identify this fresh verdict, not a reuse or a person's overrule.
+    let id = format!(
+        "review-{}",
+        crate::sha256(&crate::random_key().map_err(|e| e.to_string())?)
+    );
+    let operation = root
+        .canonicalize()
+        .ok()
+        .and_then(|path| operation_at(&path));
+    store::save(&common_dir(root)?, &verdict_event(&id, record, operation))
+}
+
+/// The `land.merged` occurrence one confirmed landing emits. Pure, so the
+/// emitted payload can be checked against the vendored contract in tests.
+#[cfg(unix)]
+fn land_event(repo: &str, pr: u64, branch: &str, commit: &str) -> Occurrence {
     let key = crate::sha256(format!("{}#{pr}", repo.to_ascii_lowercase()).as_bytes());
     let id = format!("land-{key}-{commit}");
     let mut event = Occurrence::raw(
@@ -108,7 +119,18 @@ pub(crate) fn land_merged(
     );
     // Observing a merge in a later session doesn't make that session its cause.
     event.correlation_keys.push(format!("pr-{key}"));
-    store::save(&common_dir(root)?, &event)
+    event
+}
+
+#[cfg(unix)]
+pub(crate) fn land_merged(
+    root: &std::path::Path,
+    repo: &str,
+    pr: u64,
+    branch: &str,
+    commit: &str,
+) -> Result<(), String> {
+    store::save(&common_dir(root)?, &land_event(repo, pr, branch, commit))
 }
 
 /// sykli's run outcome, on the occurrence's own vocabulary.
@@ -187,5 +209,118 @@ mod tests {
 
         let errored = check_finished("d", crate::Outcome::Errored, None, "t", false, None, None);
         assert_eq!(errored.severity, Severity::Error);
+    }
+
+    /// Every shape the `check.finished` producer emits, checked against the
+    /// vendored sdlc.v1 payload contract. Null values (`commit` withheld on
+    /// a dirty tree, no run id) stay as they are: the contract requires the
+    /// keys, and their presence is what it checks.
+    #[test]
+    fn emitted_check_finished_payloads_meet_the_vendored_contract() {
+        let tree = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let run = "1111111111111111111111111111111111111111111111111111111111111111";
+        let cases = [
+            check_finished(
+                "abc123",
+                crate::Outcome::Passed,
+                Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+                tree,
+                false,
+                Some(run),
+                Some("100-42"),
+            ),
+            check_finished("d", crate::Outcome::Failed, None, tree, false, None, None),
+            check_finished(
+                "d",
+                crate::Outcome::Partial,
+                Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+                tree,
+                true,
+                Some(run),
+                None,
+            ),
+            check_finished("d", crate::Outcome::Errored, None, tree, true, None, None),
+            check_finished(
+                "d",
+                crate::Outcome::Cached,
+                Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+                tree,
+                false,
+                Some(run),
+                None,
+            ),
+            check_finished(
+                "d",
+                crate::Outcome::Blocked,
+                None,
+                tree,
+                false,
+                Some(run),
+                None,
+            ),
+        ];
+        for occurrence in &cases {
+            vectors::check_payload("check.finished", &occurrence.data)
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        // The nulls the producer has always emitted are still emitted.
+        assert!(cases[1].data["commit"].is_null());
+        assert!(cases[1].data["run"].is_null());
+        assert!(cases[2].data["commit"].is_null());
+        assert_eq!(cases[0].data["run"], run);
+    }
+
+    /// The payload `review.verdict` emits for each verdict level, checked
+    /// against the vendored sdlc.v1 payload contract.
+    #[cfg(unix)]
+    #[test]
+    fn emitted_review_verdict_payloads_meet_the_vendored_contract() {
+        use crate::review::{Independent, Level, Record};
+        let record = |level: Level| Record {
+            schema: "sykli-review.v1".into(),
+            tree: "cccccccccccccccccccccccccccccccccccccccc".into(),
+            head: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            base: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            level,
+            findings: Vec::new(),
+            reviewer: "claude".into(),
+            authors: vec!["codex".into()],
+            independent: Independent::Yes,
+            at: 0,
+            overruled: None,
+            prompt: None,
+            addressed_reviewer: None,
+            verdict_like_lines: None,
+            reviewer_program: None,
+            follows: None,
+        };
+        for level in [Level::Fine, Level::Look, Level::Blocking] {
+            let event = verdict_event("review-abc123", &record(level), Some("100-42".into()));
+            vectors::check_payload("review.verdict", &event.data)
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(event.data["verdict"], level.to_string());
+        }
+        let standalone = verdict_event("review-abc123", &record(Level::Fine), None);
+        vectors::check_payload("review.verdict", &standalone.data)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(standalone.correlation_keys.is_empty());
+    }
+
+    /// The payload `land.merged` emits, checked against the vendored sdlc.v1
+    /// payload contract.
+    #[cfg(unix)]
+    #[test]
+    fn emitted_land_merged_payload_meets_the_vendored_contract() {
+        let event = land_event(
+            "False-Systems/Sykli",
+            7,
+            "main",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        );
+        vectors::check_payload("land.merged", &event.data)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(event.data["pr"], 7);
+        assert_eq!(event.data["target"], "main");
+        assert_eq!(event.correlation_keys.len(), 1);
     }
 }
