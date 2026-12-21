@@ -1,0 +1,9 @@
+{
+  "schema": "harness.v1",
+  "name": "vibe",
+  "display": "Mistral Vibe",
+  "launch": { "prompt": "positional", "headless": ["-p"], "idle": null },
+  "instructions": { "reads": "AGENTS.md", "adapter": null, "max_bytes": null },
+  "review": { "can": false, "adapter": null, "authorship": ["vibe", "mistral"] },
+  "trace": { "formats": ["vibe-journal"], "paths": null }
+}

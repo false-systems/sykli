@@ -197,6 +197,7 @@
         "docs/reference.md",
         "docs/verification/TestStdin.lean",
         "docs/verification/test-stdin.md",
+        "fixtures/harness.v1.fixture.json",
         "install.sh",
         "rust-toolchain.toml",
         "scripts/sdlc-vendor/.gitignore",
