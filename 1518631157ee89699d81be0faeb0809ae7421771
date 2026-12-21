@@ -1,0 +1,33 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "1518631157ee89699d81be0faeb0809ae7421771",
+  "head": "71f9089dc2392ffca5677557ecb75a76b66c8895",
+  "base": "8e7a03947c1421889e8354d2c93d14cb4794a706",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/occurrence/sdlc.rs:20 Moving the embedded dictionary outside `src/` without updating Cargo.toml’s package include list breaks compilation of the packaged crate and the release workflow’s `cargo publish --dry-run`."
+    },
+    {
+      "level": "look",
+      "text": "sykli.json:165 The vendor tool declares its own workspace, so the root `cargo test --workspace` never runs its rollback regression test, and the gate exercises only `--check`."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1797892917,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  }
+}
