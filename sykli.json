@@ -154,7 +154,7 @@
     },
     {
       "name": "test",
-      "run": "cargo test --workspace --locked",
+      "run": "sh scripts/vendor-sdlc-contract.sh --check && cargo test --workspace --locked",
       "after": [
         "fmt"
       ],

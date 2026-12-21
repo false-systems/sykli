@@ -212,9 +212,9 @@ mod tests {
     }
 
     /// Every shape the `check.finished` producer emits, checked against the
-    /// vendored sdlc.v1 payload contract. Null optional values (`commit`
-    /// withheld on a dirty tree, no run id) stay as they are: the contract
-    /// requires the keys, and their presence is what it checks.
+    /// vendored sdlc.v1 payload contract. Null values (`commit` withheld on
+    /// a dirty tree, no run id) stay as they are: the contract requires the
+    /// keys, and their presence is what it checks.
     #[test]
     fn emitted_check_finished_payloads_meet_the_vendored_contract() {
         let tree = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
