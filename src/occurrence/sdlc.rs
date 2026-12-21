@@ -16,7 +16,9 @@ struct Dictionary {
 fn dictionary() -> Option<&'static Dictionary> {
     static TABLE: OnceLock<Option<Dictionary>> = OnceLock::new();
     TABLE
-        .get_or_init(|| serde_json::from_str(include_str!("sdlc.v1.json")).ok())
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("../../vendor/sdlc.v1/sdlc.v1.json")).ok()
+        })
         .as_ref()
 }
 

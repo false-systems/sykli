@@ -1,1 +1,3 @@
 * text=auto eol=lf
+vendor/** -text
+scripts/vendor-sdlc-contract.sh -text

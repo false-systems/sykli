@@ -27,7 +27,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/repo.rs",
         "src/review.rs",
@@ -51,7 +50,10 @@
         "tests/snapshot.rs",
         "tests/stdin.rs",
         "tests/support/stdio.rs",
-        "tests/worktree_cache.rs"
+        "tests/worktree_cache.rs",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",
@@ -117,7 +119,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/repo.rs",
         "src/review.rs",
@@ -141,7 +142,10 @@
         "tests/snapshot.rs",
         "tests/stdin.rs",
         "tests/support/stdio.rs",
-        "tests/worktree_cache.rs"
+        "tests/worktree_cache.rs",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",
@@ -187,6 +191,7 @@
         "docs/verification/test-stdin.md",
         "install.sh",
         "rust-toolchain.toml",
+        "scripts/vendor-sdlc-contract.sh",
         "src/canonical.rs",
         "src/cargo_inputs.rs",
         "src/harness.rs",
@@ -204,7 +209,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/repo.rs",
         "src/review.rs",
@@ -228,7 +232,12 @@
         "tests/snapshot.rs",
         "tests/stdin.rs",
         "tests/support/stdio.rs",
-        "tests/worktree_cache.rs"
+        "tests/worktree_cache.rs",
+        "vendor/sdlc.v1.contract",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.md",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",
