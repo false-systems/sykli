@@ -49,3 +49,29 @@ a reused note is not a new verdict. Landing requires both a merged GitHub
 PR and confirmation that its resulting commit is in the target history.
 An attempted push is neither. Knowledge acceptance is effective only
 after the home's history records it. A missing parent stays missing.
+
+## Payload and vector envelope
+
+Payload contracts are allowlists, not JSON Schema. `required` means the key
+must be present; it does not require a non-null value or check its type.
+Consumers must validate values before relying on them, as Vessa does for run
+IDs and outcomes.
+
+The vector envelope belongs to these SDLC tools. It is not the platform
+occurrence canonical form, and these bytes must not be submitted as platform
+occurrences. Its rules are:
+
+- `schema_id` is `sdlc.<type>`, such as `sdlc.work.started`, and
+  `schema_version` is the string `1`.
+- Vector timestamps use second-precision UTC RFC 3339, for example
+  `2026-01-01T00:00:00Z`. Readers apply the envelope's RFC 3339 parser rather
+  than assuming that one textual form.
+- Root vector events show `"causation_id": null` explicitly. The Rust envelope
+  may omit an absent optional parent when serializing; readers treat null and
+  omission as no parent. These are different canonical bytes.
+- Event IDs and correlation keys are opaque local strings unless a consumer
+  declares a stricter rule, such as a 64-lowercase-hex check or run ID. They
+  are not the platform's typed `session:<id>` keys.
+- `chain_defaults` is test-vector expansion only. The helpers fill missing
+  timestamp, severity, outcome, enrichment state, and schema version, then
+  compute `schema_id`; tools do not emit those defaults as a separate event.

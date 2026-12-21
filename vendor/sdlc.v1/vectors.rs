@@ -68,10 +68,23 @@ pub fn invalid_payloads(kind: &str) -> Result<Vec<Value>, String> {
         .unwrap_or_default())
 }
 
+fn check_chain_payloads(all: &Value) -> Result<(), String> {
+    for case in all["chains"].as_array().into_iter().flatten() {
+        for event in case["events"].as_array().into_iter().flatten() {
+            let kind = event["type"]
+                .as_str()
+                .ok_or_else(|| "chain event type must be a string".to_owned())?;
+            check_payload(kind, &event["data"])?;
+        }
+    }
+    Ok(())
+}
+
 /// Return chain cases applicable to one tool, with the shared envelope
 /// defaults expanded. Producers and readers run only their own role's cases.
 pub fn chain_cases(tool: &str) -> Result<Vec<Value>, String> {
     let all = vectors()?;
+    check_chain_payloads(&all)?;
     let defaults = all["chain_defaults"].clone();
     let mut selected = Vec::new();
     for case in all["chains"].as_array().cloned().unwrap_or_default() {
@@ -132,5 +145,26 @@ mod tests {
     fn chain_cases_are_filtered_by_reader_role() {
         assert!(!chain_cases("vessa").unwrap().is_empty());
         assert!(chain_cases("toimija").unwrap().is_empty());
+    }
+
+    #[test]
+    fn chain_event_payloads_are_checked() {
+        let mut private = vectors().unwrap();
+        let events = private["chains"][0]["events"].as_array_mut().unwrap();
+        let check = events
+            .iter_mut()
+            .find(|event| event["type"] == "check.finished")
+            .unwrap();
+        check["data"]["path"] = json!("/private/repo");
+        assert!(check_chain_payloads(&private).is_err());
+
+        let mut missing = vectors().unwrap();
+        let events = missing["chains"][0]["events"].as_array_mut().unwrap();
+        let trace = events
+            .iter_mut()
+            .find(|event| event["type"] == "session.traced")
+            .unwrap();
+        trace["data"].as_object_mut().unwrap().remove("commit");
+        assert!(check_chain_payloads(&missing).is_err());
     }
 }
