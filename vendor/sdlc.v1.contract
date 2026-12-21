@@ -1,5 +1,5 @@
-source: false-systems/false-brain
-commit: df5560c207ba1c7fc26464b2d80d74e9535aada6
+source: agent-tooling/contracts/sdlc.v1
+commit: 35cccb510c0b3726566de29333c5fa82e34c9964
 sha256: b0ee3c281fe2d9b2caf9f495ac99e16e8b4a0fda24c3dbac0528de8f898e4551 sdlc.v1.json
 sha256: a2749ee71a413f67c64c00f7935470af3f4530ac8bc4cd6f9904345398acd0da sdlc.v1.md
 sha256: b367db46fdecb1722b1cdc1ad085a803977dedfa1f1713abff7bfc234bcfb401 sdlc.v1.vectors.json
