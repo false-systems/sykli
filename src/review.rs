@@ -3741,6 +3741,11 @@ pub(crate) mod tests {
     #[test]
     fn the_codex_reviewer_is_sandboxed_and_loads_no_user_configuration() {
         let command = reviewer_command("codex".to_string(), Path::new("/tmp/last.txt"));
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == "TOIMIJA_WORK_ID" && value.is_none())
+        );
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())

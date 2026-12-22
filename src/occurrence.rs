@@ -82,6 +82,7 @@ fn verdict_event(
     id: &str,
     record: &crate::review::Record,
     operation: Option<String>,
+    work: Option<&str>,
 ) -> Occurrence {
     use crate::review::Level;
     let (severity, outcome) = match record.level {
@@ -103,6 +104,7 @@ fn verdict_event(
     if let Some(key) = operation {
         event.correlation_keys.push(key);
     }
+    correlate(&mut event, work);
     event
 }
 
@@ -120,8 +122,7 @@ pub(crate) fn review_verdict(
         .canonicalize()
         .ok()
         .and_then(|path| operation_at(&path));
-    let mut event = verdict_event(&id, record, operation);
-    correlate(&mut event, work_id().as_deref());
+    let event = verdict_event(&id, record, operation, work_id().as_deref());
     store::save(&common_dir(root)?, &event)
 }
 
@@ -317,12 +318,19 @@ mod tests {
             follows: None,
         };
         for level in [Level::Fine, Level::Look, Level::Blocking] {
-            let event = verdict_event("review-abc123", &record(level), Some("100-42".into()));
+            let work = "wid.0123456789abcdef0123456789abcdef";
+            let event = verdict_event(
+                "review-abc123",
+                &record(level),
+                Some("100-42".into()),
+                Some(work),
+            );
+            assert_eq!(event.correlation_keys, ["100-42", work]);
             vectors::check_payload("review.verdict", &event.data)
                 .unwrap_or_else(|error| panic!("{error}"));
             assert_eq!(event.data["verdict"], level.to_string());
         }
-        let standalone = verdict_event("review-abc123", &record(Level::Fine), None);
+        let standalone = verdict_event("review-abc123", &record(Level::Fine), None, None);
         vectors::check_payload("review.verdict", &standalone.data)
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(standalone.correlation_keys.is_empty());
