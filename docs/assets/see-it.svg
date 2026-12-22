@@ -1,21 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 552" fill="none" role="img" aria-labelledby="t d">
-<title id="t">sykli run twice, then sykli verify after a change</title>
-<desc id="d">Three commands and their output. The first sykli run passes two tasks, lint and test, and writes a receipt. The second sykli run finds nothing changed and reuses both results. Then a file is edited, and sykli verify refuses the receipt because the tree is no longer the one it records.</desc>
-<rect width="1200" height="552" fill="#f1ebdc"/>
-<g stroke="#171715" stroke-width="2"><path d="M40 40H56M48 32V48M1144 512H1160M1152 504V520"/></g>
-<g stroke="#b9b3a5" stroke-width="1"><path d="M64 96H1136M64 132H1136M64 168H1136M64 204H1136M64 240H1136M64 276H1136M64 312H1136M64 348H1136M64 384H1136M64 420H1136M64 456H1136M64 492H1136M64 528H1136"/></g>
-<rect x="64" y="494" width="6" height="32" fill="#d4aa4e"/>
-<g font-family="'Geist Mono', ui-monospace, Menlo, Consolas, monospace" font-size="20">
-<text x="84" y="86" fill="#171715" font-weight="600"><tspan fill="#c75b36">$</tspan> sykli run</text>
-<text x="84" y="122" fill="#57594f">passed: lint</text>
-<text x="84" y="158" fill="#57594f">passed: test</text>
-<text x="84" y="194" fill="#57594f">receipt: .sykli/receipts/rcpt_89317086….json</text>
-<text x="84" y="266" fill="#171715" font-weight="600"><tspan fill="#c75b36">$</tspan> sykli run</text>
-<text x="84" y="302" fill="#57594f">cached: lint</text>
-<text x="84" y="338" fill="#57594f">cached: test</text>
-<text x="84" y="374" fill="#57594f">receipt: .sykli/receipts/rcpt_379ff4b4….json</text>
-<text x="84" y="446" fill="#171715" font-weight="600"><tspan fill="#c75b36">$</tspan> echo 'echo sneaky' &gt; lint.sh</text>
-<text x="84" y="482" fill="#171715" font-weight="600"><tspan fill="#c75b36">$</tspan> sykli verify .sykli/receipts/rcpt_379ff4b4….json</text>
-<text x="84" y="518" fill="#171715">refused: tree expected 98019716… but got 3ba0f24c…</text>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" role="img" aria-labelledby="title desc" fill="none">
+  <title id="title">Can I reuse this receipt?</title>
+  <desc id="desc">Lint and test pass on one tree. The receipt matches that tree. Edit a tracked file and verification refuses the same receipt.</desc>
+  <rect width="800" height="220" fill="#171715"/>
+  <path d="M12 20H28M20 12V28M772 200H788M780 192V208" stroke="#66766d" stroke-width="1.5"/>
+  <g font-family="Geist, Helvetica Neue, Arial, sans-serif" fill="#f1ebdc">
+    <g fill="#b9b3a5" font-size="21" font-family="Geist Mono, Menlo, monospace" letter-spacing="1">
+      <text x="48" y="50">FIRST RUN</text>
+      <text x="332" y="50">VERIFY THE SAME RECEIPT</text>
+    </g>
+    <g stroke="#f1ebdc" stroke-width="2.5" fill="none">
+      <path d="M48 72H173V114H48ZM48 136H173V178H48ZM173 93H213V157H173M213 125H244M297 125H316V90H357M316 125V161H357"/>
+      <path d="M244 83H297V167L284 159 271 167 258 159 244 167Z"/>
+    </g>
+    <path d="M256 100H285M256 111H275" stroke="#b9b3a5" stroke-width="3"/>
+    <path d="M257 126V146M266 126V146M275 126V146M284 126V146" stroke="#d4aa4e" stroke-width="5"/>
+    <path d="M62 92l6 6 12-14M62 156l6 6 12-14" stroke="#d4aa4e" stroke-width="3" fill="none"/>
+    <g font-size="25">
+      <text x="100" y="102">lint</text><text x="100" y="166">test</text>
+    </g>
+    <g font-size="29">
+      <text x="380" y="100">Same tree</text><text x="380" y="171">File edited</text>
+      <text x="595" y="100" font-weight="700">Verified</text>
+      <text x="595" y="171" font-weight="700" fill="#e2794f">Refused</text>
+    </g>
+  </g>
 </svg>

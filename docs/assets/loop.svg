@@ -1,26 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" fill="none" role="img" aria-labelledby="t d">
-<title id="t">How the four tools fit</title>
-<desc id="d">Toimija starts a session. Sykli checks and reviews the change. A person or a gated workflow lands it. Vessa traces the commit back to its sessions. Ohjaa records decisions.</desc>
-<rect width="1200" height="300" fill="#f1ebdc"/>
-<g stroke="#171715" stroke-width="2">
-<path d="M64 36H1136V84H64Z" stroke-dasharray="6 8" stroke="#171715"/>
-<path d="M148 84V112"/>
-<path d="M232 152H290M458 152H516M684 152H742M910 152H968"/>
-<path d="M64 112H232V192H64Z" fill="none"/>
-<path d="M290 112H458V192H290Z" fill="#c75b36"/>
-<path d="M516 112H684V192H516Z" fill="#c75b36"/>
-<path d="M742 112H910V192H742Z" fill="#c75b36"/>
-<path d="M968 112H1136V192H968Z" fill="none"/>
-<path d="M64 246H1136" stroke="#b9b3a5"/>
-<path d="M64 246H700" stroke-width="8" stroke="#171715"/>
-</g>
-<g font-family="'Geist Mono', ui-monospace, Menlo, monospace" font-size="20" fill="#171715" text-anchor="middle">
-<text x="148" y="159">START</text><text x="374" y="159">CHECK</text><text x="600" y="159">REVIEW</text><text x="826" y="159">LAND</text><text x="1052" y="159">TRACE</text>
-</g>
-<g font-family="'Geist Mono', ui-monospace, Menlo, monospace" font-size="16" fill="#57594f">
-<text x="80" y="66" fill="#57594f">OHJAA · WHAT AGENTS KNOW</text>
-<text x="64" y="218">TOIMIJA</text><text x="290" y="218">SYKLI · CHECKS AND EVIDENCE</text>
-<text x="64" y="278" fill="#57594f">VESSA · SESSION ACTIVITY AND COMMIT TRACES</text>
-</g>
-<path d="M290 226H910" stroke="#b9b3a5" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" role="img" aria-labelledby="title desc">
+  <title id="title">Four independent tools for coding agents</title>
+  <desc id="desc">Toimija shows the work, Sykli checks a change, Ohjaa supplies instructions, and Vessa traces commits. The ring marks sykli.</desc>
+  <rect width="800" height="200" fill="#f1ebdc"/>
+  <path d="M22 100H778M400 18V182" stroke="#b9b3a5" stroke-width="1.5"/>
+  <g font-family="Geist, Helvetica Neue, Arial, sans-serif" fill="#171715">
+    <g transform="translate(44 52)">
+      <circle r="10" fill="none" stroke="#66766d" stroke-width="3"/>
+      <text x="38" y="-2" font-size="29" font-weight="700">toimija</text>
+      <text x="38" y="27" font-size="24">Where did we stop?</text>
+    </g>
+    <g transform="translate(444 52)">
+      <circle r="18" fill="#c75b36"/><circle r="8"/>
+      <text x="38" y="-2" font-size="29" font-weight="700">sykli</text>
+      <text x="38" y="27" font-size="24">Did this change pass?</text>
+    </g>
+    <g transform="translate(44 148)">
+      <circle r="10" fill="none" stroke="#66766d" stroke-width="3"/>
+      <text x="38" y="-2" font-size="29" font-weight="700">ohjaa</text>
+      <text x="38" y="27" font-size="24">Which rules apply?</text>
+    </g>
+    <g transform="translate(444 148)">
+      <circle r="10" fill="none" stroke="#66766d" stroke-width="3"/>
+      <text x="38" y="-2" font-size="29" font-weight="700">vessa</text>
+      <text x="38" y="27" font-size="24">Which session was it?</text>
+    </g>
+  </g>
 </svg>
