@@ -1025,7 +1025,10 @@ merge base to `HEAD`, and nothing may be uncommitted. It starts the first of
 own with reading tools only, and hands it the commit messages and the diff.
 In a `harness.v1` profile, use the program name without a path. Each
 `review.authorship` marker must be nonblank. Omit the list or use `[]`
-if the profile has no authorship markers.
+if the profile has no authorship markers. The built-in `vibe` profile
+declares `can: false` with the authorship markers `vibe` and `mistral`:
+a change whose trailers name Mistral Vibe is attributed to it, and vibe
+is never started as a reviewer.
 
 Each is the file the first `PATH` entry that has it leads to, every symbolic
 link resolved, and that file is what starts. One in a temporary directory

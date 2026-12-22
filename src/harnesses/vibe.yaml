@@ -1,0 +1,23 @@
+# Built-in harness.v1 profile. Shape: false-brain agent-tooling/contracts/harness.v1.md.
+# Sykli reads the review facet only; other facets are other tools' data.
+schema: harness.v1
+name: vibe
+display: Mistral Vibe
+launch:
+  # `vibe [OPTIONS] [INITIAL_PROMPT]`: the initial prompt is the final
+  # positional argument of an interactive session (Mistral Vibe 3.2.7).
+  prompt: positional
+  # A nested launch is headless: `vibe -p` sends the prompt, prints the
+  # response and exits.
+  headless:
+    - -p
+review:
+  # Never picked as a reviewer until an adapter names its headless,
+  # read-only invocation — but its authorship is known: a change whose
+  # trailers name Mistral Vibe ("Co-Authored-By: Mistral Vibe
+  # <vibe@mistral.ai>") is attributed to vibe, so the reviewer chosen is
+  # independent of its author.
+  can: false
+  authorship:
+    - vibe
+    - mistral

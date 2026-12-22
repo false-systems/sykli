@@ -86,6 +86,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("gemini", include_str!("harnesses/gemini.yaml")),
     ("pi", include_str!("harnesses/pi.yaml")),
     ("opencode", include_str!("harnesses/opencode.yaml")),
+    ("vibe", include_str!("harnesses/vibe.yaml")),
 ];
 
 impl Harnesses {
@@ -311,6 +312,11 @@ mod tests {
         let pairs: BTreeMap<&str, &[String]> = harnesses.authorship().collect();
         assert_eq!(pairs["claude"], &["claude", "anthropic"]);
         assert_eq!(pairs["codex"], &["codex", "openai"]);
+        // The built-in vibe profile declares authorship without reviewer
+        // candidacy: a Mistral Vibe trailer names the author, and vibe is
+        // still never picked.
+        assert_eq!(pairs["vibe"], &["vibe", "mistral"]);
+        assert!(!harnesses.can_review("vibe"));
     }
 
     #[test]
