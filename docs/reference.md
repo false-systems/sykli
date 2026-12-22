@@ -1023,6 +1023,10 @@ merge base to `HEAD`, and nothing may be uncommitted. It starts the first of
 `codex` and `claude` on `PATH` that no commit of the change names in a
 `Co-Authored-By` trailer, or else the first one installed, as a session of its
 own with reading tools only, and hands it the commit messages and the diff.
+In a `harness.v1` profile, use the program name without a path. Each
+`review.authorship` marker must be nonblank. Omit the list or use `[]`
+if the profile has no authorship markers.
+
 Each is the file the first `PATH` entry that has it leads to, every symbolic
 link resolved, and that file is what starts. One in a temporary directory
 (`$TMPDIR`, `/tmp`, `/var/tmp`, `/var/folders`) or inside the repository under
