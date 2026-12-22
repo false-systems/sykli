@@ -4162,6 +4162,7 @@ fn run(
             &cache,
             progress,
             occurrence::operation().as_deref(),
+            occurrence::work_id().as_deref(),
         )
     }
 }
@@ -4235,6 +4236,7 @@ fn coordinate(
         cache,
         progress,
         request.operation.as_deref(),
+        request.work_id.as_deref(),
     )
 }
 
@@ -4248,6 +4250,7 @@ fn conclude(
     cache: &LocalCache,
     progress: Progress,
     operation: Option<&str>,
+    work_id: Option<&str>,
 ) -> Result<Ran, String> {
     let tasks = &receipt.tasks;
     receipt.outcome = if tasks.iter().any(|task| task.outcome == Outcome::Errored) {
@@ -4279,7 +4282,7 @@ fn conclude(
     }
     // The occurrence in the shared location: under the common git dir, which
     // is never part of the worktree, so no receipt tree or hook sees it.
-    let occurrence = occurrence::check_finished(
+    let mut occurrence = occurrence::check_finished(
         &digest,
         receipt.outcome,
         receipt.subject.head_commit.as_deref(),
@@ -4288,6 +4291,7 @@ fn conclude(
         receipt.run.as_deref(),
         operation,
     );
+    occurrence::correlate(&mut occurrence, work_id);
     // No repository, no shared store: a run outside one records nothing,
     // silently, like a launch outside a repository.
     if let Ok(repository) = crate::repo::repository() {

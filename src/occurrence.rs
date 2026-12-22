@@ -26,6 +26,26 @@ fn authority() -> [protocol::Relation; 5] {
 
 use protocol::{Occurrence, Outcome as FpOutcome, Severity};
 
+fn valid_work_id(id: &str) -> bool {
+    id.strip_prefix("wid.").is_some_and(|s| {
+        s.len() == 32
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+pub(crate) fn work_id() -> Option<String> {
+    std::env::var("TOIMIJA_WORK_ID")
+        .ok()
+        .filter(|id| valid_work_id(id))
+}
+
+pub(crate) fn correlate(event: &mut Occurrence, work: Option<&str>) {
+    if let Some(id) = work.filter(|id| valid_work_id(id)) {
+        event.correlation_keys.push(id.into());
+    }
+}
+
 /// Capture the launch once, not the environment of whoever resumes a run.
 /// A tool invoked in a different checkout is not part of this launch.
 pub(crate) fn operation() -> Option<String> {
@@ -100,7 +120,9 @@ pub(crate) fn review_verdict(
         .canonicalize()
         .ok()
         .and_then(|path| operation_at(&path));
-    store::save(&common_dir(root)?, &verdict_event(&id, record, operation))
+    let mut event = verdict_event(&id, record, operation);
+    correlate(&mut event, work_id().as_deref());
+    store::save(&common_dir(root)?, &event)
 }
 
 /// The `land.merged` occurrence one confirmed landing emits. Pure, so the

@@ -125,6 +125,8 @@ pub(crate) struct Request {
     /// Optional local trace context. It never grants proof or changes a task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) operation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work_id: Option<String>,
     pub(crate) subject: SubjectRecord,
     pub(crate) tasks: Vec<String>,
     pub(crate) runtime: String,
@@ -163,6 +165,7 @@ impl Request {
                 .into(),
             subject: subject.into(),
             operation: crate::occurrence::operation(),
+            work_id: crate::occurrence::work_id(),
             tasks,
             runtime,
             started_at_ms,
@@ -2130,6 +2133,7 @@ mod tests {
             workdir: "/r".into(),
             common_dir: "/r/.git".into(),
             operation: None,
+            work_id: None,
             subject: SubjectRecord {
                 repository: "/r".into(),
                 tree_oid: "a".repeat(40),

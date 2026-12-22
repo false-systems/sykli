@@ -1988,6 +1988,9 @@ fn reviewer_command(reviewer: &Installed, last: &Path) -> Command {
     for marker in AGENT_MARKERS {
         command.env_remove(marker);
     }
+    // The review verdict belongs to its caller. The independent reviewer
+    // must not label work it starts with that caller's work identity.
+    command.env_remove("TOIMIJA_WORK_ID");
     match agent.as_str() {
         "codex" => {
             command

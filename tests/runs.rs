@@ -465,6 +465,7 @@ fn a_check_keeps_its_original_start_across_a_failed_conclusion_and_resume() {
     let out = f
         .sykli(&["run", "sykli.json", "--json"])
         .env("TOIMIJA_SESSION", "100-42")
+        .env("TOIMIJA_WORK_ID", "wid.0123456789abcdef0123456789abcdef")
         .env("TOIMIJA_WORK_STARTED_ID", "work-100-42")
         .env("TOIMIJA_REPO_ROOT", &f.repo)
         .env("SYKLI_TEST_FAIL_AT", "before-concluded")
@@ -477,13 +478,17 @@ fn a_check_keeps_its_original_start_across_a_failed_conclusion_and_resume() {
     let resumed = f
         .sykli(&["resume", "--run", &run, "--json"])
         .env("TOIMIJA_SESSION", "101-43")
+        .env("TOIMIJA_WORK_ID", "wid.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         .env("TOIMIJA_WORK_STARTED_ID", "work-101-43")
         .env("TOIMIJA_REPO_ROOT", &f.repo)
         .output()
         .unwrap();
     assert!(resumed.status.success(), "{}", text(&resumed.stderr));
     let (_, event) = f.occurrence();
-    assert_eq!(event["correlation_keys"], json!(["100-42"]));
+    assert_eq!(
+        event["correlation_keys"],
+        json!(["100-42", "wid.0123456789abcdef0123456789abcdef"])
+    );
     assert_eq!(event["causation_id"], "work-100-42");
     assert_eq!(event["data"]["run"], run);
 }

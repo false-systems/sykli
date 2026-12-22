@@ -212,6 +212,12 @@ When Toimija supplies a matching worktree, session and start ID,
 the request keeps the operation key through detachment or resume. The
 event names that start as its cause. Standalone checks have no parent.
 Neither events nor their links count as proof.
+
+For people following one change across clones, the optional
+`TOIMIJA_WORK_ID` (`wid.` plus 32 lowercase hex digits) adds a correlation
+key to local checks and fresh reviews. The launch request keeps it across
+resume. It is not a task input, receipt field, permission or cause. Observing
+an earlier merge does not assign that merge to the observer's work.
 `status --run` is a pure view of the journal and leases; `resume --run`
 re-checks worktree, contract, lock, runtime and subject before taking over;
 `run --detach` hands the lease to a `setsid` coordinator
