@@ -1,0 +1,29 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "aa3f9e5dde0bc90bc2c63b7d9610d7e6be3d7205",
+  "head": "ee94a224f0c3a423baa5ef41e3422f05871b845c",
+  "base": "e7c105acff43ead360b6d8ce74d8c90c90abea9e",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "src/harness.rs:265 Windows drive-relative paths such as `C:vibe` still pass validation despite having a drive prefix and therefore not being program basenames."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1797941541,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
