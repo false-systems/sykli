@@ -26,6 +26,26 @@ fn authority() -> [protocol::Relation; 5] {
 
 use protocol::{Occurrence, Outcome as FpOutcome, Severity};
 
+fn valid_work_id(id: &str) -> bool {
+    id.strip_prefix("wid.").is_some_and(|s| {
+        s.len() == 32
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+pub(crate) fn work_id() -> Option<String> {
+    std::env::var("TOIMIJA_WORK_ID")
+        .ok()
+        .filter(|id| valid_work_id(id))
+}
+
+pub(crate) fn correlate(event: &mut Occurrence, work: Option<&str>) {
+    if let Some(id) = work.filter(|id| valid_work_id(id)) {
+        event.correlation_keys.push(id.into());
+    }
+}
+
 /// Capture the launch once, not the environment of whoever resumes a run.
 /// A tool invoked in a different checkout is not part of this launch.
 pub(crate) fn operation() -> Option<String> {
@@ -62,6 +82,7 @@ fn verdict_event(
     id: &str,
     record: &crate::review::Record,
     operation: Option<String>,
+    work: Option<&str>,
 ) -> Occurrence {
     use crate::review::Level;
     let (severity, outcome) = match record.level {
@@ -83,6 +104,7 @@ fn verdict_event(
     if let Some(key) = operation {
         event.correlation_keys.push(key);
     }
+    correlate(&mut event, work);
     event
 }
 
@@ -100,7 +122,8 @@ pub(crate) fn review_verdict(
         .canonicalize()
         .ok()
         .and_then(|path| operation_at(&path));
-    store::save(&common_dir(root)?, &verdict_event(&id, record, operation))
+    let event = verdict_event(&id, record, operation, work_id().as_deref());
+    store::save(&common_dir(root)?, &event)
 }
 
 /// The `land.merged` occurrence one confirmed landing emits. Pure, so the
@@ -295,12 +318,19 @@ mod tests {
             follows: None,
         };
         for level in [Level::Fine, Level::Look, Level::Blocking] {
-            let event = verdict_event("review-abc123", &record(level), Some("100-42".into()));
+            let work = "wid.0123456789abcdef0123456789abcdef";
+            let event = verdict_event(
+                "review-abc123",
+                &record(level),
+                Some("100-42".into()),
+                Some(work),
+            );
+            assert_eq!(event.correlation_keys, ["100-42", work]);
             vectors::check_payload("review.verdict", &event.data)
                 .unwrap_or_else(|error| panic!("{error}"));
             assert_eq!(event.data["verdict"], level.to_string());
         }
-        let standalone = verdict_event("review-abc123", &record(Level::Fine), None);
+        let standalone = verdict_event("review-abc123", &record(Level::Fine), None, None);
         vectors::check_payload("review.verdict", &standalone.data)
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(standalone.correlation_keys.is_empty());

@@ -1988,6 +1988,9 @@ fn reviewer_command(reviewer: &Installed, last: &Path) -> Command {
     for marker in AGENT_MARKERS {
         command.env_remove(marker);
     }
+    // The review verdict belongs to its caller. The independent reviewer
+    // must not label work it starts with that caller's work identity.
+    command.env_remove("TOIMIJA_WORK_ID");
     match agent.as_str() {
         "codex" => {
             command
@@ -3738,6 +3741,11 @@ pub(crate) mod tests {
     #[test]
     fn the_codex_reviewer_is_sandboxed_and_loads_no_user_configuration() {
         let command = reviewer_command("codex".to_string(), Path::new("/tmp/last.txt"));
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == "TOIMIJA_WORK_ID" && value.is_none())
+        );
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
