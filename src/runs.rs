@@ -124,7 +124,7 @@ pub(crate) struct Request {
     pub(crate) common_dir: String,
     /// Optional local trace context. It never grants proof or changes a task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) operation: Option<String>,
+    pub(crate) operation: Option<crate::occurrence::Operation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_id: Option<String>,
     pub(crate) subject: SubjectRecord,

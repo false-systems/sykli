@@ -108,6 +108,9 @@ impl Fixture {
             .args(args)
             .current_dir(&self.repo)
             .env("SYKLI_TEST_PAUSE_DIR", &self.base)
+            .env_remove("TOIMIJA_SESSION")
+            .env_remove("TOIMIJA_REPO_ROOT")
+            .env_remove("TOIMIJA_WORK_ID")
             .env_remove("TOIMIJA_WORK_STARTED_ID")
             .env_remove("SYKLI_TEST_PAUSE_AT")
             .env_remove("SYKLI_TEST_FAIL_AT")
@@ -452,6 +455,99 @@ fn a_dirty_run_names_the_tested_tree_not_the_untested_commit() {
     assert!(event["data"]["commit"].is_null(), "{event}");
     assert_eq!(event["data"]["tree"], receipt["subject"]["tree_oid"]);
     assert_eq!(event["data"]["dirty"], true);
+}
+
+#[test]
+fn session_correlation_follows_workspace_and_linked_worktree_without_a_parent() {
+    for mode in [
+        "workspace",
+        "empty",
+        "linked",
+        "other",
+        "mixed",
+        "mismatch",
+        "malformed",
+    ] {
+        let f = Fixture::new(mode, "hello\n", |_| {
+            vec![("pass".into(), "true".into(), vec![])]
+        });
+        let mut cmd = f.sykli(&["run", "sykli.json", "--json"]);
+        let work = "wid.0123456789abcdef0123456789abcdef";
+        cmd.env("TOIMIJA_SESSION", "100-42")
+            .env("TOIMIJA_RUN_ID", "100-42")
+            .env("TOIMIJA_RUN", "1")
+            .env("TOIMIJA_STATE_DIR", &f.base)
+            .env("TOIMIJA_WORK_ID", work);
+        match mode {
+            "workspace" => (),
+            "empty" => {
+                cmd.env("TOIMIJA_REPO_ROOT", "")
+                    .env("TOIMIJA_WORK_STARTED_ID", "");
+            }
+            "linked" | "other" => {
+                let launch = f.base.join("launch");
+                if mode == "linked" {
+                    f.git(&["worktree", "add", "--detach", launch.to_str().unwrap()]);
+                } else {
+                    f.git(&["init", "--quiet", launch.to_str().unwrap()]);
+                }
+                cmd.env("TOIMIJA_REPO_ROOT", launch)
+                    .env("TOIMIJA_WORK_STARTED_ID", "work-100-42");
+            }
+            "mixed" => {
+                cmd.env("TOIMIJA_REPO_ROOT", &f.repo);
+            }
+            "mismatch" => {
+                cmd.env("TOIMIJA_RUN_ID", "100-43");
+            }
+            "malformed" => {
+                cmd.env("TOIMIJA_SESSION", "bad")
+                    .env("TOIMIJA_RUN_ID", "bad");
+            }
+            _ => unreachable!(),
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let (_, event) = f.occurrence();
+        assert!(event["causation_id"].is_null(), "{mode}");
+        let expected = if matches!(mode, "workspace" | "empty" | "linked") {
+            json!(["100-42", work])
+        } else {
+            json!([work])
+        };
+        assert_eq!(event["correlation_keys"], expected, "{mode}");
+    }
+}
+
+#[test]
+fn session_correlation_survives_resume_without_borrowing_a_start() {
+    if hooks_missing() {
+        return;
+    }
+    let f = Fixture::new("workspace-resume", "hello\n", |_| {
+        vec![("pass".into(), "true".into(), vec![])]
+    });
+    let out = f
+        .sykli(&["run", "sykli.json", "--json"])
+        .env("TOIMIJA_SESSION", "100-42")
+        .env("TOIMIJA_RUN_ID", "100-42")
+        .env("TOIMIJA_RUN", "1")
+        .env("TOIMIJA_STATE_DIR", &f.base)
+        .env("SYKLI_TEST_FAIL_AT", "before-concluded")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let resumed = f
+        .sykli(&["resume", "--run", &f.run_id(), "--json"])
+        .env("TOIMIJA_SESSION", "101-43")
+        .env("TOIMIJA_WORK_STARTED_ID", "work-101-43")
+        .env("TOIMIJA_REPO_ROOT", &f.repo)
+        .output()
+        .unwrap();
+    assert!(resumed.status.success(), "{}", text(&resumed.stderr));
+    let (_, event) = f.occurrence();
+    assert_eq!(event["correlation_keys"], json!(["100-42"]));
+    assert!(event["causation_id"].is_null());
 }
 
 #[test]
