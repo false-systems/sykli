@@ -89,7 +89,7 @@ pub(crate) fn give(root: PathBuf, common_dir: PathBuf) -> Result<(), String> {
 /// it in a `commondir` file. Relative paths are relative to the file that
 /// holds them. Compared where both are on disk, so `/tmp` and
 /// `/private/tmp`, or a trailing slash, spell the same directory.
-fn leads_to(root: &Path, common_dir: &Path) -> bool {
+pub(crate) fn leads_to(root: &Path, common_dir: &Path) -> bool {
     let Ok(common) = std::fs::canonicalize(common_dir) else {
         return false;
     };

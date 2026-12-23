@@ -4161,7 +4161,7 @@ fn run(
             None,
             &cache,
             progress,
-            occurrence::operation().as_deref(),
+            occurrence::operation().as_ref(),
             occurrence::work_id().as_deref(),
         )
     }
@@ -4235,7 +4235,7 @@ fn coordinate(
         Some(coordinator),
         cache,
         progress,
-        request.operation.as_deref(),
+        request.operation.as_ref(),
         request.work_id.as_deref(),
     )
 }
@@ -4249,7 +4249,7 @@ fn conclude(
     coordinator: Option<&runs::Coordinator>,
     cache: &LocalCache,
     progress: Progress,
-    operation: Option<&str>,
+    operation: Option<&occurrence::Operation>,
     work_id: Option<&str>,
 ) -> Result<Ran, String> {
     let tasks = &receipt.tasks;

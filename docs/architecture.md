@@ -210,7 +210,11 @@ flag are data; a dirty run names no checked commit. The raw envelope is
 vendored from false-protocol v0.2.1, so the crate builds independently.
 When Toimija supplies a matching worktree, session and start ID,
 the request keeps the operation key through detachment or resume. The
-event names that start as its cause. Standalone checks have no parent.
+event names that start as its cause. An outside-repository launch with
+matching session and run IDs, or a launch from another worktree of the
+same clone, carries the session key on checks and fresh reviews but
+does not claim a parent. An unrelated clone cannot inherit a repository
+launch's session. Standalone checks have no parent.
 Neither events nor their links count as proof.
 
 For people following one change across clones, the optional
