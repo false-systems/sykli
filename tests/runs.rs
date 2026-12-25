@@ -3149,3 +3149,129 @@ fn wp02_h1_unreadable_runs_directory_is_not_silent_empty_coverage() {
         "WP-02 M1: the branch surface leaked an absolute private path: {out_said}"
     );
 }
+
+/// WP-02 characterization vector (ratified 2026-12-25 §9 M5/L5): a
+/// concluded run whose receipt is missing is a current-affecting gap
+/// WHETHER THE RUN PASSED OR FAILED — the current passed-versus-failed
+/// asymmetry must not survive silently. For each outcome the commit
+/// surface refuses the v1 document with exit 2 naming the full run ID
+/// and no absolute private path, and the branch surface keeps its
+/// document (exit 0) with `main` proof `unknown` and a path-free
+/// warning naming the run. Both scenarios are judged before asserting,
+/// so one run shows both. Red until the pure evaluation and the v1
+/// fail-closed projector land.
+#[test]
+fn wp02_missing_receipt_is_a_gap_whether_the_run_passed_or_failed() {
+    let mut judged = Vec::new();
+    for (name, file, expected) in [
+        ("wp02rcptpass", "one\n", "passed"),
+        ("wp02rcptfail", "two\n", "failed"),
+    ] {
+        let f = Fixture::new(name, file, one_task);
+        f.unlatch();
+        let out = f.output(&["run", "sykli.json", "--json"]);
+        assert_eq!(
+            out.status.code(),
+            Some(if expected == "passed" { 0 } else { 1 }),
+            "{name}: {}",
+            text(&out.stderr)
+        );
+        let run = f.run_id();
+        let status = f.status(&run);
+        assert_eq!(
+            status["outcome"].as_str(),
+            Some(expected),
+            "{name}: {status}"
+        );
+        // Baseline: the receipt is readable and decides the verdict.
+        let baseline = f.commit_status("HEAD");
+        assert_eq!(
+            baseline["verdict"].as_str(),
+            Some(expected),
+            "{name} setup: {baseline}"
+        );
+        // Remove BOTH receipt copies: the one the run concluded with and
+        // the copy the run kept in its own directory.
+        let receipt = status["receipt"]["path"].as_str().unwrap().to_owned();
+        let kept = status["receipt"]["kept"]["path"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(Path::new(&receipt).is_file(), "{name}: {receipt}");
+        assert!(Path::new(&kept).is_file(), "{name}: {kept}");
+        fs::remove_file(&receipt).unwrap();
+        fs::remove_file(&kept).unwrap();
+        let private = f.base.to_str().unwrap().to_owned();
+        let after = f.output(&[
+            "status",
+            "--commit",
+            "HEAD",
+            "--contract",
+            "sykli.json",
+            "--json",
+        ]);
+        let commit_said = format!("{}{}", text(&after.stdout), text(&after.stderr));
+        let out = f.output(&["status", "--json"]);
+        let branch_said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        let branch_proof = if out.status.code() == Some(0) {
+            let branches: Value = serde_json::from_slice(&out.stdout).unwrap();
+            main_proof_of(&branches)
+        } else {
+            format!("exit {:?}", out.status.code())
+        };
+        judged.push((
+            name,
+            expected,
+            run,
+            private,
+            after.status.code(),
+            commit_said,
+            out.status.code(),
+            branch_proof,
+            branch_said,
+        ));
+    }
+    for (
+        name,
+        expected,
+        run,
+        private,
+        commit_exit,
+        commit_said,
+        branch_exit,
+        branch_proof,
+        branch_said,
+    ) in &judged
+    {
+        assert_eq!(
+            *commit_exit,
+            Some(2),
+            "WP-02 M5: a concluded {expected} run with a missing receipt must refuse the v1 commit document with exit 2 ({name})\nexit {commit_exit:?} stdout/stderr {commit_said}"
+        );
+        assert!(
+            commit_said.contains(run.as_str()),
+            "WP-02 M1: the refusal must name the full run ID ({name}): {commit_said}"
+        );
+        assert!(
+            !commit_said.contains(private.as_str()),
+            "WP-02 M1: the refusal leaked an absolute private path ({name}): {commit_said}"
+        );
+        assert_eq!(
+            *branch_exit,
+            Some(0),
+            "WP-02: branch status exits 0 whenever it emits a document ({name}): {branch_said}"
+        );
+        assert_eq!(
+            branch_proof, "unknown",
+            "WP-02 M5: a missing receipt must make branch proof unknown for a {expected} run too ({name}): {branch_said}"
+        );
+        assert!(
+            branch_said.contains(run.as_str()),
+            "WP-02 M1: the branch surface must name the run ID ({name}): {branch_said}"
+        );
+        assert!(
+            !branch_said.contains(private.as_str()),
+            "WP-02 M1: the branch surface leaked an absolute private path ({name}): {branch_said}"
+        );
+    }
+}
