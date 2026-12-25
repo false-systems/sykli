@@ -27,7 +27,14 @@ new directory. `<id>/` is made aside and renamed into place with a
 `authored`) apply only where a contract is written or run (`validate`, `lock`,
 `plan`, `run`, resume, the coordinator), never in `parse_contract`/`validate`,
 which judging shares: `verify` and `status --commit` judge an old contract as
-it ran. `prepare` (run, resume, detached coordinator) makes and holds it shared
+it ran. One rule deliberately lives in the shared path instead (D-04): a
+contract document with zero tasks cannot issue proof, so
+`ValidContract::parse` refuses it (`Error::EmptyGraph`) for writers, runners
+and judges alike — `run`/`plan`/`lock` exit 2, `validate` exits 1, `verify`
+exits 2, the pre-push hook refuses (exit 3) — and a legacy empty receipt
+proves no tree. `validate` itself still accepts an empty task list: a
+selection projected from a larger contract may be empty, and its documented
+behavior (exit 4, partial) is unchanged. `prepare` (run, resume, detached coordinator) makes and holds it shared
 before the run is recorded; `launch` expands it and lets tasks that name it
 inherit the lease; `prune`, called where runs are pruned, renames the
 directories of gone (and not `locked`) incarnations aside under an exclusive
@@ -66,9 +73,37 @@ Inside a git hook, the directory git prepends to `PATH`
 manual runs share keys. A task's cache key covers its declaration, input digests
 (content plus execute bits), runtime fingerprint (for a Cargo graph, including
 the `rustc -vV`/`cargo -V` the task shell resolves: `graph_runtime`, sykli#64),
-inherited-value digests, and
-the cache keys of its `after` dependencies, so a downstream task never reuses a
-pass recorded against upstream outputs it did not see. A task declaring
+inherited-value digests, the
+cache keys of its `after` dependencies, and the evaluator version (`VERSION`,
+D-06), so a downstream task never reuses a
+pass recorded against upstream outputs it did not see, and one evaluator never
+reuses another's pass. For a Cargo graph the fingerprint folds two probes
+(`graph_runtime`): a strict `rustc -vV && cargo -V` per workdir under the
+runtime's inherited environment (failure refuses the run, exit 2), and a
+tolerant per-tool probe per distinct task environment — the runtime
+environment overlaid with the task's declared `env` and its
+inherited values (`task_environment`), using the same `worktree_cache::environment`
+expansion `launch` uses, `${worktree_cache}` included — so the
+compiler a task actually resolves through its own `PATH`, expanded directory
+included, joins its key; `graph_runtime` prepares the directory before
+probing so the expansion exists and `run`, `plan --explain` and resume agree
+(explain therefore prepares it too). Only what the tools report is hashed,
+never environment values; tool identity is bound by report, not by binary —
+two binaries with identical reports share a key (known limitation, owner
+review pending). The evaluator binding uses the full `VERSION` (version +
+build commit + dirty marker), so every commit invalidates all entries — safe
+over-invalidation; measure the hit rate before optimizing. A `CacheEntry`
+records the key and evaluator it was stored under, and `LocalCache::inspect`
+refuses an entry whose key or evaluator is not the lookup's (D-06): a cache
+directory copied from another input's key misses and recomputes, and a legacy
+entry without the fields does not decode, misses, and is left in place (the
+budget bounds it; an invalid entry under the current key is renamed aside and
+removed on store). Inspection reads the final components without following
+symbolic links (`symlink_metadata` on the entry directory, `entry.json` and
+each artifact file); intermediate components (`outputs/`) and the
+validate/restore TOCTOU window are not covered — residual hardening left to
+the owner — and publication is the existing atomic rename, with presence
+checked without following links. A task declaring
 `"reuse": false` (`Task::reuse`, serialized only when false, so no other key
 changes) is never offered to `Cache::restore` by `execute` and never stored by
 `conclude`; its `TaskReceipt` carries `reuse: false`, and

@@ -2387,6 +2387,186 @@ fn journal_errors_name_the_file() {
     );
 }
 
+/// WP-00 finding S4, desired behavior (expected red on current code;
+/// decision D-05 is OPEN, so no particular v2 schema is required): an
+/// unreadable *newer* run of the same tree cannot leave the commit's verdict
+/// `passed` and the branch's proof `proven` in silence. After the corruption
+/// each surface — `status --commit` and the branch `status` — accepts
+/// exactly two shapes:
+///
+/// (a) exit 0 with JSON carrying the gap in the existing fields: the commit
+///     verdict is not `passed`, or `unreadable_runs` / `conflict` name it;
+///     the branch proof is not `proven`, or a NEW warning relevant to the
+///     unreadable run appears (one naming the run, its journal record, or
+///     its unreadability). The pre-corruption baseline is asserted green
+///     first — verdict `passed`, proof `proven`, and an EMPTY warning set —
+///     so a broken setup fails loudly and no unrelated environment warning
+///     can satisfy the branch gap vacuously;
+/// (b) a documented fail-closed nonzero exit (sykli's codes 1–4: exit 2
+///     with a visible error, or exit 4 partial if explicitly reported) whose
+///     output names the unreadable run or its journal record.
+///
+/// Panics (exit 101), signals, silent nonzero exits, and unrelated usage
+/// errors satisfy neither shape. The current vulnerable behavior — exit 0,
+/// verdict `passed`, proof `proven`, no gap — fails both and stays red.
+/// Today, with only the newest run's second journal record corrupted (its
+/// first record intact, so its tree is known), `status --commit` keeps
+/// verdict `passed` with `unreadable_runs` empty and no conflict, while
+/// `runs[]` marks the newest run `unreadable` and `current` selects the
+/// older verified run, and `status` keeps main's proof `proven`. The
+/// guarded first-record failure (an unreadable first record lands in
+/// `unreadable_runs`, pinned by
+/// `an_unreadable_run_is_named_and_its_receipt_is_not_current`) and the
+/// historical occurrence semantics are preserved: this test corrupts only a
+/// later record of a concluded run, never a first record.
+#[test]
+fn wp00_s4_an_unreadable_newer_run_must_surface_a_gap_in_commit_and_branch_proof() {
+    let f = Fixture::new("wp00s4", "one\n", one_task);
+    f.unlatch();
+    // A bare origin with main pushed and HEAD named, so the branch status
+    // carries no unrelated warning.
+    let origin = f.base.join("origin.git");
+    f.git(&["init", "--quiet", "--bare", origin.to_str().unwrap()]);
+    f.git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    // Two concluded runs of the same tree.
+    let first = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    std::thread::sleep(Duration::from_millis(5));
+    let second = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    f.git(&["push", "--quiet", "origin", "main"]);
+    f.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    // The newest run, by its request's own timestamp (run ids are content
+    // identities, so their spelling says nothing about order).
+    let mut runs = f.runs();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    runs.sort_by_key(|run| f.status(run)["requested_at_ms"].as_u64().unwrap_or(0));
+    let newest = runs.pop().unwrap();
+    let oldest = runs.pop().unwrap();
+    assert_ne!(
+        f.status(&newest)["requested_at_ms"],
+        f.status(&oldest)["requested_at_ms"],
+        "the two runs must not share a start millisecond"
+    );
+    // The baseline, before corruption: both surfaces are healthy and green.
+    // A setup that is not green here fails loudly, so no gap evaluated after
+    // the corruption can be satisfied vacuously by an already-broken
+    // fixture or by an unrelated environment warning.
+    let commit_args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    let out = f.output(&commit_args);
+    assert_eq!(out.status.code(), Some(0), "setup: {}", text(&out.stderr));
+    let baseline: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(baseline["verdict"], "passed", "setup: {baseline}");
+    assert_eq!(baseline["unreadable_runs"], json!([]), "setup: {baseline}");
+    assert!(baseline["conflict"].is_null(), "setup: {baseline}");
+    let main_proof = |branches: &Value| {
+        branches["branches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|branch| branch["branch"] == "main")
+            .map(|branch| branch["proof"].as_str().unwrap_or("?").to_owned())
+            .unwrap_or_else(|| panic!("no main in {branches}"))
+    };
+    let out = f.output(&["status", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "setup: {}", text(&out.stderr));
+    let baseline_branches: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let baseline_warnings = baseline_branches["warnings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        baseline_warnings.is_empty(),
+        "setup: a non-empty baseline warning set could satisfy the branch gap \
+         vacuously: {baseline_branches}"
+    );
+    assert_eq!(
+        main_proof(&baseline_branches),
+        "proven",
+        "setup: {baseline_branches}"
+    );
+    // Corrupt only the newest run's second record; its first record (the
+    // request, which names the tree) stays intact.
+    fs::write(
+        f.runs_dir()
+            .join(&newest)
+            .join("records/00000000000000000002.json"),
+        "garbage",
+    )
+    .unwrap();
+    // Shape (b): a documented fail-closed nonzero — sykli's codes 1–4, never
+    // a panic (101) or a signal — whose visible output names the unreadable
+    // run or its journal record. Silent nonzero exits and unrelated usage
+    // errors name neither and are not accepted.
+    let fail_closed = |out: &Output| {
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        matches!(out.status.code(), Some(1) | Some(2) | Some(3) | Some(4))
+            && (said.contains(newest.as_str()) || said.contains("00000000000000000002.json"))
+    };
+    // The commit surface: shape (a) exit 0 with the gap in the existing JSON
+    // fields, or shape (b).
+    let after = f.output(&commit_args);
+    let commit_gap = if after.status.code() == Some(0) {
+        let status: Value = serde_json::from_slice(&after.stdout)
+            .unwrap_or_else(|_| panic!("exit 0 without JSON: {}", text(&after.stdout)));
+        status["verdict"].as_str() != Some("passed")
+            || status["unreadable_runs"]
+                .as_array()
+                .is_some_and(|runs| !runs.is_empty())
+            || !status["conflict"].is_null()
+    } else {
+        fail_closed(&after)
+    };
+    // The branch surface: shape (a) exit 0 with the proof no longer
+    // `proven`, or a NEW warning relevant to the unreadable run (the
+    // baseline set was asserted empty, so any such warning is new and no
+    // unrelated warning can satisfy this vacuously), or shape (b).
+    let out = f.output(&["status", "--json"]);
+    let branch_gap = if out.status.code() == Some(0) {
+        let branches: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("exit 0 without JSON: {}", text(&out.stdout)));
+        let relevant_new_warning = branches["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|warning| !baseline_warnings.contains(warning))
+            .any(|warning| {
+                let said = warning.as_str().unwrap_or("");
+                said.contains(newest.as_str())
+                    || said.contains("00000000000000000002.json")
+                    || said.contains("unreadable")
+            });
+        main_proof(&branches) != "proven" || relevant_new_warning
+    } else {
+        fail_closed(&out)
+    };
+    // Both surfaces are judged before asserting, so one run shows both.
+    assert!(
+        commit_gap && branch_gap,
+        "WP-00 S4: an unreadable newer run left proof green in silence \
+         (commit gap surfaced: {commit_gap}, branch gap surfaced: {branch_gap})\n\
+         commit: exit {:?} stdout {} stderr {}\n\
+         branch: exit {:?} stdout {} stderr {}",
+        after.status.code(),
+        text(&after.stdout),
+        text(&after.stderr),
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr),
+    );
+}
+
 /// `resume --help` says what a resume promises: at least once.
 #[test]
 fn resume_help_says_tasks_run_at_least_once() {

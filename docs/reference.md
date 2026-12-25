@@ -129,7 +129,7 @@ flowchart LR
     cache[(".sykli/cache")]
 
     subgraph run["sykli run · each task, in dependency order"]
-        key["Cache key<br/>declaration + input digests<br/>+ upstream keys"]
+        key["Cache key<br/>declaration + input digests<br/>+ upstream keys + evaluator"]
         hit{"Cached pass<br/>validates?"}
         reuse["Reuse"]
         exec["Execute"]
@@ -163,12 +163,40 @@ It comes down to three things:
 **Reuse is earned, not assumed.** A task's cache key covers its declaration,
 the contents and execute bits of its declared inputs (and of its contract
 inputs, files beside a contract kept outside the repository), the runtime
-fingerprint, digests of inherited environment values, and the cache keys of
-every task it runs `after`. A downstream task never reuses a pass recorded against upstream
+fingerprint, digests of inherited environment values, the cache keys of
+every task it runs `after`, and the evaluator version (`sykli --version`), so
+a pass recorded by one sykli is not reused by another. A downstream task never reuses a pass recorded against upstream
 outputs it did not see, and a matching entry must validate before it is used.
 In a Cargo graph the runtime fingerprint also covers the Rust toolchain the
 task shell resolves (`rustc -vV`, `cargo -V`), so a pass recorded under one
-compiler is not reused under another.
+compiler is not reused under another. Scope of that binding, a known
+limitation pending owner review: tool identity is bound by what the tools
+*report*, not by binary identity — two different compiler binaries or
+wrappers with identical `-vV`/`-V` output share a key and a cached pass.
+
+**An entry is evidence only under its own key.** Each cache entry records the
+key and the evaluator version it was stored under, and both are checked
+against the lookup before anything is restored: a cache directory copied from
+another input's key misses and the task recomputes, and an entry written
+before this binding existed (a legacy entry) misses too — it is left in place,
+never deleted, and the cache's budget bounds it like any other entry. (An
+invalid entry found *under the current key*, such as one copied from another
+key, is renamed aside and removed when the recomputed pass is stored.) The
+entry directory, its `entry.json` and each artifact file are read without
+following symbolic links, and entries are published by atomic rename;
+intermediate components (the `outputs/` directory) and the window between
+validation and restore are not covered — residual hardening left to the owner.
+Environment values themselves never reach a key, a receipt or
+a message: inherited values are keyed digests, and the toolchain probe hashes
+only what the tools report.
+
+**The evaluator binding invalidates on every commit.** The evaluator version
+in the key is the full `sykli --version` string — the version number plus the
+build commit and a dirty marker (`build.rs`) — so every commit, and any
+transition between a clean and a dirty build of one commit, changes every key
+and invalidates all cache entries. That is safe over-invalidation (a miss
+recomputes), and edits within one dirty state do not change it beyond
+declared-input changes; measure the hit rate before optimizing it.
 
 **A task can forbid reuse.** `"reuse": false` on a task makes it run on every
 run, whatever the cache holds: a deployment, a notification, anything whose
@@ -647,6 +675,15 @@ other worktree writes is a build of those inputs. So:
 - A pass earned with a shared directory is never reused once the contract
   declares `${worktree_cache}`, because the declaration changed.
 
+One nuance (D-06): in a Cargo graph the runtime fingerprint binds what the
+tools *report* when run through the task's environment with `${worktree_cache}`
+expanded as `launch` expands it. The directory path itself still enters no
+key, but two worktrees whose expanded directories resolve *different*
+compilers (a `PATH` naming `${worktree_cache}/bin`, say) now get different
+keys — correctly, since their tasks run different tools — and a moved
+worktree whose fresh directory resolves different tools misses and recomputes
+instead of restoring a stale pass.
+
 Sykli records the directory nowhere, in no receipt and no journal. A task's
 own captured output may name it: `cargo test` prints the paths it runs.
 
@@ -674,6 +711,17 @@ the others exit 2.
 **Where a contract is judged** (`verify`, `status --commit`, the pre-push
 hook), none of these apply. A commit whose contract an earlier sykli ran with
 `"PS4": "+${LINENO}: "` keeps the verdict its receipt earns.
+
+**A contract declares at least one task** (D-04). A zero-task *full* graph
+cannot issue proof, so a contract document with `tasks: []` is refused
+wherever the contract is read: written or run (`validate` exits 1; `lock`,
+`plan`, `run`, `resume` and the pre-commit hook exit 2), *and* judged
+(`verify` and `status --commit` exit 2, naming the contract; the pre-push
+hook refuses, exit 3) — the one refusal the judging leniency above does not
+extend, so a legacy empty receipt an older sykli wrote proves no tree. An
+empty *selection* is different and stays valid: a `run --changed PATH` that
+selects no task of a non-empty contract is partial (exit 4), never proof, as
+above.
 
 On Linux and macOS a run holds the directory's lease. So do its tasks that
 name it, and whatever they start. When a run is recorded in any worktree of

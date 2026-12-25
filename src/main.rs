@@ -3819,6 +3819,16 @@ struct CapturedOutput {
 struct CacheEntry {
     receipt: String,
     outputs: Vec<CacheOutput>,
+    /// The key this entry was stored under (D-06). An entry read from a
+    /// directory whose name is not its own key — a cache directory copied
+    /// from another input's key, say — is not evidence for that lookup: it
+    /// misses and the task recomputes. Required, with no default: an entry
+    /// written before the field existed does not decode, misses, and is left
+    /// in place (never deleted; the budget bounds it like any other entry).
+    key: String,
+    /// The evaluator version that wrote the entry (D-06); an entry another
+    /// evaluator wrote is not this evaluator's evidence and misses.
+    evaluator: String,
     /// When the run this entry caches was witnessed. Replayed into a restored
     /// receipt so a cache hit still says when the evidence was produced, rather
     /// than claiming now. Absent on entries written before the field existed.
@@ -5400,6 +5410,21 @@ fn unix_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The cache key of a task: a digest of the pure-evaluation input snapshot —
+/// the task's declaration, its declared and contract inputs, the runtime
+/// identity (which for a Cargo graph includes what the tools report under
+/// each task environment, `graph_runtime`), digests of inherited values, and
+/// the keys of everything it runs `after` — bound to the evaluator version
+/// (D-06). An entry is evidence only under the key it was stored for, and only
+/// for the evaluator that wrote it, so a cache directory copied from another
+/// input's key, or one written by another sykli, misses and recomputes rather
+/// than restoring.
+///
+/// Scope of "snapshot" (known limitation, owner review pending): tool
+/// identity is bound by what the tools *report* (`-vV`/`-V` output, status),
+/// not by binary identity — two distinct compiler binaries or wrappers with
+/// identical reports share a key and a cached pass. Binding binary identity
+/// would be a broader probing rule than D-06 ratified.
 fn cache_key(
     task: &Task,
     runtime: &ShellRuntime,
@@ -5411,6 +5436,9 @@ fn cache_key(
         task: &'a Task,
         inputs: BTreeMap<&'a str, String>,
         runtime: &'a str,
+        /// The evaluator version (`sykli --version`), so a pass recorded by
+        /// one evaluator is never reused by another (D-06).
+        evaluator: &'a str,
         after: &'a BTreeMap<&'a str, &'a str>,
         inherited: BTreeMap<&'a str, String>,
         /// Absent when the task declares none, so no other key changes.
@@ -5450,6 +5478,7 @@ fn cache_key(
         task,
         inputs,
         runtime: &runtime.fingerprint,
+        evaluator: VERSION,
         after,
         inherited: inherited_keyed_digests(task)?
             .iter()
@@ -5906,9 +5935,39 @@ impl LocalCache {
     }
 
     /// Validate evidence without restoring outputs or creating any files.
+    ///
+    /// The final components — the entry directory, its `entry.json` and each
+    /// artifact file — are read without following symbolic links (D-06): a
+    /// link in their place is invalid evidence, not a path to follow out of
+    /// the cache. Residual, an owner hardening choice, not claimed here:
+    /// intermediate components (the `outputs/` directory) are not checked,
+    /// and the window between this validation and `restore_file`'s copy is a
+    /// TOCTOU window (the copy is re-hashed against the receipt's digest, so
+    /// restored bytes stay receipt-bound).
     fn inspect(&self, task: &Task, key: &str, fingerprint: &str) -> Result<CacheEntry, CacheMiss> {
         let directory = self.cache.join(key);
-        let bytes = fs::read(directory.join("entry.json")).map_err(|error| {
+        let metadata = fs::symlink_metadata(&directory).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                CacheMiss::EntryMissing
+            } else {
+                CacheMiss::EntryUnreadable
+            }
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(CacheMiss::EntryInvalid);
+        }
+        let record = directory.join("entry.json");
+        let metadata = fs::symlink_metadata(&record).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                CacheMiss::EntryMissing
+            } else {
+                CacheMiss::EntryUnreadable
+            }
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(CacheMiss::EntryInvalid);
+        }
+        let bytes = fs::read(&record).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
                 CacheMiss::EntryMissing
             } else {
@@ -5917,6 +5976,13 @@ impl LocalCache {
         })?;
         let entry: CacheEntry =
             serde_json::from_slice(&bytes).map_err(|_| CacheMiss::EntryInvalid)?;
+        // D-06: the entry must be bound to the key it is read under and to
+        // the evaluator that wrote it. An entry without complete provenance
+        // (a legacy one, which does not decode above) or one copied from
+        // another key misses and the task recomputes; nothing is deleted.
+        if entry.key != key || entry.evaluator != VERSION {
+            return Err(CacheMiss::ProvenanceInvalid);
+        }
         if entry.outputs.len() != task.outputs.len()
             || !entry.outputs.iter().zip(&task.outputs).enumerate().all(
                 |(index, (output, path))| {
@@ -5931,14 +5997,14 @@ impl LocalCache {
         }
         for output in &entry.outputs {
             let artifact = directory.join("outputs").join(&output.artifact);
-            let metadata = fs::metadata(&artifact).map_err(|error| {
+            let metadata = fs::symlink_metadata(&artifact).map_err(|error| {
                 if error.kind() == io::ErrorKind::NotFound {
                     CacheMiss::ArtifactMissing
                 } else {
                     CacheMiss::ArtifactUnreadable
                 }
             })?;
-            if !metadata.is_file() {
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
                 return Err(CacheMiss::ArtifactInvalid);
             }
             if sha256_file(&artifact).map_err(|_| CacheMiss::ArtifactUnreadable)? != output.digest {
@@ -6135,6 +6201,8 @@ impl Cache for LocalCache {
             let entry = serde_json::to_vec_pretty(&CacheEntry {
                 receipt: receipt.into(),
                 outputs,
+                key: key.clone(),
+                evaluator: VERSION.into(),
                 witnessed_at_ms: record.started_at_ms,
             })
             .map_err(|error| error.to_string())?;
@@ -6158,11 +6226,14 @@ impl Cache for LocalCache {
                     return Ok(());
                 }
                 // The target was there: still, or until a concurrent store
-                // moved it aside after this rename failed (so `exists` alone
-                // can miss it, and the store failed with "Directory not
-                // empty"). Either way, look again.
+                // moved it aside after this rename failed (so a look that
+                // followed links alone can miss it, and the store failed with
+                // "Directory not empty"). Either way, look again. Presence is
+                // checked without following links (D-06): a symbolic link in
+                // place of the entry is itself the obstacle, renamed aside
+                // like any invalid entry, never read through.
                 Err(failed)
-                    if target.exists()
+                    if fs::symlink_metadata(&target).is_ok()
                         || matches!(
                             failed.kind(),
                             io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
@@ -6248,6 +6319,16 @@ fn graph_runtime(contract: &Contract) -> Result<ShellRuntime, String> {
     if !is_cargo_graph(contract)? {
         return Ok(runtime);
     }
+    // The per-task probes below must resolve tools through the same
+    // environment `launch` gives the task, `${worktree_cache}` expanded
+    // included — probing the declaration as written never saw a compiler
+    // planted in the expanded directory, and a compiler change there left
+    // the next run `cached` with the old output (D-06 follow-up, reproduced
+    // 2026-12-25). The expansion exists only once the directory is prepared,
+    // so prepare first; `run` prepared later regardless, and preparing here
+    // is what lets `run` and `plan --explain` agree. A contract that names no
+    // placeholder costs nothing.
+    worktree_cache::prepare(contract)?;
     let workdirs: BTreeSet<&Path> = contract
         .tasks
         .iter()
@@ -6280,11 +6361,92 @@ fn graph_runtime(contract: &Contract) -> Result<ShellRuntime, String> {
             sha256(&output.stdout)
         ]));
     }
+    // D-06 (WP-00 S3): the probe above sees only the runtime's inherited
+    // environment, but a task launches with its declared `env` and inherited
+    // variables on top, so the compiler a task actually resolves can differ
+    // from what the probe saw — a fake `rustc` earlier on the task-declared
+    // `PATH` was invisible to the fingerprint. So what each distinct task
+    // environment resolves the tools to joins the fingerprint too. These
+    // probes are tolerant, never fatal: a tool the environment cannot run is
+    // recorded as such rather than refusing the run, since a task that never
+    // calls the tool must not lose it, and a tool that appears later changes
+    // the report and misses the cache. Only what the tools report is hashed —
+    // never the environment's values, which may be secret.
+    let mut environments: BTreeSet<TaskEnvironment> = BTreeSet::new();
+    for task in &contract.tasks {
+        let workdir = task.workdir.as_deref().unwrap_or_else(|| Path::new("."));
+        environments.insert((workdir, task_environment(task, &runtime)?));
+    }
+    for (workdir, environment) in environments {
+        for tool in ["rustc -vV", "cargo -V"] {
+            let probed = ProcessCommand::new(&runtime.path)
+                .args(["-c", "--", tool])
+                .current_dir(workdir)
+                .env_clear()
+                .envs(environment.iter().map(|(name, value)| (name, value)))
+                .stdin(Stdio::null())
+                .output();
+            let report = match probed {
+                Ok(output) => serde_json::json!([
+                    workdir.to_string_lossy(),
+                    tool,
+                    output.status.code(),
+                    sha256(&output.stdout),
+                    sha256(&output.stderr),
+                ]),
+                Err(error) => serde_json::json!([
+                    workdir.to_string_lossy(),
+                    tool,
+                    "spawn-error",
+                    sha256(error.to_string().as_bytes()),
+                ]),
+            };
+            reports.push(report);
+        }
+    }
     let digest = sha256(&serde_json::to_vec(&reports).map_err(|error| error.to_string())?);
     Ok(ShellRuntime {
         fingerprint: format!("{}:rust:sha256:{digest}", runtime.fingerprint),
         ..runtime
     })
+}
+
+/// A workdir and the effective environment a task resolves tools in — the
+/// grouping key for the toolchain probes in `graph_runtime`: one probe per
+/// distinct pair, however many tasks share it.
+type TaskEnvironment<'a> = (&'a Path, Vec<(OsString, OsString)>);
+
+/// The environment a task's shell actually resolves tools in: the runtime's
+/// inherited environment, overlaid with the task's declared `env` and the
+/// values it inherits, in the order `launch` applies them (later wins).
+///
+/// The declared values come from `worktree_cache::environment` — the same
+/// expansion `launch` uses, `${worktree_cache}` included — so the probe
+/// resolves what the task resolves. (The key itself still covers the
+/// declaration as written, never the directory path; what joins the
+/// fingerprint is only what the tools report through the expanded
+/// environment.) `graph_runtime` prepares the directory first, so the
+/// expansion exists here in every caller — `run`, `plan --explain`, resume —
+/// and they agree. `SYKLI_CONTRACT_DIR` is left out on purpose: it names a
+/// per-run copy and must not enter the fingerprint. The values are used only
+/// to spawn the probe; they are never printed, and nothing persisted holds
+/// them or a plain digest of them — only what the tools report is hashed
+/// into the fingerprint.
+fn task_environment(
+    task: &Task,
+    runtime: &ShellRuntime,
+) -> Result<Vec<(OsString, OsString)>, String> {
+    let mut environment: BTreeMap<OsString, OsString> =
+        runtime.environment.iter().cloned().collect();
+    for (name, value) in worktree_cache::environment(task)? {
+        environment.insert(name.into(), value);
+    }
+    for name in &task.inherit {
+        if let Some(value) = std::env::var_os(name) {
+            environment.insert(name.into(), value);
+        }
+    }
+    Ok(environment.into_iter().collect())
 }
 
 fn inherited_environment(
@@ -9015,15 +9177,19 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 
-    /// A task that declares no contract inputs keeps the key it had before
-    /// they existed: the same bytes, hashed the same way.
+    /// A task that declares no contract inputs has no `contract_inputs` field
+    /// in its key material: the field is skipped when empty, so it adds
+    /// nothing to such a task's key. (D-06 deliberately changed the key bytes
+    /// themselves — the evaluator version now joins the key — so this pins the
+    /// current shape, not the bytes this test pinned before that decision.)
     #[test]
-    fn a_task_without_contract_inputs_keeps_its_key() {
+    fn a_task_without_contract_inputs_has_no_contract_inputs_field_in_its_key() {
         #[derive(Serialize)]
-        struct Before<'a> {
+        struct Shape<'a> {
             task: &'a Task,
             inputs: BTreeMap<&'a str, String>,
             runtime: &'a str,
+            evaluator: &'a str,
             after: &'a BTreeMap<&'a str, &'a str>,
             inherited: BTreeMap<&'a str, String>,
         }
@@ -9038,16 +9204,17 @@ mod tests {
             environment: Vec::new(),
         };
         let after = BTreeMap::from([("u", "k")]);
-        let before = Before {
+        let shape = Shape {
             task: &task,
             inputs: BTreeMap::from([(manifest, input_digest(Path::new(manifest)).unwrap())]),
             runtime: "shell",
+            evaluator: VERSION,
             after: &after,
             inherited: BTreeMap::new(),
         };
         assert_eq!(
             cache_key(&task, &runtime, &after, &InputRecords::new()).unwrap(),
-            sha256(&serde_json::to_vec(&before).unwrap())
+            sha256(&serde_json::to_vec(&shape).unwrap())
         );
     }
 
@@ -9152,6 +9319,8 @@ mod tests {
             serde_json::to_vec(&CacheEntry {
                 receipt: "rcpt_aaa.json".into(),
                 outputs: vec![],
+                key: "some-key".into(),
+                evaluator: VERSION.into(),
                 witnessed_at_ms: None,
             })
             .unwrap(),
@@ -9220,6 +9389,8 @@ mod tests {
                 serde_json::to_vec(&CacheEntry {
                     receipt: name.into(),
                     outputs: vec![],
+                    key: format!("key{index}"),
+                    evaluator: VERSION.into(),
                     witnessed_at_ms: None,
                 })
                 .unwrap(),

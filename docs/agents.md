@@ -103,7 +103,11 @@ exists; an explicit JSON path selects a different contract. Missing JSON
 contracts require `sykli init`. Explain rejects Rust emitters, runs no task
 or emitter commands, and creates no cache entries, receipts or restored
 outputs. Git and shell discovery still invoke those
-tools, so explain requires Git and the task shell.
+tools, so explain requires Git and the task shell. For a Cargo graph whose
+tasks name `${worktree_cache}`, explain also prepares the worktree directory
+(D-06): the toolchain probe must resolve tools through the same expansion
+`launch` uses, and the expansion exists only once the directory is prepared,
+so that `run` and explain agree on a key.
 
 Add `--json` for the existing `sykli-plan.v1` document with an optional
 `explanations` array. Without `--explain`, output is unchanged. Each
@@ -313,10 +317,26 @@ keep their existing output. This diagnostic does not modify the graph.
 The same Cargo-graph test decides one more thing (sykli#64): the compiler is
 part of every task's runtime. `cargo` is usually rustup's proxy, and moving
 rustup's default changes no file or `PATH` entry, so `run` and explain both
-fold what the task shell resolves `rustc -vV` and `cargo -V` to (in each
-workdir, with the tasks' environment) into the runtime fingerprint. A pass
-recorded under one compiler is `missing` under another. A Cargo graph whose
-task shell cannot run them cannot be evaluated (exit 2).
+fold what the task shell resolves `rustc -vV` and `cargo -V` to into the
+runtime fingerprint. Two probes join it (D-06). The first runs in each
+workdir with the runtime's inherited environment and is strict: a Cargo graph
+whose task shell cannot run the tools there cannot be evaluated (exit 2). The
+second runs in each workdir with each distinct task environment — the
+runtime's environment overlaid with the task's declared `env` and inherited
+variables, as `launch` applies them, with `${worktree_cache}` expanded by the
+same `worktree_cache::environment` `launch` uses — and is tolerant: a tool
+that environment cannot run is recorded as such, never an error, so a task
+that never calls the tool keeps its run, and a tool that appears or changes
+misses the cache. The directory is prepared before probing, so the expansion
+exists and `run` and `plan --explain` agree (explain therefore prepares the
+directory for a Cargo graph that names the placeholder). A fake `rustc`
+earlier on a task-declared `PATH` — including one inside the expanded
+`${worktree_cache}` directory — therefore reruns the task when it changes. A
+pass recorded under one compiler is `missing` under another. Only what the
+tools report is hashed; environment values, which may be secret, are never
+printed or persisted. Scope, a known limitation pending owner review: identity
+is bound by report, not by binary — two different binaries with identical
+`-vV`/`-V` output share a key and a cached pass.
 
 To inspect a contract edit before accepting it, use
 `sykli plan --explain --preview --json`. Preview reads the edited JSON despite
@@ -333,7 +353,15 @@ Cache states:
   not establish which input changed or identify a previous run.
 - `invalid`: `code` is `entry_unreadable`, `entry_invalid`,
   `provenance_invalid`, `artifact_missing`, `artifact_unreadable`, or
-  `artifact_invalid`. Execution falls back to running the task.
+  `artifact_invalid`. Execution falls back to running the task. An entry
+  whose recorded key or evaluator version is not the lookup's own — a cache
+  directory copied from another input's key, or one another sykli wrote — is
+  `provenance_invalid`; an entry that predates those fields does not decode
+  and is `entry_invalid` (D-06). Both miss and recompute. Deletion differs by
+  kind: a legacy entry (one predating the fields, under a key the current
+  evaluator never computes) is left in place, bounded by the budget, while an
+  invalid entry found under the current key — such as one copied from another
+  key — is renamed aside and removed when the recomputed pass is stored.
 - `deferred`: named `dependencies` need execution, output restoration,
   or resolution of an input error before this task can be evaluated.
   Ancestors are inspected even when omitted by the display filter. When
