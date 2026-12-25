@@ -2797,6 +2797,175 @@ fn wp02_d_shadow_v2_shows_superseded_gaps_as_historical() {
     );
 }
 
+/// WP-02 characterization vector (ratified 2026-12-25 §9 decision 2,
+/// conservative precedence): an UNREADABLE NEWEST RUN dominates a NEWER
+/// unrecorded-but-readable receipt — the proof is `unknown`, not the
+/// receipt's pass. The receipt stays visible as readable evidence; it just
+/// cannot clear the gap. Red before the B3/C evaluation landed (the
+/// receipt's pass used to decide silently).
+#[test]
+fn wp02_an_unreadable_newest_run_dominates_a_newer_unrecorded_receipt() {
+    let f = Fixture::new("wp02precedence", "one\n", one_task);
+    f.unlatch();
+    // Two concluded runs of the same tree, distinct start milliseconds.
+    let first = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    std::thread::sleep(Duration::from_millis(5));
+    let second = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    let mut runs = f.runs();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    runs.sort_by_key(|run| f.status(run)["requested_at_ms"].as_u64().unwrap_or(0));
+    let newest = runs.pop().unwrap();
+    let oldest = runs.pop().unwrap();
+    assert_ne!(
+        f.status(&newest)["requested_at_ms"],
+        f.status(&oldest)["requested_at_ms"],
+        "the two runs must not share a start millisecond"
+    );
+    // The newer run's receipt stays readable but becomes UNRECORDED: its
+    // run directory is gone and no tombstone names it, so no run in this
+    // clone recorded it. The older run becomes the newest run this clone
+    // keeps, and its journal is corrupted (a later record; the first
+    // record naming the tree stays intact).
+    let newer_receipt = f.status(&newest)["receipt"]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(Path::new(&newer_receipt).is_file(), "{newer_receipt}");
+    fs::remove_dir_all(f.runs_dir().join(&newest)).unwrap();
+    fs::write(
+        f.runs_dir()
+            .join(&oldest)
+            .join("records/00000000000000000002.json"),
+        "garbage",
+    )
+    .unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    let args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    // The default v1 projector: the unreadable newest run refuses the
+    // document; the newer unrecorded receipt's pass does not clear it.
+    let out = f.output(&args);
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "WP-02 precedence: an unreadable newest run must dominate a newer unrecorded receipt\nexit {:?} stdout {} stderr {}",
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(
+        said.contains(oldest.as_str()),
+        "WP-02 M1: the refusal must name the unreadable run: {said}"
+    );
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the refusal leaked an absolute private path: {said}"
+    );
+    // The shadow v2 projector shows both facts: verdict unknown, the gap
+    // current-affecting, and the newer receipt still visible as readable
+    // unrecorded evidence.
+    let out = f
+        .sykli(&args)
+        .env("SYKLI_COMMIT_STATUS_V2", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(status["verdict"], "unknown", "{status}");
+    let gaps = status["evidence_gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{status}");
+    assert_eq!(gaps[0]["run"], oldest.as_str(), "{status}");
+    assert_eq!(gaps[0]["affects_current"], true, "{status}");
+    let current = status["current"].as_array().unwrap();
+    assert_eq!(current.len(), 1, "{status}");
+    assert_eq!(current[0]["run"], newest.as_str(), "{status}");
+    assert_eq!(current[0]["recorded"], false, "{status}");
+    assert_eq!(current[0]["judgement"], "verified", "{status}");
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the v2 document leaked an absolute private path: {said}"
+    );
+}
+
+/// WP-02 characterization vector (ratified 2026-12-25 §9 decision 1, H1
+/// store-wide clearance): a clone-unknown gap is cleared ONLY by a new
+/// complete readable evaluation of the store — a newer complete run for
+/// one tree does NOT clear it (not per-tree supersession). Three phases,
+/// each judged before the next: the corrupt evidence refuses; a newer
+/// complete run still refuses; removing the corrupt evidence clears the
+/// gap store-wide and the readable evidence decides. Red before the B3/C
+/// evaluation landed (the corrupt receipt was dropped silently).
+#[test]
+fn wp02_a_clone_unknown_gap_clears_only_with_a_complete_readable_store() {
+    let f = Fixture::new("wp02clearance", "one\n", one_task);
+    f.unlatch();
+    let first = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    let baseline = f.commit_status("HEAD");
+    assert_eq!(baseline["verdict"], "passed", "setup: {baseline}");
+    // A kept receipt no run of the tree claims, unparseable: its tree
+    // cannot be determined, so ratified H1 fails closed clone-wide.
+    let forged = f.repo.join(".sykli/receipts/rcpt_forged.json");
+    fs::write(&forged, "garbage").unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    // Phase 1: the corrupt evidence refuses the document.
+    let out = f.output(&args);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "WP-02 H1: an unclaimed unparseable kept receipt must refuse clone-wide\nexit {:?} stdout {} stderr {}",
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the refusal leaked an absolute private path: {said}"
+    );
+    // Phase 2: a newer complete readable run does NOT clear the gap —
+    // store-wide clearance, not per-tree supersession.
+    std::thread::sleep(Duration::from_millis(5));
+    let second = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    let out = f.output(&args);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "WP-02 H1: a newer run for one tree must not clear a clone-unknown gap\nexit {:?} stdout {} stderr {}",
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    // Phase 3: removing the corrupt evidence lets a new evaluation read
+    // the store completely, clearing the gap store-wide; the readable
+    // evidence decides.
+    fs::remove_file(&forged).unwrap();
+    let status = f.commit_status("HEAD");
+    assert_eq!(
+        status["verdict"], "passed",
+        "WP-02 H1: a complete readable store clears the gap: {status}"
+    );
+}
+
 /// WP-00 finding S4, desired behavior (expected red on current code;
 /// decision D-05 is OPEN, so no particular v2 schema is required): an
 /// unreadable *newer* run of the same tree cannot leave the commit's verdict
