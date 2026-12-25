@@ -1,0 +1,45 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "01a974d695e738ee37a0263af3844b3420fd8015",
+  "head": "4c725e15f5d94f9c32bd97f566d9f97056197217",
+  "base": "59e88cc410b55ef42b66f93c2a5b4b8dd667ba18",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/main.rs:6386 `plan --explain --preview` now executes binaries selected by an unaccepted contract’s `PATH` with its requested inherited variables, allowing a contract edit to run arbitrary code and access secrets before lock acceptance."
+    },
+    {
+      "level": "blocking",
+      "text": "src/status.rs:446 A completed partial run, including an empty selection, can supersede a newer failed run’s missing-receipt gap and restore an older full pass as the current verdict despite providing no full proof."
+    },
+    {
+      "level": "blocking",
+      "text": "src/status.rs:269 A corrupt unclaimed receipt containing valid JSON such as `{}` is silently skipped because `read_kept` accepts any JSON value and the tree filter discards it, defeating clone-wide fail-closed coverage."
+    },
+    {
+      "level": "look",
+      "text": "src/status.rs:671 The v2 projector copies `started_at_ms` verbatim from raw receipts and task names verbatim from journals, allowing absolute paths through despite the documented path-free guarantee."
+    },
+    {
+      "level": "look",
+      "text": "tests/worktree_cache.rs:825 The priming run assumes `/usr/bin:/bin` contains no `rustc`, so this regression fails on Linux machines with a distribution-installed compiler."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798241899,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
