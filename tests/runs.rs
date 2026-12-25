@@ -2960,3 +2960,192 @@ fn a_failed_runs_kept_receipt_still_fails_the_commit() {
     assert_eq!(commit["current"][0]["receipt"], kept["path"], "{commit}");
     assert_eq!(commit["current"][0]["judgement"], "failed", "{commit}");
 }
+
+/// The `main` branch's proof token in a branch-status document.
+fn main_proof_of(branches: &Value) -> String {
+    branches["branches"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|branch| branch["branch"] == "main")
+        .map(|branch| branch["proof"].as_str().unwrap_or("?").to_owned())
+        .unwrap_or_else(|| panic!("no main in {branches}"))
+}
+
+/// WP-02 characterization vector (ratified 2026-12-25 §9 H1 + M1): a run
+/// whose FIRST record cannot be parsed has an unknown tree, so it fails
+/// closed clone-wide. The commit surface refuses with exit 2 naming the
+/// full run ID and the record basename, never an absolute private path;
+/// the branch surface keeps its document (exit 0), marks `main` proof
+/// `unknown`, and adds a warning with the same safe identifiers. Red
+/// until the pure evaluation and the v1 fail-closed projector land.
+#[test]
+fn wp02_h1_unparseable_first_record_fails_closed_without_leaking_paths() {
+    let f = Fixture::new("wp02h1first", "one\n", one_task);
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let run = f.run_id();
+    let commit_args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    // Baseline green, so no later gap can be satisfied vacuously.
+    let baseline = f.commit_status("HEAD");
+    assert_eq!(baseline["verdict"], "passed", "setup: {baseline}");
+    assert_eq!(baseline["unreadable_runs"], json!([]), "setup: {baseline}");
+    let out = f.output(&["status", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "setup: {}", text(&out.stderr));
+    let baseline_branches: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let baseline_warnings = baseline_branches["warnings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        main_proof_of(&baseline_branches),
+        "proven",
+        "setup: {baseline_branches}"
+    );
+    // Corrupt the FIRST record: the request that names the tree. The tree
+    // is now unknown, which the ratified H1 rule fails closed clone-wide.
+    let basename = "00000000000000000001.json";
+    fs::write(
+        f.runs_dir().join(&run).join("records").join(basename),
+        "garbage",
+    )
+    .unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    let after = f.output(&commit_args);
+    let said = format!("{}{}", text(&after.stdout), text(&after.stderr));
+    // Commit surface: the ratified v1 projector refuses with exit 2, naming
+    // the safe identifiers and no absolute private path.
+    assert_eq!(
+        after.status.code(),
+        Some(2),
+        "WP-02 H1/M1: tree-unknown first record must refuse the v1 commit document with exit 2\nexit {:?} stdout {} stderr {}",
+        after.status.code(),
+        text(&after.stdout),
+        text(&after.stderr)
+    );
+    assert!(
+        said.contains(run.as_str()) || said.contains(basename),
+        "WP-02 M1: the refusal must name the full run ID or record basename: {said}"
+    );
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the refusal leaked an absolute private path: {said}"
+    );
+    // Branch surface: exit 0 with the document, main proof unknown, and a
+    // new warning with the safe identifiers and no absolute path.
+    let out = f.output(&["status", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "WP-02: branch status exits 0 whenever it emits a document: {}",
+        text(&out.stderr)
+    );
+    let branches: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(
+        main_proof_of(&branches),
+        "unknown",
+        "WP-02 H1: tree-unknown evidence must make branch proof unknown: {branches}"
+    );
+    let warning = branches["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|warning| !baseline_warnings.contains(warning))
+        .filter_map(|warning| warning.as_str())
+        .find(|warning| {
+            warning.contains(run.as_str())
+                || warning.contains(basename)
+                || warning.contains("unreadable")
+                || warning.contains("clone")
+        })
+        .unwrap_or_else(|| panic!("WP-02 H1: no relevant new warning in {branches}"));
+    assert!(
+        !warning.contains(private.as_str()),
+        "WP-02 M1: the branch warning leaked an absolute private path: {warning}"
+    );
+    assert!(
+        said.contains(run.as_str()) || said.contains(basename),
+        "WP-02 M1: the branch surface must name the safe identifiers: {said}"
+    );
+}
+
+/// WP-02 characterization vector (ratified 2026-12-25 §9 H1): an
+/// UNREADABLE runs directory is not silent empty coverage — the evaluation
+/// cannot establish what evidence exists, so it fails closed clone-wide.
+/// The commit surface refuses with exit 2 without leaking the private
+/// common-dir path; the branch surface keeps its document (exit 0) with
+/// `main` proof `unknown` and a path-free warning. Red until the pure
+/// evaluation lands.
+#[test]
+fn wp02_h1_unreadable_runs_directory_is_not_silent_empty_coverage() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("wp02h1dir", "one\n", one_task);
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let commit_args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    let baseline = f.commit_status("HEAD");
+    assert_eq!(baseline["verdict"], "passed", "setup: {baseline}");
+    let out = f.output(&["status", "--json"]);
+    let baseline_branches: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        main_proof_of(&baseline_branches),
+        "proven",
+        "setup: {baseline_branches}"
+    );
+    // Make the runs directory unreadable (it exists and holds the run).
+    let dir = f.runs_dir();
+    assert!(dir.is_dir(), "setup: no runs directory at {dir:?}");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let after = f.output(&commit_args);
+    let out = f.output(&["status", "--json"]);
+    // Restore permissions before asserting, so cleanup works on panic.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    let said = format!("{}{}", text(&after.stdout), text(&after.stderr));
+    assert_eq!(
+        after.status.code(),
+        Some(2),
+        "WP-02 H1: an unreadable runs directory must refuse the v1 commit document with exit 2, never silent empty coverage\nexit {:?} stdout {} stderr {}",
+        after.status.code(),
+        text(&after.stdout),
+        text(&after.stderr)
+    );
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the refusal leaked an absolute private path: {said}"
+    );
+    let out_said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "WP-02: branch status exits 0 whenever it emits a document: {}",
+        text(&out.stderr)
+    );
+    let branches: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        main_proof_of(&branches),
+        "unknown",
+        "WP-02 H1: an unreadable runs directory must make branch proof unknown, not silent green: {branches}"
+    );
+    assert!(
+        !out_said.contains(private.as_str()),
+        "WP-02 M1: the branch surface leaked an absolute private path: {out_said}"
+    );
+}
