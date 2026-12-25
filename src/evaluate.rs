@@ -81,6 +81,107 @@ impl Gap {
     }
 }
 
+/// One piece of readable evidence for the evaluated tree, in the shape
+/// verdict selection needs. `run` is the safe identifier used for the
+/// deterministic tie-break; `what` is the human description used in
+/// conflict messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Evidence {
+    pub(crate) passed: bool,
+    pub(crate) recorded: bool,
+    pub(crate) at: u64,
+    pub(crate) run: String,
+    pub(crate) what: String,
+}
+
+/// The native verdict vocabulary (draft revision 2 §2 token table). The
+/// legacy v1 document maps `Proven` to its `passed` token; `Unknown` has
+/// no legacy token — the v1 projector refuses instead of emitting a
+/// misleading document (sub-step C).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    Proven,
+    Failed,
+    Conflict,
+    None,
+    Pending,
+    Partial,
+    Unknown,
+}
+
+/// Select the verdict from readable evidence and structured gaps, per the
+/// rules ratified 2026-12-25. Pure: no file system, no git, no clock.
+///
+/// The existing semantics are preserved exactly (newest recorded result
+/// decides; an unrecorded failure later than a recorded pass, or an
+/// unrecorded pass beside a recorded failure, is a `conflict`; a failure
+/// wins a tie; pending/partial/none fall back when no evidence exists).
+/// The ratified additions: a current-affecting gap dominates everything,
+/// conflict included, and forces `Unknown` (historical gaps with
+/// `affects_current: false` stay visible but do not decide), and the full
+/// run ID is the deterministic tie-break beyond the timestamp.
+///
+/// Wired into `status_of` in sub-step B3; until then this is exercised by
+/// its unit tests only.
+#[allow(dead_code)]
+pub(crate) fn select(
+    evidence: &[Evidence],
+    gaps: &[Gap],
+    running: bool,
+    partial: bool,
+) -> (Verdict, Option<String>) {
+    // The newest, a failure on a tie (the existing rule, retained for
+    // readable evidence), then the full run ID as the deterministic
+    // tie-break (ratified 2026-12-25).
+    let newest = |recorded: bool| {
+        evidence
+            .iter()
+            .filter(|result| result.recorded == recorded)
+            .max_by_key(|result| (result.at, !result.passed, &result.run))
+    };
+    let (verdict, conflict) = match newest(true) {
+        Some(last) if last.passed => match evidence
+            .iter()
+            .find(|result| !result.recorded && !result.passed && result.at > last.at)
+        {
+            Some(failure) => (
+                Verdict::Conflict,
+                Some(format!(
+                    "{} failed, claiming a time after the pass {} recorded",
+                    failure.what, last.what
+                )),
+            ),
+            None => (Verdict::Proven, None),
+        },
+        Some(last) => match evidence
+            .iter()
+            .find(|result| !result.recorded && result.passed)
+        {
+            Some(pass) => (
+                Verdict::Conflict,
+                Some(format!(
+                    "{} passed, but no run in this clone recorded it, and {} failed",
+                    pass.what, last.what
+                )),
+            ),
+            None => (Verdict::Failed, None),
+        },
+        None => match newest(false) {
+            Some(last) if last.passed => (Verdict::Proven, None),
+            Some(_) => (Verdict::Failed, None),
+            None if running => (Verdict::Pending, None),
+            None if partial => (Verdict::Partial, None),
+            None => (Verdict::None, None),
+        },
+    };
+    // Ratified: a current-affecting gap dominates everything, conflict
+    // included, and forces `unknown`. The conflict message stays visible.
+    if gaps.iter().any(|gap| gap.affects_current) {
+        return (Verdict::Unknown, conflict);
+    }
+    (verdict, conflict)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +226,139 @@ mod tests {
         ];
         assert_eq!(codes.len(), 5);
         assert_ne!(codes[0], codes[1]);
+    }
+}
+
+#[cfg(test)]
+mod select_tests {
+    use super::*;
+
+    fn ev(passed: bool, recorded: bool, at: u64, run: &str) -> Evidence {
+        Evidence {
+            passed,
+            recorded,
+            at,
+            run: run.into(),
+            what: run.to_uppercase(),
+        }
+    }
+
+    fn gap(affects_current: bool) -> Gap {
+        Gap {
+            code: GapCode::EvaluationError,
+            scope: Scope::Tree,
+            affects_current,
+            run: None,
+            record: None,
+            message: "g".into(),
+        }
+    }
+
+    #[test]
+    fn a_current_affecting_gap_dominates_everything() {
+        let evidence = [ev(true, true, 5, "ppp")];
+        assert_eq!(
+            select(&evidence, &[gap(true)], false, false).0,
+            Verdict::Unknown
+        );
+        // A historical gap does not decide.
+        assert_eq!(
+            select(&evidence, &[gap(false)], false, false).0,
+            Verdict::Proven
+        );
+        assert_eq!(select(&evidence, &[], false, false).0, Verdict::Proven);
+    }
+
+    #[test]
+    fn a_gap_dominates_conflict_but_the_message_stays_visible() {
+        let evidence = [ev(true, true, 5, "ppp"), ev(false, false, 9, "fff")];
+        let (verdict, conflict) = select(&evidence, &[], false, false);
+        assert_eq!(verdict, Verdict::Conflict);
+        assert_eq!(
+            conflict.as_deref(),
+            Some("FFF failed, claiming a time after the pass PPP recorded")
+        );
+        let (verdict, conflict) = select(&evidence, &[gap(true)], false, false);
+        assert_eq!(verdict, Verdict::Unknown);
+        assert_eq!(
+            conflict.as_deref(),
+            Some("FFF failed, claiming a time after the pass PPP recorded")
+        );
+    }
+
+    #[test]
+    fn the_existing_recorded_and_unrecorded_rules_are_preserved() {
+        // The newest recorded result decides.
+        assert_eq!(
+            select(&[ev(true, true, 5, "ppp")], &[], false, false).0,
+            Verdict::Proven
+        );
+        assert_eq!(
+            select(&[ev(false, true, 5, "fff")], &[], false, false).0,
+            Verdict::Failed
+        );
+        // An unrecorded failure later than a recorded pass is a conflict.
+        let evidence = [ev(true, true, 5, "ppp"), ev(false, false, 9, "fff")];
+        assert_eq!(select(&evidence, &[], false, false).0, Verdict::Conflict);
+        // An unrecorded failure BEFORE the recorded pass is not a conflict.
+        let evidence = [ev(true, true, 9, "ppp"), ev(false, false, 5, "fff")];
+        assert_eq!(select(&evidence, &[], false, false).0, Verdict::Proven);
+        // An unrecorded pass beside a recorded failure is a conflict.
+        let evidence = [ev(false, true, 5, "fff"), ev(true, false, 3, "ppp")];
+        let (verdict, conflict) = select(&evidence, &[], false, false);
+        assert_eq!(verdict, Verdict::Conflict);
+        assert_eq!(
+            conflict.as_deref(),
+            Some("PPP passed, but no run in this clone recorded it, and FFF failed")
+        );
+        // With nothing recorded, the newest unrecorded result decides.
+        assert_eq!(
+            select(&[ev(true, false, 5, "ppp")], &[], false, false).0,
+            Verdict::Proven
+        );
+        assert_eq!(
+            select(&[ev(false, false, 5, "fff")], &[], false, false).0,
+            Verdict::Failed
+        );
+    }
+
+    #[test]
+    fn the_fallbacks_are_preserved() {
+        assert_eq!(select(&[], &[], true, false).0, Verdict::Pending);
+        assert_eq!(select(&[], &[], false, true).0, Verdict::Partial);
+        assert_eq!(select(&[], &[], true, true).0, Verdict::Pending);
+        assert_eq!(select(&[], &[], false, false).0, Verdict::None);
+    }
+
+    #[test]
+    fn a_failure_wins_a_tie_on_the_timestamp() {
+        let evidence = [ev(true, true, 5, "aaa"), ev(false, true, 5, "bbb")];
+        assert_eq!(select(&evidence, &[], false, false).0, Verdict::Failed);
+    }
+
+    #[test]
+    fn the_full_run_id_breaks_remaining_ties_deterministically() {
+        // Same timestamp, same outcome: the greater run ID is newest, and
+        // the winner is observable through the conflict message. Input
+        // order must not matter.
+        for evidence in [
+            vec![
+                ev(true, true, 5, "aaa"),
+                ev(true, true, 5, "bbb"),
+                ev(false, false, 6, "fff"),
+            ],
+            vec![
+                ev(true, true, 5, "bbb"),
+                ev(true, true, 5, "aaa"),
+                ev(false, false, 6, "fff"),
+            ],
+        ] {
+            let (verdict, conflict) = select(&evidence, &[], false, false);
+            assert_eq!(verdict, Verdict::Conflict);
+            assert_eq!(
+                conflict.as_deref(),
+                Some("FFF failed, claiming a time after the pass BBB recorded")
+            );
+        }
     }
 }
