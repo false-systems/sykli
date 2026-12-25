@@ -78,7 +78,13 @@ fn status_of(
     kept: &[Kept],
 ) -> Result<serde_json::Value, String> {
     use serde_json::json;
-    let (runs, unreadable) = runs::runs_of_tree(&at.tree)?;
+    let (runs, gaps) = runs::runs_of_tree(&at.tree)?;
+    // WP-02 B1: the structured gaps are projected back to today's exact
+    // legacy shape; emission is unchanged until the projectors land (C/D).
+    let unreadable: Vec<serde_json::Value> = gaps
+        .iter()
+        .map(crate::evaluate::Gap::to_legacy_unreadable_run)
+        .collect();
     // A run's receipt where it was written, and the copy the run kept, which
     // outlives the worktree that wrote it; one receipt is judged once.
     let of_runs = runs

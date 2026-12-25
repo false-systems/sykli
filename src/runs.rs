@@ -1884,14 +1884,16 @@ fn tombstones(common: &Path) -> PathBuf {
 /// The runs this clone keeps whose subject tree is `tree`, newest first,
 /// each with its status (or `unreadable` and why, when its journal does not
 /// load); and every run whose first record cannot be read, so whose tree is
-/// unknown, with why. None is skipped silently.
-pub(crate) fn runs_of_tree(tree: &str) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// unknown, recorded as structured gaps (WP-02 B1: scope, currency and safe
+/// identifiers are recorded now; emission is unchanged until the
+/// projectors land). None is skipped silently.
+pub(crate) fn runs_of_tree(tree: &str) -> Result<(Vec<Value>, Vec<crate::evaluate::Gap>), String> {
     let directory = runs_directory(&common_dir()?);
     let Ok(entries) = fs::read_dir(&directory) else {
         return Ok((Vec::new(), Vec::new()));
     };
     let mut found = Vec::new();
-    let mut unreadable = Vec::new();
+    let mut gaps = Vec::new();
     for entry in entries.flatten() {
         let Some(run) = entry.file_name().to_str().map(str::to_string) else {
             continue;
@@ -1911,8 +1913,15 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<(Vec<Value>, Vec<Value>), Strin
         let request = match request {
             Ok(request) => request,
             Err(error) => {
-                unreadable
-                    .push(json!({"run": run, "error": format!("{}: {error}", first.display())}));
+                let record = first
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                gaps.push(crate::evaluate::Gap::tree_unknown_journal(
+                    &run,
+                    &record,
+                    format!("{}: {error}", first.display()),
+                ));
                 continue;
             }
         };
@@ -1925,10 +1934,7 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<(Vec<Value>, Vec<Value>), Strin
         found.push((request.0.started_at_ms, status));
     }
     found.sort_by_key(|(started, _)| std::cmp::Reverse(*started));
-    Ok((
-        found.into_iter().map(|(_, status)| status).collect(),
-        unreadable,
-    ))
+    Ok((found.into_iter().map(|(_, status)| status).collect(), gaps))
 }
 
 /// Keep at most the run budget: remove the oldest runs whose coordinator
