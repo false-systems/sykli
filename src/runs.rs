@@ -1928,6 +1928,7 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<RunsOfTree, String> {
                 affects_current: true,
                 run: None,
                 record: None,
+                path: None,
                 message: format!(
                     "the runs directory cannot be read ({error}), so what evidence exists is unknown"
                 ),

@@ -2497,6 +2497,306 @@ fn journal_errors_name_the_file() {
     );
 }
 
+/// WP-02 D characterization vector (ratified 2026-12-25 §9 decisions
+/// 8/10/11): the shadow `sykli-commit-status.v2` projector is OPT-IN and
+/// DEFAULT OFF. Unset or any value but `1` keeps the v1 document; `1`
+/// emits the ratified envelope from the same evaluation: safe identifiers
+/// only, `path` repo-relative or null, no absolute path anywhere.
+#[test]
+fn wp02_d_shadow_v2_is_opt_in_and_emits_the_ratified_envelope() {
+    let f = Fixture::new("wp02dhealthy", "one\n", one_task);
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let run = f.run_id();
+    let digest = f.status(&run)["receipt"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    let private = f.base.to_str().unwrap().to_owned();
+    // Default off: unset, and any value but `1`, keep the v1 document.
+    for value in [None, Some("0")] {
+        let mut command = f.sykli(&args);
+        if let Some(value) = value {
+            command.env("SYKLI_COMMIT_STATUS_V2", value);
+        }
+        let out = command.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            status["schema"], "sykli-commit-status.v1",
+            "value {value:?}: {status}"
+        );
+    }
+    // Opted in: the v2 envelope, from the same evaluation.
+    let out = f
+        .sykli(&args)
+        .env("SYKLI_COMMIT_STATUS_V2", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(status["schema"], "sykli-commit-status.v2", "{status}");
+    assert_eq!(status["verdict"], "proven", "{status}");
+    assert_eq!(status["evidence_gaps"], json!([]), "{status}");
+    assert!(status["conflict"].is_null(), "{status}");
+    assert_eq!(status["contract"]["path"], "sykli.json", "{status}");
+    // The ratified entry shape, with the repo-relative path rule.
+    let current = status["current"].as_array().unwrap();
+    assert_eq!(current.len(), 1, "{status}");
+    let entry = &current[0];
+    for key in [
+        "run",
+        "record",
+        "digest",
+        "started_at_ms",
+        "outcome",
+        "judgement",
+        "stage",
+        "recorded",
+        "retried",
+        "message",
+        "path",
+    ] {
+        assert!(entry.get(key).is_some(), "entry lacks {key}: {entry}");
+    }
+    assert_eq!(entry["run"], run.as_str(), "{entry}");
+    assert_eq!(entry["record"], format!("rcpt_{digest}.json"), "{entry}");
+    assert_eq!(
+        entry["path"],
+        format!(".sykli/receipts/rcpt_{digest}.json"),
+        "{entry}"
+    );
+    assert_eq!(entry["judgement"], "verified", "{entry}");
+    assert_eq!(entry["recorded"], true, "{entry}");
+    // The runs of the tree, sanitized: digests and booleans, no paths.
+    let runs = status["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1, "{status}");
+    assert_eq!(runs[0]["run"], run.as_str(), "{status}");
+    assert_eq!(runs[0]["state"], "completed", "{status}");
+    assert_eq!(runs[0]["receipt"]["present"], true, "{status}");
+    assert!(runs[0].get("path").is_none(), "{status}");
+    // No absolute private path anywhere in the v2 document.
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the v2 document leaked an absolute private path: {said}"
+    );
+}
+
+/// WP-02 D characterization vector: with a current-affecting gap the
+/// shadow v2 projector EMITS the document — verdict `unknown` and the
+/// structured `evidence_gaps` — where the default v1 projector refuses
+/// with exit 2 (pinned by
+/// `wp02_missing_receipt_is_a_gap_whether_the_run_passed_or_failed`).
+/// The gap carries the ratified code, scope, safe identifiers and a
+/// repo-relative path; no absolute path appears anywhere.
+#[test]
+fn wp02_d_shadow_v2_emits_unknown_with_evidence_gaps() {
+    let f = Fixture::new("wp02dgap", "one\n", one_task);
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let run = f.run_id();
+    let status = f.status(&run);
+    let digest = status["receipt"]["digest"].as_str().unwrap().to_owned();
+    // Remove BOTH receipt copies, as the v1 vector does.
+    let receipt = status["receipt"]["path"].as_str().unwrap().to_owned();
+    let kept = status["receipt"]["kept"]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fs::remove_file(&receipt).unwrap();
+    fs::remove_file(&kept).unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    let out = f
+        .sykli(&[
+            "status",
+            "--commit",
+            "HEAD",
+            "--contract",
+            "sykli.json",
+            "--json",
+        ])
+        .env("SYKLI_COMMIT_STATUS_V2", "1")
+        .output()
+        .unwrap();
+    // The shadow emits; the default v1 path refuses (exit 2) — both
+    // judged here so one run shows the two projectors.
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the shadow v2 projector emits the document: {}",
+        text(&out.stderr)
+    );
+    let said = text(&out.stdout);
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(status["schema"], "sykli-commit-status.v2", "{status}");
+    assert_eq!(status["verdict"], "unknown", "{status}");
+    let gaps = status["evidence_gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{status}");
+    let gap = &gaps[0];
+    assert_eq!(gap["code"], "unreadable_receipt", "{gap}");
+    assert_eq!(gap["scope"], "tree", "{gap}");
+    assert_eq!(gap["affects_current"], true, "{gap}");
+    assert_eq!(gap["run"], run.as_str(), "{gap}");
+    assert_eq!(gap["record"], format!("rcpt_{digest}.json"), "{gap}");
+    assert_eq!(
+        gap["path"],
+        format!(".sykli/receipts/rcpt_{digest}.json"),
+        "{gap}"
+    );
+    assert!(
+        gap["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("receipt is missing"),
+        "{gap}"
+    );
+    assert_eq!(status["current"], json!([]), "{status}");
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the v2 document leaked an absolute private path: {said}"
+    );
+    // The same evaluation on the default projector still refuses.
+    let out = f.output(&[
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "the default v1 projector keeps refusing: {}",
+        text(&out.stderr)
+    );
+}
+
+/// WP-02 D characterization vector: a clone-unknown gap (an unparseable
+/// first record) in the shadow v2 document — verdict `unknown`, the gap
+/// scoped `clone-unknown` with its safe identifiers, and `path` null
+/// (a git-dir record has no repo-relative spelling). No absolute path
+/// anywhere.
+#[test]
+fn wp02_d_shadow_v2_scopes_clone_unknown_gaps() {
+    let f = Fixture::new("wp02dclone", "one\n", one_task);
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let run = f.run_id();
+    fs::write(
+        f.runs_dir()
+            .join(&run)
+            .join("records/00000000000000000001.json"),
+        "garbage",
+    )
+    .unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    let out = f
+        .sykli(&[
+            "status",
+            "--commit",
+            "HEAD",
+            "--contract",
+            "sykli.json",
+            "--json",
+        ])
+        .env("SYKLI_COMMIT_STATUS_V2", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(status["verdict"], "unknown", "{status}");
+    let gaps = status["evidence_gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{status}");
+    let gap = &gaps[0];
+    assert_eq!(gap["code"], "unreadable_journal", "{gap}");
+    assert_eq!(gap["scope"], "clone-unknown", "{gap}");
+    assert_eq!(gap["affects_current"], true, "{gap}");
+    assert_eq!(gap["run"], run.as_str(), "{gap}");
+    assert_eq!(gap["record"], "00000000000000000001.json", "{gap}");
+    assert!(
+        gap["path"].is_null(),
+        "a git-dir record has no repo-relative path: {gap}"
+    );
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the v2 document leaked an absolute private path: {said}"
+    );
+}
+
+/// WP-02 D characterization vector: a SUPERSEDED gap stays visible in the
+/// shadow v2 document with `affects_current: false` — the visibility the
+/// v1 document cannot give (ratified limitation, §9 decision 7) — while
+/// the verdict follows the newer complete readable run.
+#[test]
+fn wp02_d_shadow_v2_shows_superseded_gaps_as_historical() {
+    let f = Fixture::new("wp02dsuperseded", "one\n", one_task);
+    f.unlatch();
+    let first = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    std::thread::sleep(Duration::from_millis(5));
+    let second = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    let mut runs = f.runs();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    runs.sort_by_key(|run| f.status(run)["requested_at_ms"].as_u64().unwrap_or(0));
+    let newest = runs.pop().unwrap();
+    let oldest = runs.pop().unwrap();
+    // Corrupt only the OLDER run's second record (tree known).
+    fs::write(
+        f.runs_dir()
+            .join(&oldest)
+            .join("records/00000000000000000002.json"),
+        "garbage",
+    )
+    .unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    let out = f
+        .sykli(&[
+            "status",
+            "--commit",
+            "HEAD",
+            "--contract",
+            "sykli.json",
+            "--json",
+        ])
+        .env("SYKLI_COMMIT_STATUS_V2", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(status["verdict"], "proven", "{status}");
+    let gaps = status["evidence_gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{status}");
+    let gap = &gaps[0];
+    assert_eq!(gap["code"], "unreadable_journal", "{gap}");
+    assert_eq!(gap["scope"], "tree", "{gap}");
+    assert_eq!(
+        gap["affects_current"], false,
+        "a superseded gap is visible but does not decide: {gap}"
+    );
+    assert_eq!(gap["run"], oldest.as_str(), "{gap}");
+    assert_ne!(gap["run"], newest.as_str(), "{gap}");
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the v2 document leaked an absolute private path: {said}"
+    );
+}
+
 /// WP-00 finding S4, desired behavior (expected red on current code;
 /// decision D-05 is OPEN, so no particular v2 schema is required): an
 /// unreadable *newer* run of the same tree cannot leave the commit's verdict

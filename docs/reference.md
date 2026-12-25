@@ -609,6 +609,23 @@ shows through `runs` states and `historical` entries. The branch `status`
 exits 0 whenever it emits a document: a refused commit proof becomes proof
 `unknown` with a warning naming the same safe identifiers.
 
+The shadow `sykli-commit-status.v2` projector (WP-02 D; draft shape
+ratified 2026-12-25, §9 decisions 8/10/11) is **opt-in and default off**:
+with `SYKLI_COMMIT_STATUS_V2=1` in the environment, `status --commit`
+emits the v2 document from the same evaluation instead of the v1 one. The
+envelope carries `verdict`
+(`proven|failed|conflict|none|pending|partial|unknown`; `stale` is legacy
+recognition only, never emitted), `conflict`, and `evidence_gaps` with the
+ratified codes (`unreadable_run`, `unreadable_receipt`,
+`unreadable_journal`, `unsupported_contract`, `evaluation_error`), `scope`
+(`tree` or `clone-unknown`) and `affects_current`; entry `path` fields are
+repo-relative or null, and no absolute path appears anywhere in the
+document. Where the v1 projector refuses (exit 2), the shadow emits
+verdict `unknown` with the gaps — v2 has a native unknown token — and
+exits 0 with the document; that exit policy is recorded for the separate
+producer-switch decision. Unset the variable to roll back; the branch
+`status` surface stays v1 either way.
+
 `sykli verify --json` prints the verdict as one `sykli-verify.v1` document:
 every check, the first failing stage, the exit code (unchanged), and what the
 verdict establishes (`schema`, `contract`, `source`, `consistency`) and does

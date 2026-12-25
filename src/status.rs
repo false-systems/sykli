@@ -27,10 +27,20 @@ use crate::evaluate::{Gap, GapCode, Scope};
 pub(super) fn commit_status(rev: &str, contract_path: &Path) -> Result<serde_json::Value, String> {
     let repository = repo::repository()
         .map_err(|_| "not inside a git repository; --commit names a commit".to_string())?;
-    let roots = crate::evaluate::private_roots(repository);
     let (kept_paths, gaps) = kept_receipt_paths(repository);
     let (judged, at) = commit_facts(repository, rev, contract_path)?;
-    status_of(&judged, &at, contract_path, &kept_paths, &roots, gaps)
+    // WP-02 D: the shadow v2 projector is opt-in and default off; the
+    // branch surface never takes it (it stays v1).
+    let v2 = std::env::var_os("SYKLI_COMMIT_STATUS_V2").is_some_and(|value| value == "1");
+    status_of(
+        &judged,
+        &at,
+        contract_path,
+        &kept_paths,
+        repository,
+        v2,
+        gaps,
+    )
 }
 
 /// A receipt this clone keeps, read: where it is, its bytes, and what it says.
@@ -96,6 +106,7 @@ fn kept_receipt_paths(repository: &repo::Repository) -> (Vec<(PathBuf, bool)>, V
                 affects_current: true,
                 run: None,
                 record: None,
+                path: None,
                 message: format!(
                     "the kept receipts directory cannot be read ({error}), so what evidence exists is unknown"
                 ),
@@ -120,10 +131,12 @@ fn status_of(
     at: &CommitAt,
     contract_path: &Path,
     kept_paths: &[(PathBuf, bool)],
-    roots: &[String],
+    repository: &repo::Repository,
+    v2: bool,
     mut gaps: Vec<Gap>,
 ) -> Result<serde_json::Value, String> {
     use serde_json::json;
+    let roots = crate::evaluate::private_roots(repository);
     let mut listing = runs::runs_of_tree(&at.tree)?;
     // The legacy unreadable_runs projection of the listing's clone-unknown
     // gaps, captured before they join the evaluation (emitted documents
@@ -185,9 +198,10 @@ fn status_of(
                     affects_current: true,
                     run: None,
                     record: Some(record.clone()),
+                    path: crate::evaluate::repo_relative(path, repository),
                     message: crate::evaluate::sanitize(
                         &format!("{record}: {}", failure.message),
-                        roots,
+                        &roots,
                     ),
                 });
             }
@@ -324,7 +338,7 @@ fn status_of(
             // Ratified M1: refusal text names safe identifiers, never an
             // absolute private path (the receipt fields keep their legacy
             // absolute spelling; only the text is sanitized).
-            "refusal": refusal_line.map(|line| crate::evaluate::sanitize(&line, roots)),
+            "refusal": refusal_line.map(|line| crate::evaluate::sanitize(&line, &roots)),
             "recorded": recorded,
             "retried": retried,
         });
@@ -352,6 +366,7 @@ fn status_of(
         journal_readable: bool,
         receipt_ok: bool,
         digest: String,
+        receipt_path: Option<String>,
         outcome: String,
         error: Option<String>,
     }
@@ -371,6 +386,7 @@ fn status_of(
                 journal_readable: run_state.journal_readable,
                 receipt_ok: !digest.is_empty() && read_ok.contains(&digest),
                 digest,
+                receipt_path: status["receipt"]["path"].as_str().map(str::to_string),
                 outcome: status["outcome"].as_str().unwrap_or("?").to_string(),
                 error: status["error"].as_str().map(str::to_string),
             }
@@ -392,12 +408,13 @@ fn status_of(
                 affects_current,
                 run: Some(fact.run.clone()),
                 record: None,
+                path: None,
                 message: crate::evaluate::sanitize(
                     &format!(
                         "its journal cannot be read: {}",
                         fact.error.as_deref().unwrap_or("?")
                     ),
-                    roots,
+                    &roots,
                 ),
             });
         }
@@ -410,6 +427,10 @@ fn status_of(
                 affects_current,
                 run: Some(fact.run.clone()),
                 record: Some(format!("rcpt_{}.json", fact.digest)),
+                path: fact
+                    .receipt_path
+                    .as_deref()
+                    .and_then(|path| crate::evaluate::repo_relative(Path::new(path), repository)),
                 message: format!(
                     "its receipt is missing (the run concluded {})",
                     fact.outcome
@@ -445,6 +466,24 @@ fn status_of(
     let partial = current.iter().any(|entry| entry["judgement"] == "partial");
     let (verdict, conflict) = crate::evaluate::select(&evidence, &gaps, running, partial);
 
+    // WP-02 D: the shadow v2 projector emits this same evaluation with the
+    // ratified envelope — verdict `unknown` and `evidence_gaps` included —
+    // instead of refusing: v2 has a native unknown token, v1 does not.
+    if v2 {
+        return Ok(project_v2(ShadowV2 {
+            judged,
+            at,
+            contract_path,
+            repository,
+            verdict,
+            conflict,
+            gaps: &gaps,
+            current: &current,
+            historical: &historical,
+            listing: &listing,
+        }));
+    }
+
     // Ratified C: a current-affecting gap refuses the v1 document. The CLI
     // maps this Err to exit 2; the branch surface maps it to proof `unknown`
     // plus a warning. Safe identifiers only, no absolute private paths.
@@ -457,11 +496,11 @@ fn status_of(
             .join("; ");
         return Err(crate::evaluate::sanitize(
             &format!("current proof is unknown: {said}"),
-            roots,
+            &roots,
         ));
     }
     let verdict = verdict.legacy_token();
-    let conflict = conflict.map(|message| crate::evaluate::sanitize(&message, roots));
+    let conflict = conflict.map(|message| crate::evaluate::sanitize(&message, &roots));
 
     // Every result for REV, as today: current and historical receipts, and
     // the runs of the tree with their tasks and attempts.
@@ -502,6 +541,153 @@ fn status_of(
         "unreadable_runs": unreadable_runs,
         "trust": TRUST,
     }))
+}
+
+/// The shadow `sykli-commit-status.v2` projector (WP-02 D): opt-in via
+/// `SYKLI_COMMIT_STATUS_V2=1`, default off, draft shape ratified
+/// 2026-12-25 (§9 decisions 10-11). One evaluation feeds both projectors:
+/// this reads the same records the v1 projector reads, and emits instead
+/// of refusing — v2 has a native `unknown` verdict and `evidence_gaps`.
+/// No absolute path appears anywhere: `path` fields are repo-relative or
+/// null, and every message is sanitized. `stale` is never emitted (legacy
+/// recognition only). The exit policy (this shadow exits 0 with the
+/// document; the enforced fail-closed refusal stays in the default v1
+/// path) is recorded for the separate producer-switch decision.
+/// What the shadow v2 projector reads from the one evaluation, bundled
+/// so the projector takes a single argument.
+#[cfg(unix)]
+struct ShadowV2<'a> {
+    judged: &'a Judged,
+    at: &'a CommitAt,
+    contract_path: &'a Path,
+    repository: &'a repo::Repository,
+    verdict: crate::evaluate::Verdict,
+    conflict: Option<String>,
+    gaps: &'a [Gap],
+    current: &'a [serde_json::Value],
+    historical: &'a [serde_json::Value],
+    listing: &'a runs::RunsOfTree,
+}
+
+#[cfg(unix)]
+fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
+    let ShadowV2 {
+        judged,
+        at,
+        contract_path,
+        repository,
+        verdict,
+        conflict,
+        gaps,
+        current,
+        historical,
+        listing,
+    } = shadow;
+    use serde_json::json;
+    let roots = crate::evaluate::private_roots(repository);
+    let sanitize = |text: &str| crate::evaluate::sanitize(text, &roots);
+
+    // The contract path, repo-relative or null; a relative CLI path is
+    // resolved against the working directory first.
+    let contract_absolute = if contract_path.is_absolute() {
+        contract_path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(contract_path))
+            .unwrap_or_else(|_| contract_path.to_path_buf())
+    };
+
+    // The ratified entry shape: safe identifiers only, `path`
+    // repo-relative or null, the v1 `refusal` line carried as `message`.
+    let project_entry = |entry: &serde_json::Value| {
+        let receipt = entry["receipt"].as_str().unwrap_or("");
+        let record = Path::new(receipt)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        json!({
+            "run": entry["run"],
+            "record": record,
+            "digest": entry["digest"],
+            "started_at_ms": entry["started_at_ms"],
+            "outcome": entry["outcome"],
+            "judgement": entry["judgement"],
+            "stage": entry["stage"],
+            "recorded": entry["recorded"],
+            "retried": entry["retried"],
+            "message": entry["refusal"].as_str().map(&sanitize),
+            "path": crate::evaluate::repo_relative(Path::new(receipt), repository),
+        })
+    };
+
+    let evidence_gaps: Vec<serde_json::Value> = gaps
+        .iter()
+        .map(|gap| {
+            json!({
+                "code": gap.code.v2_token(),
+                "run": gap.run,
+                "record": gap.record,
+                "path": gap.path,
+                "scope": gap.scope.v2_token(),
+                "affects_current": gap.affects_current,
+                "message": sanitize(&gap.message),
+            })
+        })
+        .collect();
+
+    // The runs of the tree, sanitized: no receipt paths, only digests and
+    // presence booleans.
+    let runs: Vec<serde_json::Value> = listing
+        .runs
+        .iter()
+        .map(|run_state| {
+            let status = &run_state.status;
+            json!({
+                "run": status["run"],
+                "state": status["state"],
+                "outcome": status["outcome"],
+                "started_at_ms": run_state.started_at_ms,
+                "receipt": {
+                    "digest": status["receipt"]["digest"],
+                    "present": status["receipt"]["present"],
+                    "kept_present": status["receipt"]["kept"]["present"],
+                },
+                "tasks": status["tasks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|task| {
+                        json!({
+                            "name": task["name"],
+                            "state": task["state"],
+                            "attempts": task["attempts"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(|attempt| attempt["outcome"].as_str().unwrap_or("running"))
+                                .collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+
+    json!({
+        "schema": "sykli-commit-status.v2",
+        "commit": at.id,
+        "tree": at.tree,
+        "contract": {
+            "path": crate::evaluate::repo_relative(&contract_absolute, repository),
+            "hash": judged.hash,
+        },
+        "verdict": verdict.v2_token(),
+        "conflict": conflict.map(|message| sanitize(&message)),
+        "evidence_gaps": evidence_gaps,
+        "current": current.iter().map(&project_entry).collect::<Vec<_>>(),
+        "historical": historical.iter().map(&project_entry).collect::<Vec<_>>(),
+        "runs": runs,
+        "trust": TRUST,
+    })
 }
 
 /// `status --commit` for a person.
@@ -789,7 +975,6 @@ pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, 
         }
     }
 
-    let roots = crate::evaluate::private_roots(repository);
     let (kept_paths, gaps) = kept_receipt_paths(repository);
     let forbidden = review::Forbidden::of(repository);
     let proofs = revs
@@ -800,8 +985,16 @@ pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, 
                 .as_ref()
                 .map_err(String::clone)
                 .and_then(|(judged, at)| {
-                    status_of(judged, at, &contract, &kept_paths, &roots, gaps.clone())
-                        .map(|status| status["verdict"].as_str().unwrap_or("unknown").to_string())
+                    status_of(
+                        judged,
+                        at,
+                        &contract,
+                        &kept_paths,
+                        repository,
+                        false,
+                        gaps.clone(),
+                    )
+                    .map(|status| status["verdict"].as_str().unwrap_or("unknown").to_string())
                 });
             (rev.as_str(), verdict)
         })

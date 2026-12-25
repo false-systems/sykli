@@ -396,7 +396,11 @@ Exit 2 means the current proof is `unknown`: unreadable or missing evidence
 is a gap that refuses the document, naming the full run ID and record
 basename and never an absolute private path. A newer complete readable run
 of the same tree supersedes older gaps; evidence whose tree is unknown fails
-closed clone-wide until the store reads completely again. `sykli verify
+closed clone-wide until the store reads completely again. With
+`SYKLI_COMMIT_STATUS_V2=1` (opt-in, default off) the same command emits the
+draft `sykli-commit-status.v2` document instead: verdict `unknown` plus
+structured `evidence_gaps` where v1 refuses, safe identifiers only, no
+absolute paths. `sykli verify
 RECEIPT --commit REV --json` gives one receipt's verdict (`sykli-verify.v1`)
 with its trust tiers. Never infer a result from a receipt you parsed yourself.
 

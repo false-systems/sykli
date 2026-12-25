@@ -52,6 +52,11 @@ pub(crate) struct Gap {
     pub(crate) affects_current: bool,
     pub(crate) run: Option<String>,
     pub(crate) record: Option<String>,
+    /// Repo-relative spelling of the file the gap is about, when it lies
+    /// inside the worktree; None for git-dir files and anything outside
+    /// the repository root (ratified v2 path rule). The v1 projector
+    /// ignores this field.
+    pub(crate) path: Option<String>,
     pub(crate) message: String,
 }
 
@@ -66,6 +71,7 @@ impl Gap {
             affects_current: true,
             run: Some(run.to_owned()),
             record: Some(record.to_owned()),
+            path: None,
             message,
         }
     }
@@ -182,7 +188,45 @@ pub(crate) fn select(
     (verdict, conflict)
 }
 
+impl GapCode {
+    /// The ratified `sykli-commit-status.v2` gap-code token.
+    pub(crate) fn v2_token(self) -> &'static str {
+        match self {
+            GapCode::UnreadableRun => "unreadable_run",
+            GapCode::UnreadableReceipt => "unreadable_receipt",
+            GapCode::UnreadableJournal => "unreadable_journal",
+            GapCode::UnsupportedContract => "unsupported_contract",
+            GapCode::EvaluationError => "evaluation_error",
+        }
+    }
+}
+
+impl Scope {
+    /// The ratified `sykli-commit-status.v2` scope token.
+    pub(crate) fn v2_token(self) -> &'static str {
+        match self {
+            Scope::Tree => "tree",
+            Scope::CloneUnknown => "clone-unknown",
+        }
+    }
+}
+
 impl Verdict {
+    /// The ratified `sykli-commit-status.v2` verdict token. `stale` is
+    /// legacy recognition only: this producer never emits it (ratified
+    /// 2026-12-25, §9 decision 11).
+    pub(crate) fn v2_token(self) -> &'static str {
+        match self {
+            Verdict::Proven => "proven",
+            Verdict::Failed => "failed",
+            Verdict::Conflict => "conflict",
+            Verdict::None => "none",
+            Verdict::Pending => "pending",
+            Verdict::Partial => "partial",
+            Verdict::Unknown => "unknown",
+        }
+    }
+
     /// The legacy `sykli-commit-status.v1` token. `Unknown` has no legacy
     /// token: the v1 projector refuses with exit 2 instead of emitting a
     /// misleading document, so that arm is unreachable in emission.
@@ -260,6 +304,32 @@ pub(crate) fn private_roots(repository: &crate::repo::Repository) -> Vec<String>
     roots
 }
 
+/// The repo-relative spelling of a path inside the worktree, or None:
+/// files under the git dir or outside the repository root have no
+/// repo-relative spelling (ratified v2 path rule, §9 decision 10). Tries
+/// the raw and the canonical spelling of the root (macOS /var versus
+/// /private/var).
+pub(crate) fn repo_relative(
+    path: &std::path::Path,
+    repository: &crate::repo::Repository,
+) -> Option<String> {
+    let text = path.to_string_lossy();
+    let mut roots = vec![repository.root.to_string_lossy().into_owned()];
+    if let Ok(canonical) = repository.root.canonicalize() {
+        roots.push(canonical.to_string_lossy().into_owned());
+    }
+    for root in roots {
+        if let Some(rest) = text.strip_prefix(root.as_str()) {
+            let rest = rest.strip_prefix('/').unwrap_or(rest);
+            if rest == ".git" || rest.starts_with(".git/") {
+                return None;
+            }
+            return Some(rest.to_string());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +398,7 @@ mod select_tests {
             affects_current,
             run: None,
             record: None,
+            path: None,
             message: "g".into(),
         }
     }
@@ -493,6 +564,7 @@ mod sanitize_tests {
             affects_current: true,
             run: None,
             record: None,
+            path: None,
             message: "the runs directory cannot be read".into(),
         };
         assert_eq!(directory.describe(), "the runs directory cannot be read");
