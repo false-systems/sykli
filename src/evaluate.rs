@@ -7,6 +7,11 @@
 //! emitted changes in B1: the legacy document is still projected from
 //! these records exactly as today, which the full suite pins.
 
+// The commit-status evaluation path that consumes these records is
+// unix-only today (pre-existing cfg in status.rs and runs.rs); WP-02
+// wires Windows deliberately. Until then the records are unused there.
+#![cfg_attr(windows, allow(dead_code))]
+
 use serde_json::{Value, json};
 
 /// Where a gap's evidence lives: one known tree, or unknown — which the
