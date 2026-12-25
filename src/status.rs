@@ -52,10 +52,11 @@ struct Kept {
 }
 
 /// Why a kept receipt could not be read. `not_found` marks a path that is
-/// simply absent — normal for the optional receipt.json and for copies a
-/// worktree removal took; every other failure is a ratified gap, never
-/// silent coverage. The message is path-free at the source (callers name
-/// the record basename); `sanitize` remains as defense in depth.
+/// simply absent. Absence is skipped only for paths nothing required
+/// (the optional receipt.json); a directory-listed path that vanishes
+/// before the read is still a gap. Every other failure is a ratified gap,
+/// never silent coverage. The message is path-free at the source (callers
+/// name the record basename); `sanitize` remains as defense in depth.
 #[cfg(unix)]
 struct ReadFailure {
     not_found: bool,
@@ -92,13 +93,29 @@ fn kept_receipt_paths(repository: &repo::Repository) -> (Vec<(PathBuf, bool)>, V
         repository.common_dir.join("sykli/receipts"),
     ] {
         match fs::read_dir(&directory) {
-            Ok(entries) => paths.extend(
-                entries
-                    .flatten()
-                    .map(|entry| entry.path())
-                    .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-                    .map(|path| (path, true)),
-            ),
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => {
+                            let path = entry.path();
+                            if path.extension().is_some_and(|ext| ext == "json") {
+                                paths.push((path, true));
+                            }
+                        }
+                        Err(error) => gaps.push(Gap {
+                            code: GapCode::EvaluationError,
+                            scope: Scope::CloneUnknown,
+                            affects_current: true,
+                            run: None,
+                            record: None,
+                            path: None,
+                            message: format!(
+                                "a kept receipts directory entry cannot be read ({error}), so what evidence exists is unknown"
+                            ),
+                        }),
+                    }
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => gaps.push(Gap {
                 code: GapCode::EvaluationError,
@@ -140,7 +157,8 @@ fn status_of(
     let mut listing = runs::runs_of_tree(&at.tree)?;
     // The legacy unreadable_runs projection of the listing's clone-unknown
     // gaps, captured before they join the evaluation (emitted documents
-    // never carry a current-affecting gap: those refuse above).
+    // never carry a current-affecting gap: those refuse at the verdict,
+    // below).
     let unreadable_runs: Vec<serde_json::Value> = listing
         .gaps
         .iter()
@@ -153,7 +171,7 @@ fn status_of(
     // a claimed path is tree-known evidence: the walk below attributes it
     // to its run. Any OTHER unreadable kept receipt names no trustworthy
     // tree, which ratified H1 fails closed clone-wide.
-    let claimed: HashSet<PathBuf> = listing
+    let claimed: Vec<PathBuf> = listing
         .runs
         .iter()
         .flat_map(|run| {
@@ -165,6 +183,20 @@ fn status_of(
             .filter_map(|path| path.as_str().map(PathBuf::from))
         })
         .collect();
+    // Review fix (first adversarial review): spelling-insensitive — the
+    // claimed paths come from run status JSONs and the kept paths from
+    // read_dir(repository.root.join(..)), and a /var vs /private/var
+    // spelling mismatch must not misclassify a tree-known receipt as
+    // unclaimed (which would wrongly scope it clone-wide).
+    let is_claimed = |path: &PathBuf| {
+        claimed.iter().any(|claimed| {
+            claimed == path
+                || match (claimed.canonicalize(), path.canonicalize()) {
+                    (Ok(a), Ok(b)) => a == b,
+                    _ => false,
+                }
+        })
+    };
 
     // Read the kept receipts, recording unreadable ones as gaps instead of
     // dropping them silently (ratified H1). `required` marks paths a
@@ -181,7 +213,7 @@ fn status_of(
                 if !*required && failure.not_found {
                     continue;
                 }
-                if claimed.contains(path) {
+                if is_claimed(path) {
                     // Tree-known: the walk below attributes the failure to
                     // the run that claims this path.
                     continue;
@@ -359,6 +391,18 @@ fn status_of(
     // read) supersedes the gaps of every run it is STRICTLY newer than;
     // a gap wins a started_at_ms tie, and the clone-unknown gaps are never
     // superseded by any run (ratified H1 store-wide clearance, 2026-12-25).
+    //
+    // Review fix (first adversarial review, MEDIUM): the walk is scoped to
+    // the EVALUATED CONTRACT as well as the tree. The evaluation judges
+    // receipts per contract, and the pre-WP-02 extend block was
+    // contract-scoped (run["contract_digest"] == judged.hash); a run under
+    // another contract is not evidence about this one, so it must neither
+    // create nor clear this contract's gaps. The ratified text says "same
+    // tree" without addressing multi-contract trees — recorded here as an
+    // interpretation for the owner register, in the fail-closed direction
+    // (narrower supersession means more unknowns, never fewer). The
+    // contract hash comes from the run's first record, the same record the
+    // tree filter already trusts.
     struct RunFacts {
         run: String,
         started: u64,
@@ -369,6 +413,7 @@ fn status_of(
         receipt_path: Option<String>,
         outcome: String,
         error: Option<String>,
+        contract_hash: String,
     }
     let facts = listing
         .runs
@@ -389,18 +434,23 @@ fn status_of(
                 receipt_path: status["receipt"]["path"].as_str().map(str::to_string),
                 outcome: status["outcome"].as_str().unwrap_or("?").to_string(),
                 error: status["error"].as_str().map(str::to_string),
+                contract_hash: run_state.contract_hash.clone(),
             }
         })
         .collect::<Vec<_>>();
+    // Only runs of the EVALUATED contract create gaps and supersede them.
+    let of_contract = |fact: &&RunFacts| fact.contract_hash == judged.hash;
     let newest_complete = facts
         .iter()
+        .filter(of_contract)
         .filter(|fact| fact.concluded && fact.journal_readable && fact.receipt_ok)
         .map(|fact| fact.started)
         .max();
-    for fact in &facts {
-        // Current-affecting unless a complete readable run is strictly
-        // newer: a gap wins a started_at_ms tie (ratified 2026-12-25).
-        let affects_current = !matches!(newest_complete, Some(newest) if newest > fact.started);
+    for fact in facts.iter().filter(of_contract) {
+        // Current-affecting unless a complete readable run of this contract
+        // is strictly newer: a gap wins a started_at_ms tie (ratified
+        // 2026-12-25), pinned pure by gap_is_current's unit tests.
+        let affects_current = crate::evaluate::gap_is_current(newest_complete, fact.started);
         if !fact.journal_readable {
             gaps.push(Gap {
                 code: GapCode::UnreadableJournal,
@@ -605,11 +655,14 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
         json!({
-            "run": entry["run"],
+            // `run` and `outcome` are copied from the raw receipt value;
+            // sanitize them like every other emitted string (review fix:
+            // a forged receipt must not smuggle a path into v2).
+            "run": entry["run"].as_str().map(&sanitize),
             "record": record,
             "digest": entry["digest"],
             "started_at_ms": entry["started_at_ms"],
-            "outcome": entry["outcome"],
+            "outcome": entry["outcome"].as_str().map(&sanitize),
             "judgement": entry["judgement"],
             "stage": entry["stage"],
             "recorded": entry["recorded"],
@@ -715,17 +768,42 @@ pub(super) fn describe_commit(status: &serde_json::Value) -> String {
         }
         lines.push(format!("{title}:"));
         for entry in entries {
+            // Both projectors' entry shapes: v1 names `receipt`/`refusal`,
+            // the shadow v2 names `path` (or `record`)/`message` (review
+            // fix: the human surface degraded to "?" under the opt-in).
+            let name = entry["receipt"]
+                .as_str()
+                .or_else(|| entry["path"].as_str())
+                .or_else(|| entry["record"].as_str())
+                .unwrap_or("?");
+            let refusal = entry["refusal"]
+                .as_str()
+                .or_else(|| entry["message"].as_str());
             lines.push(format!(
                 "  {} {} ({}){}",
                 entry["judgement"].as_str().unwrap_or("?"),
-                entry["receipt"].as_str().unwrap_or("?"),
+                name,
                 entry["outcome"].as_str().unwrap_or("?"),
-                entry["refusal"]
-                    .as_str()
+                refusal
                     .map(|refusal| format!(": {refusal}"))
                     .unwrap_or_default()
             ));
         }
+    }
+    // The shadow v2 document carries structured gaps the v1 shape cannot;
+    // show them so the human surface sees what the JSON shows.
+    for gap in status["evidence_gaps"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "gap {} ({}, affects_current={}){}: {}",
+            gap["code"].as_str().unwrap_or("?"),
+            gap["scope"].as_str().unwrap_or("?"),
+            gap["affects_current"].as_bool().unwrap_or(false),
+            gap["run"]
+                .as_str()
+                .map(|run| format!(" run {}", &run[..run.len().min(12)]))
+                .unwrap_or_default(),
+            gap["message"].as_str().unwrap_or("?")
+        ));
     }
     for run in status["runs"].as_array().into_iter().flatten() {
         lines.push(format!(

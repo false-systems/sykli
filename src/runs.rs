@@ -1891,6 +1891,12 @@ pub(crate) struct RunState {
     /// a later record makes the rest of the journal unreadable (the run
     /// status of an unreadable run carries no timestamp of its own).
     pub(crate) started_at_ms: u64,
+    /// The contract hash the run ran under, from the same first record —
+    /// the evaluation is per contract, so gaps and supersession are
+    /// scoped to it (review fix from the first adversarial review: a run
+    /// under another contract must not create or clear this contract's
+    /// gaps).
+    pub(crate) contract_hash: String,
 }
 
 /// The runs of one tree plus the clone-unknown gaps found while listing
@@ -1940,7 +1946,26 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<RunsOfTree, String> {
         }
     };
     let mut found: Vec<(u64, String, RunState)> = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                // Review fix: a directory entry that cannot be read is
+                // unknown evidence, never silent coverage (H1).
+                gaps.push(Gap {
+                    code: GapCode::EvaluationError,
+                    scope: Scope::CloneUnknown,
+                    affects_current: true,
+                    run: None,
+                    record: None,
+                    path: None,
+                    message: format!(
+                        "a runs directory entry cannot be read ({error}), so what evidence exists is unknown"
+                    ),
+                });
+                continue;
+            }
+        };
         let Some(run) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
@@ -1987,6 +2012,7 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<RunsOfTree, String> {
                 status,
                 journal_readable,
                 started_at_ms: request.0.started_at_ms,
+                contract_hash: request.0.contract_hash.clone(),
             },
         ));
     }

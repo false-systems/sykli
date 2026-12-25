@@ -313,8 +313,11 @@ enum Command {
     #[cfg(unix)]
     #[command(after_help = "Exit codes:\n  \
         0  records inspected (work may be unfinished)\n  \
-        2  unknown run, unreadable journal, or no such commit; or, with neither flag, not a\n     \
-           git repository or git could not list the branches\n\n\
+        2  unknown run, unreadable journal, or no such commit; with --commit, also a\n     \
+           current-affecting evidence gap: unreadable or missing evidence makes the current\n     \
+           proof unknown, and the v1 document is refused rather than mislead (WP-02, ratified\n     \
+           2026-12-25; the opt-in shadow v2 document emits verdict unknown instead); or, with\n     \
+           neither flag, not a git repository or git could not list the branches\n\n\
         With neither --run nor --commit: one line per local branch (the one checked out\n\
         marked *) against origin's default branch as this clone last fetched it\n\
         (refs/remotes/origin/HEAD, else main or master, whichever this clone has): its\n\

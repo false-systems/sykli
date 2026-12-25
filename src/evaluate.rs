@@ -1,24 +1,23 @@
-//! The structured gaps of the current-proof evaluation.
+//! The structured gaps of the current-proof evaluation (WP-02, sykli#161;
+//! taxonomy ratified 2026-12-25 in the D-05 §9 owner review).
 //!
-//! Sub-step B1 of WP-02 (sykli#161): the gap taxonomy ratified in the
-//! 2026-12-25 §9 owner review is recorded here, ahead of the pure
-//! evaluation that will select verdicts from these records (sub-step B2)
-//! and the projectors that emit them (sub-steps C and D). Nothing
-//! emitted changes in B1: the legacy document is still projected from
-//! these records exactly as today, which the full suite pins.
+//! One pure evaluation records readable evidence and these gaps, then
+//! selects the verdict (`select`); two projectors emit it: the legacy
+//! `sykli-commit-status.v1` document (which refuses on a current-affecting
+//! gap) and the opt-in shadow `sykli-commit-status.v2` document
+//! (`project_v2` in status.rs). Review fixes after the first independent
+//! adversarial review are noted inline.
 
 // The commit-status evaluation path that consumes these records is
 // unix-only today (pre-existing cfg in status.rs and runs.rs); WP-02
 // wires Windows deliberately. Until then the records are unused there.
-#![cfg_attr(windows, allow(dead_code))]
+// Convention per AGENTS.md: cfg_attr(not(unix), ...), not cfg_attr(windows).
+#![cfg_attr(not(unix), allow(dead_code))]
 
 use serde_json::{Value, json};
 
-/// Where a gap's evidence lives: one known tree, or unknown — which the
-/// ratified H1 rule fails closed clone-wide.
-///
-/// `Tree` is constructed from sub-step B2 on, when tree-scoped gaps are
-/// recorded; B1 records only the clone-unknown class.
+/// Where a gap's evidence lives: one known tree and contract, or unknown
+/// — which the ratified H1 rule fails closed clone-wide.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -27,10 +26,10 @@ pub(crate) enum Scope {
 }
 
 /// The gap codes ratified for `sykli-commit-status.v2` (draft revision 2
-/// §1.4, ratified 2026-12-25).
-///
-/// Only `UnreadableJournal` is constructed in B1; the rest arrive with the
-/// pure evaluation and the projectors (sub-steps B2–D).
+/// §1.4, ratified 2026-12-25). This producer constructs `UnreadableReceipt`,
+/// `UnreadableJournal` and `EvaluationError`; `UnreadableRun` and
+/// `UnsupportedContract` are reserved codes no current path emits (hence
+/// the allow), pinned by the token test below.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GapCode {
@@ -44,7 +43,8 @@ pub(crate) enum GapCode {
 /// One structured gap of the evaluation, recorded before any verdict is
 /// selected. `run` and `record` hold the ratified safe identifiers (full
 /// run ID, record basename — never an absolute private path); `message`
-/// is the explanation as today's code spells it, sanitized in sub-step C.
+/// is constructed path-free at the source and sanitized again at every
+/// emission (defense in depth).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Gap {
     pub(crate) code: GapCode,
@@ -127,15 +127,22 @@ pub(crate) enum Verdict {
 /// `affects_current: false` stay visible but do not decide), and the full
 /// run ID is the deterministic tie-break beyond the timestamp.
 ///
-/// Wired into `status_of` in sub-step B3; until then this is exercised by
-/// its unit tests only.
-#[allow(dead_code)]
+/// Wired into `status_of` (sub-step B3); both projectors read its result.
+///
+/// Review fix (first adversarial review): the evidence is scanned in a
+/// deterministic order — sorted by (started_at_ms, full run ID) — so the
+/// conflict message names the same receipt on every run even when several
+/// pieces of evidence share a timestamp (their input order otherwise
+/// derives from directory-listing order). The verdict logic is unchanged.
 pub(crate) fn select(
     evidence: &[Evidence],
     gaps: &[Gap],
     running: bool,
     partial: bool,
 ) -> (Verdict, Option<String>) {
+    let mut ordered = evidence.to_vec();
+    ordered.sort_by(|a, b| (a.at, &a.run).cmp(&(b.at, &b.run)));
+    let evidence = ordered.as_slice();
     // The newest, a failure on a tie (the existing rule, retained for
     // readable evidence), then the full run ID as the deterministic
     // tie-break (ratified 2026-12-25).
@@ -186,6 +193,17 @@ pub(crate) fn select(
         return (Verdict::Unknown, conflict);
     }
     (verdict, conflict)
+}
+
+/// Whether a run's gap is current-affecting, given the newest
+/// `started_at_ms` among the complete readable runs of the same tree and
+/// contract (None when there is none). Ratified 2026-12-25: a newer
+/// complete readable run supersedes older gaps; a gap WINS a
+/// `started_at_ms` tie (strictly-greater comparison), and with no complete
+/// run the gap is current. Extracted pure so the tie rule is pinned by
+/// unit tests (first adversarial review: it had no vector).
+pub(crate) fn gap_is_current(newest_complete: Option<u64>, started: u64) -> bool {
+    !matches!(newest_complete, Some(newest) if newest > started)
 }
 
 impl GapCode {
@@ -319,13 +337,24 @@ pub(crate) fn repo_relative(
         roots.push(canonical.to_string_lossy().into_owned());
     }
     for root in roots {
-        if let Some(rest) = text.strip_prefix(root.as_str()) {
-            let rest = rest.strip_prefix('/').unwrap_or(rest);
-            if rest == ".git" || rest.starts_with(".git/") {
-                return None;
-            }
-            return Some(rest.to_string());
+        let Some(rest) = text.strip_prefix(root.as_str()) else {
+            continue;
+        };
+        // Component boundary: the root must end at a path separator, not
+        // mid-component (/x/repo must not match /x/repo-other/f) — review
+        // fix from the first adversarial review.
+        let Some(rest) = rest.strip_prefix('/') else {
+            continue;
+        };
+        if rest == ".git" || rest.starts_with(".git/") {
+            return None;
         }
+        // An unnormalized rest (a ".." component) is not a truthful
+        // repo-relative spelling; None is the honest answer.
+        if rest.split('/').any(|component| component == "..") {
+            return None;
+        }
+        return Some(rest.to_string());
     }
     None
 }
@@ -374,6 +403,55 @@ mod tests {
         ];
         assert_eq!(codes.len(), 5);
         assert_ne!(codes[0], codes[1]);
+        // Every ratified code's exact v2 token (draft §7: every gap code).
+        assert_eq!(
+            codes.map(GapCode::v2_token),
+            [
+                "unreadable_run",
+                "unreadable_receipt",
+                "unreadable_journal",
+                "unsupported_contract",
+                "evaluation_error"
+            ]
+        );
+        assert_eq!(Scope::Tree.v2_token(), "tree");
+        assert_eq!(Scope::CloneUnknown.v2_token(), "clone-unknown");
+        assert_eq!(
+            [
+                Verdict::Proven,
+                Verdict::Failed,
+                Verdict::Conflict,
+                Verdict::None,
+                Verdict::Pending,
+                Verdict::Partial,
+                Verdict::Unknown
+            ]
+            .map(Verdict::v2_token),
+            [
+                "proven", "failed", "conflict", "none", "pending", "partial", "unknown"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gap_wins_a_started_at_ms_tie_and_yields_only_to_a_strictly_newer_run() {
+        // The ratified supersession rule, pinned pure (first adversarial
+        // review: the tie rule had no vector). Integration-level equal
+        // timestamps cannot be forced deterministically, so the rule is
+        // pinned here at the seam status_of's walk uses.
+        assert!(
+            gap_is_current(None, 5),
+            "no complete run: the gap is current"
+        );
+        assert!(
+            !gap_is_current(Some(6), 5),
+            "a strictly newer complete run supersedes the gap"
+        );
+        assert!(gap_is_current(Some(5), 5), "a gap wins a started_at_ms tie");
+        assert!(
+            gap_is_current(Some(4), 5),
+            "an older complete run does not supersede"
+        );
     }
 }
 
