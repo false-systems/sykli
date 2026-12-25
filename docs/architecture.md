@@ -134,6 +134,9 @@ checkout's); older receipts are recomputed from the same blobs
 level (`declared_path`), never through the checkout. Exit 3. `sykli.lock` is
 `sykli-lock.v2`, one entry per contract file in its directory.
 `run`/`plan`/`lock` exit 2 when they cannot evaluate, 1 for a failed task.
+`status --commit` exits 2 when a current-affecting evidence gap refuses its
+document (WP-02, ratified 2026-12-25); the branch `status` keeps exit 0 and
+maps the refusal to proof `unknown` with a warning.
 Declared paths resolve against the current directory, so a
 contract outside the git toplevel of the current directory (decided on
 resolved paths, `outside_repository`) makes `main` absolutize command-line

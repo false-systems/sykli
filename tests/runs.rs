@@ -2335,6 +2335,13 @@ fn a_pruned_run_is_reported_and_its_unconcluded_receipt_stays_historical() {
 
 /// A run whose journal cannot be read is named, never skipped silently, and
 /// a receipt naming it is not current: nothing shows it concluded with it.
+/// WP-02 (ratified 2026-12-25 H1/M1): an unparseable FIRST record makes the
+/// run's tree unknown, so the commit surface now refuses the v1 document
+/// with exit 2, naming the full run ID and record basename and no absolute
+/// private path — the run is named louder than the old `unreadable_runs`
+/// entry did, and no document shows anything concluded. (The concluded-run
+/// shape of the same class is pinned by
+/// `wp02_h1_unparseable_first_record_fails_closed_without_leaking_paths`.)
 #[test]
 fn an_unreadable_run_is_named_and_its_receipt_is_not_current() {
     if hooks_missing() {
@@ -2351,14 +2358,117 @@ fn an_unreadable_run_is_named_and_its_receipt_is_not_current() {
         "garbage",
     )
     .unwrap();
-    let status = f.commit_status("HEAD");
-    assert_eq!(status["verdict"], "none", "{status}");
-    assert_eq!(status["historical"][0]["judgement"], "unconcluded");
+    let private = f.base.to_str().unwrap().to_owned();
+    let out = f.output(&[
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ]);
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(
-        status["unreadable_runs"][0]["run"],
-        run.as_str(),
-        "{status}"
+        out.status.code(),
+        Some(2),
+        "WP-02 H1: an unparseable first record refuses the v1 document\nexit {:?} stdout {} stderr {}",
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr)
     );
+    assert!(
+        said.contains(run.as_str()) || said.contains("00000000000000000001.json"),
+        "WP-02 M1: the refusal must name the full run ID or record basename: {said}"
+    );
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the refusal leaked an absolute private path: {said}"
+    );
+}
+
+/// WP-02 characterization vector (ratified 2026-12-25 draft §1.1
+/// supersession): a newer complete readable run for the same tree
+/// SUPERSEDES an older unreadable run — the older gap stays visible (the
+/// run is named `unreadable` in `runs[]`; its receipt is kept historical
+/// and unconcluded, with a path-free refusal line) but does not decide:
+/// the verdict follows the newer readable result. The v1 document has no
+/// field for a historical tree-known gap (ratified limitation, §9
+/// decision 7), so `unreadable_runs` stays empty and visibility is through
+/// `runs[]` and the historical entry. Red before the B3/C evaluation
+/// landed; green only with the ratified supersession walk.
+#[test]
+fn wp02_a_newer_complete_run_supersedes_an_older_unreadable_run() {
+    let f = Fixture::new("wp02supersede", "one\n", one_task);
+    f.unlatch();
+    // Two concluded runs of the same tree, distinct start milliseconds.
+    let first = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    std::thread::sleep(Duration::from_millis(5));
+    let second = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    let mut runs = f.runs();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    runs.sort_by_key(|run| f.status(run)["requested_at_ms"].as_u64().unwrap_or(0));
+    let newest = runs.pop().unwrap();
+    let oldest = runs.pop().unwrap();
+    assert_ne!(
+        f.status(&newest)["requested_at_ms"],
+        f.status(&oldest)["requested_at_ms"],
+        "the two runs must not share a start millisecond"
+    );
+    // Baseline green, so the supersession below is not satisfied vacuously.
+    let baseline = f.commit_status("HEAD");
+    assert_eq!(baseline["verdict"], "passed", "setup: {baseline}");
+    // Corrupt only the OLDER run's second record; its first record (the
+    // request naming the tree) stays intact, so the gap is tree-known.
+    fs::write(
+        f.runs_dir()
+            .join(&oldest)
+            .join("records/00000000000000000002.json"),
+        "garbage",
+    )
+    .unwrap();
+    let private = f.base.to_str().unwrap().to_owned();
+    let status = f.commit_status("HEAD");
+    // The newer complete readable run decides; the older gap is superseded.
+    assert_eq!(status["verdict"], "passed", "{status}");
+    // Named, never skipped silently.
+    assert!(
+        status["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|run| run["run"] == oldest.as_str() && run["state"] == "unreadable"),
+        "the older unreadable run must be named in runs[]: {status}"
+    );
+    // Its receipt is not current: kept historical and unconcluded.
+    let historical = status["historical"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["run"] == oldest.as_str())
+        .unwrap_or_else(|| panic!("no historical entry for {oldest}: {status}"));
+    assert_eq!(historical["judgement"], "unconcluded", "{status}");
+    assert!(
+        !status["current"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| entry["run"] == oldest.as_str()),
+        "the superseded run's receipt must not be current: {status}"
+    );
+    // Ratified M1: the refusal text names safe identifiers, no absolute
+    // private path (the receipt fields keep their legacy spelling).
+    let refusal = historical["refusal"].as_str().unwrap_or("");
+    assert!(refusal.contains(oldest.as_str()), "{refusal}");
+    assert!(refusal.contains("00000000000000000002.json"), "{refusal}");
+    assert!(
+        !refusal.contains(private.as_str()),
+        "WP-02 M1: the refusal line leaked an absolute private path: {refusal}"
+    );
+    // Ratified limitation (§9 decision 7): v1 has no field for a
+    // historical tree-known gap.
+    assert_eq!(status["unreadable_runs"], json!([]), "{status}");
 }
 
 /// A journal that does not load says which file it could not read.

@@ -565,19 +565,49 @@ tree, and for no other.
 
 A current receipt is `recorded` when its run concluded with it in this
 clone's journal. The `verdict` follows one rule: **a failure is never hidden
-by a pass**. The newest recorded result for the tree and contract decides (a
-run that concluded failed counts even when its receipt is gone), so a rerun
-that passes after a failure is `passed`, and a failure after a pass is
-`failed`. A receipt no run recorded has only the time it claims: a pass of
-that kind never outranks a recorded failure, and a failure it claims after
-the newest recorded pass is not ignored. Either way the verdict is
+by a pass**. The newest recorded result for the tree and contract decides,
+so a rerun that passes after a failure is `passed`, and a failure after a
+pass is `failed`. A receipt no run recorded has only the time it claims: a
+pass of that kind never outranks a recorded failure, and a failure it claims
+after the newest recorded pass is not ignored. Either way the verdict is
 `conflict`, and `conflict` says why. With no recorded result, the newest
 receipt decides. The verdict is `pending` while a run of the tree is in
 progress and nothing else decides, and `none` otherwise. The runs of the
 tree are listed with their states and each task's attempts (`["lost",
 "passed"]`: the pass came only after a lost attempt; a receipt's `retried`
-names such tasks), and a run whose journal cannot be read is named in
-`unreadable_runs`, never skipped silently.
+names such tasks).
+
+Unreadable or missing evidence is a **gap**, never silent coverage (WP-02,
+ratified 2026-12-25, D-05 §9). A concluded run whose receipt is missing or
+unreadable is a gap **whether the run passed or failed** — the old rule that
+a failed run counted even when its receipt was gone is abolished. A run
+whose journal cannot be read is a gap. For evidence whose tree is known:
+
+- the newest run of the tree being unreadable makes the current proof
+  `unknown`; an older pass cannot hide it;
+- a newer complete readable run for the same tree (journal read, concluded,
+  its receipt read) supersedes older gaps: they stay visible — the run named
+  `unreadable` in `runs`, its receipt kept `historical` — but do not decide;
+- a gap wins a `started_at_ms` tie.
+
+Evidence whose tree cannot be determined — an unparseable first record, a
+kept receipt that cannot be read and that no run of the evaluated tree
+claims, an unreadable runs or receipts directory — fails closed
+**clone-wide**: every evaluation in the clone refuses until a new complete
+readable evaluation of the store clears it (store-wide clearance; a newer
+run for one tree does not clear it). The availability consequence is
+explicit: one corrupt record refuses every `status --commit` in the clone
+until a person repairs or removes it.
+
+With a current-affecting gap, `status --commit` **refuses the v1 document**:
+exit 2, and an error naming the full run ID and the record basename, never
+an absolute private path. No misleading `passed`/`none` document is emitted.
+`unreadable_runs` remains in the schema; since a document is emitted only
+when no clone-unknown gap exists, it is empty in every emitted document, and
+a historical tree-known gap has no v1 field (a ratified limitation) — it
+shows through `runs` states and `historical` entries. The branch `status`
+exits 0 whenever it emits a document: a refused commit proof becomes proof
+`unknown` with a warning naming the same safe identifiers.
 
 `sykli verify --json` prints the verdict as one `sykli-verify.v1` document:
 every check, the first failing stage, the exit code (unchanged), and what the
@@ -1570,8 +1600,11 @@ The branch checked out is marked `*`. For each branch:
 - **proof** is the verdict `status --commit` gives for its commit, by the
   contract that commit carries: `proven` (a passing receipt that verifies for
   that commit), `failed`, `none` (no receipt of its tree in this clone),
-  `conflict` or `pending`; `unknown`, with why on stderr, when it cannot be
-  judged (a commit that carries no contract, say).
+  `conflict` or `pending`; `unknown`, with why in a warning, when it cannot
+  be judged (a commit that carries no contract, say) or when a
+  current-affecting evidence gap refuses its commit document (exit 2 there;
+  here the branch document keeps exit 0, and the warning names the run and
+  record, never an absolute private path).
 - **review** is the review kept for its tree: `fine`, `look`, `blocking`,
   `overruled`, `stale` when it was read against another tip than the base's
   (the pre-push hook would refuse it: review again), `no-evidence` when it

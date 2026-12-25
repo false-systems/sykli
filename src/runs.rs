@@ -1881,19 +1881,64 @@ fn tombstones(common: &Path) -> PathBuf {
     common.join("sykli").join("pruned-runs")
 }
 
-/// The runs this clone keeps whose subject tree is `tree`, newest first,
-/// each with its status (or `unreadable` and why, when its journal does not
-/// load); and every run whose first record cannot be read, so whose tree is
-/// unknown, recorded as structured gaps (WP-02 B1: scope, currency and safe
-/// identifiers are recorded now; emission is unchanged until the
-/// projectors land). None is skipped silently.
-pub(crate) fn runs_of_tree(tree: &str) -> Result<(Vec<Value>, Vec<crate::evaluate::Gap>), String> {
+/// One run of the evaluated tree, newest first, with whether its journal
+/// read. Receipt readability is decided in `status_of`, which reads the
+/// copies and attributes failures to the run (whose tree is known).
+pub(crate) struct RunState {
+    pub(crate) status: Value,
+    pub(crate) journal_readable: bool,
+    /// The request's own start time, read from the first record even when
+    /// a later record makes the rest of the journal unreadable (the run
+    /// status of an unreadable run carries no timestamp of its own).
+    pub(crate) started_at_ms: u64,
+}
+
+/// The runs of one tree plus the clone-unknown gaps found while listing
+/// them (WP-02 B3): first records that cannot be read, and a runs directory
+/// that exists but cannot be read — ratified H1, never silent coverage.
+pub(crate) struct RunsOfTree {
+    pub(crate) runs: Vec<RunState>,
+    pub(crate) gaps: Vec<crate::evaluate::Gap>,
+}
+
+/// The runs this clone keeps whose subject tree is `tree`, newest first by
+/// the ratified ordering (started_at_ms, then the full run ID as the
+/// deterministic tie-break), each with its status (or `unreadable` and why,
+/// when its journal does not load); and the clone-unknown gaps found while
+/// listing them. None is skipped silently.
+pub(crate) fn runs_of_tree(tree: &str) -> Result<RunsOfTree, String> {
+    use crate::evaluate::{Gap, GapCode, Scope};
     let directory = runs_directory(&common_dir()?);
-    let Ok(entries) = fs::read_dir(&directory) else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let mut found = Vec::new();
     let mut gaps = Vec::new();
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // No runs yet: no evidence, not a gap.
+            return Ok(RunsOfTree {
+                runs: Vec::new(),
+                gaps,
+            });
+        }
+        Err(error) => {
+            // Ratified H1: an existing but unreadable runs directory is a
+            // clone-wide current-affecting gap, never silent empty coverage.
+            gaps.push(Gap {
+                code: GapCode::EvaluationError,
+                scope: Scope::CloneUnknown,
+                affects_current: true,
+                run: None,
+                record: None,
+                message: format!(
+                    "the runs directory cannot be read ({error}), so what evidence exists is unknown"
+                ),
+            });
+            return Ok(RunsOfTree {
+                runs: Vec::new(),
+                gaps,
+            });
+        }
+    };
+    let mut found: Vec<(u64, String, RunState)> = Vec::new();
     for entry in entries.flatten() {
         let Some(run) = entry.file_name().to_str().map(str::to_string) else {
             continue;
@@ -1917,10 +1962,12 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<(Vec<Value>, Vec<crate::evaluat
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
+                // WP-02 C: the message names the record basename, never the
+                // absolute path (ratified M1).
                 gaps.push(crate::evaluate::Gap::tree_unknown_journal(
                     &run,
                     &record,
-                    format!("{}: {error}", first.display()),
+                    format!("{record}: {error}"),
                 ));
                 continue;
             }
@@ -1928,13 +1975,29 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<(Vec<Value>, Vec<crate::evaluat
         if request.0.subject.tree_oid != tree {
             continue;
         }
-        let status = status(&run).unwrap_or_else(
-            |error| json!({"schema": "sykli-run-status.v1", "run": run, "state": "unreadable", "error": error}),
-        );
-        found.push((request.0.started_at_ms, status));
+        let status = status(&run).unwrap_or_else(|error| {
+            json!({"schema": "sykli-run-status.v1", "run": run, "state": "unreadable", "error": error})
+        });
+        let journal_readable = status["state"].as_str() != Some("unreadable");
+        found.push((
+            request.0.started_at_ms,
+            run,
+            RunState {
+                status,
+                journal_readable,
+                started_at_ms: request.0.started_at_ms,
+            },
+        ));
     }
-    found.sort_by_key(|(started, _)| std::cmp::Reverse(*started));
-    Ok((found.into_iter().map(|(_, status)| status).collect(), gaps))
+    // Ratified ordering: newest first by started_at_ms, then the full run ID
+    // as the deterministic tie-break.
+    found.sort_by_key(|(started, run, _)| {
+        (std::cmp::Reverse(*started), std::cmp::Reverse(run.clone()))
+    });
+    Ok(RunsOfTree {
+        runs: found.into_iter().map(|(_, _, state)| state).collect(),
+        gaps,
+    })
 }
 
 /// Keep at most the run budget: remove the oldest runs whose coordinator

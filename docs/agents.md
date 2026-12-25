@@ -391,7 +391,12 @@ is unknown, never passed or failed. Continue such a run with `sykli resume
 --run ID --json`. To ask whether a commit is validated, use `sykli status
 --commit REV --json` (`sykli-commit-status.v1`): `current` holds the receipts
 that verify for that commit now, `historical` those of the same tree that do
-not, and `verdict` is `passed`, `failed`, `pending` or `none`. `sykli verify
+not, and `verdict` is `passed`, `failed`, `conflict`, `pending` or `none`.
+Exit 2 means the current proof is `unknown`: unreadable or missing evidence
+is a gap that refuses the document, naming the full run ID and record
+basename and never an absolute private path. A newer complete readable run
+of the same tree supersedes older gaps; evidence whose tree is unknown fails
+closed clone-wide until the store reads completely again. `sykli verify
 RECEIPT --commit REV --json` gives one receipt's verdict (`sykli-verify.v1`)
 with its trust tiers. Never infer a result from a receipt you parsed yourself.
 

@@ -182,6 +182,84 @@ pub(crate) fn select(
     (verdict, conflict)
 }
 
+impl Verdict {
+    /// The legacy `sykli-commit-status.v1` token. `Unknown` has no legacy
+    /// token: the v1 projector refuses with exit 2 instead of emitting a
+    /// misleading document, so that arm is unreachable in emission.
+    pub(crate) fn legacy_token(self) -> &'static str {
+        match self {
+            Verdict::Proven => "passed",
+            Verdict::Failed => "failed",
+            Verdict::Conflict => "conflict",
+            Verdict::None => "none",
+            Verdict::Pending => "pending",
+            Verdict::Partial => "partial",
+            Verdict::Unknown => "unknown",
+        }
+    }
+}
+
+impl Gap {
+    /// One line naming the gap with its ratified safe identifiers, for
+    /// refusal messages and branch warnings.
+    pub(crate) fn describe(&self) -> String {
+        match (&self.run, &self.record) {
+            (Some(run), Some(record)) => format!("run {run} record {record}: {}", self.message),
+            (Some(run), None) => format!("run {run}: {}", self.message),
+            (None, Some(record)) => format!("record {record}: {}", self.message),
+            (None, None) => self.message.clone(),
+        }
+    }
+}
+
+/// Replace absolute private paths in `message` with their basenames, so no
+/// home, worktree or common-Git-dir path is emitted (ratified M1,
+/// 2026-12-25). `roots` are the private prefixes to recognize — pass both
+/// the raw and the canonical spelling of each (macOS /var vs /private/var).
+/// Defense in depth: gap messages are constructed path-free at the source;
+/// this catches deep error strings that still embed paths. Limitation: a
+/// path containing whitespace is cut at the first space.
+pub(crate) fn sanitize(message: &str, roots: &[String]) -> String {
+    let mut out = message.to_owned();
+    for root in roots {
+        if root.len() <= 1 {
+            continue;
+        }
+        while let Some(at) = out.find(root.as_str()) {
+            let rest = &out[at..];
+            let end = rest
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, ':' | ',' | '"' | '\'' | ')' | ']')
+                })
+                .unwrap_or(rest.len());
+            let path = &rest[..end];
+            let basename = path.rsplit('/').next().unwrap_or(path).to_owned();
+            out.replace_range(at..at + end, &basename);
+        }
+    }
+    out
+}
+
+/// The private roots whose paths must never be emitted: the common git
+/// dir, the repository root, and home, each in raw and canonical spelling.
+pub(crate) fn private_roots(repository: &crate::repo::Repository) -> Vec<String> {
+    let mut roots = Vec::new();
+    for path in [
+        Some(repository.common_dir.clone()),
+        Some(repository.root.clone()),
+        std::env::var_os("HOME").map(std::path::PathBuf::from),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        roots.push(path.to_string_lossy().into_owned());
+        if let Ok(canonical) = path.canonicalize() {
+            roots.push(canonical.to_string_lossy().into_owned());
+        }
+    }
+    roots
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,5 +438,63 @@ mod select_tests {
                 Some("FFF failed, claiming a time after the pass BBB recorded")
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod sanitize_tests {
+    use super::*;
+
+    #[test]
+    fn absolute_paths_become_basenames_in_both_spellings() {
+        let roots = vec![
+            "/private/var/folders/x/T/fixture".to_string(),
+            "/var/folders/x/T/fixture".to_string(),
+        ];
+        for spelling in [
+            "/private/var/folders/x/T/fixture",
+            "/var/folders/x/T/fixture",
+        ] {
+            let message = format!(
+                "its run abc's journal cannot be read: {spelling}/repo/.git/sykli/runs/abc/records/00000000000000000002.json: expected value at line 1 column 1"
+            );
+            let out = sanitize(&message, &roots);
+            assert!(!out.contains("/private/var"), "{out}");
+            assert!(!out.contains("/var/folders"), "{out}");
+            assert!(out.contains("00000000000000000002.json"), "{out}");
+            assert!(out.contains("abc"), "{out}");
+        }
+    }
+
+    #[test]
+    fn messages_without_paths_are_unchanged() {
+        let roots = vec!["/private/var/folders/x".to_string()];
+        assert_eq!(
+            sanitize("run abc: its receipt is missing", &roots),
+            "run abc: its receipt is missing"
+        );
+        assert_eq!(
+            sanitize("current proof is unknown", &[]),
+            "current proof is unknown"
+        );
+    }
+
+    #[test]
+    fn describe_names_the_safe_identifiers() {
+        let gap =
+            Gap::tree_unknown_journal("abc123", "00000000000000000001.json", "garbage".into());
+        assert_eq!(
+            gap.describe(),
+            "run abc123 record 00000000000000000001.json: garbage"
+        );
+        let directory = Gap {
+            code: GapCode::EvaluationError,
+            scope: Scope::CloneUnknown,
+            affects_current: true,
+            run: None,
+            record: None,
+            message: "the runs directory cannot be read".into(),
+        };
+        assert_eq!(directory.describe(), "the runs directory cannot be read");
     }
 }
