@@ -2696,12 +2696,18 @@ fn main() -> ExitCode {
                 authored(&loaded)?;
                 placed(&loaded, &contract)?;
                 let tasks = affected(&loaded, &levels, &changed)?;
-                // Acceptance mirrors `load`: only a lock that pins a
-                // different hash refuses the contract (an absent lock pins
-                // nothing). Read the pin BEFORE explaining, so a preview of
-                // a refused contract withholds every probe (finding B1).
+                // Read the pin BEFORE explaining, so a preview can withhold
+                // every probe (finding B1). A preview executes a Cargo
+                // graph's declared environment only when the lock already
+                // accepts this exact contract — `matches_lock` true. An
+                // absent lock reports matches_lock false and withholds too
+                // (second re-review: it must not execute contract-selected
+                // tools either; `sykli lock` is the acceptance). Ordinary
+                // planning mirrors `load`, which an absent lock does not
+                // refuse, so it keeps evaluating as before.
                 let pinned_hash = if preview { read_lock(&contract)? } else { None };
-                let accepted = !pinned_hash.as_ref().is_some_and(|pin| pin != &hash);
+                let matches_lock = pinned_hash.as_ref() == Some(&hash);
+                let accepted = !preview || matches_lock;
                 let mut explanations = if explain {
                     Some(explain_plan(
                         &loaded, &contract, &levels, &changed, &tasks, accepted,
@@ -2711,7 +2717,7 @@ fn main() -> ExitCode {
                 };
                 let contract_preview = if preview {
                     Some(ContractPreview {
-                        matches_lock: pinned_hash.as_ref() == Some(&hash),
+                        matches_lock,
                         pinned_hash,
                     })
                 } else {

@@ -2933,10 +2933,11 @@ fn wp02_a_corrupt_unclaimed_kept_receipt_is_a_clone_wide_gap() {
     f.unlatch();
     let out = f.output(&["run", "sykli.json", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    // A structurally invalid receipt in the kept receipts directory: valid
-    // JSON, no subject tree, claimed by no run.
-    let name = "rcpt_0000000000000000000000000000000000000000000000000000000000000000.json";
-    fs::write(f.repo.join(".sykli/receipts").join(name), "{}").unwrap();
+    let run = f.run_id();
+    let real_tree = f.status(&run)["subject"]["tree"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let args = [
         "status",
         "--commit",
@@ -2945,49 +2946,100 @@ fn wp02_a_corrupt_unclaimed_kept_receipt_is_a_clone_wide_gap() {
         "sykli.json",
         "--json",
     ];
-    // The default v1 projector refuses, naming the corrupt record.
+    let private = f.base.to_str().unwrap().to_owned();
+    // Each corrupt variant: valid JSON that names no well-formed tree oid
+    // in this clone's format — claimed by no run. Second re-review
+    // follow-up: an empty or malformed STRING tree_oid passed the first
+    // fix's presence check and was still silently discarded.
+    let mut flipped = real_tree.clone().into_bytes();
+    flipped[0] = if flipped[0] == b'0' { b'1' } else { b'0' };
+    let other_tree = String::from_utf8(flipped).unwrap();
+    for (name, content) in [
+        (
+            "rcpt_0000000000000000000000000000000000000000000000000000000000000000.json",
+            "{}".to_string(),
+        ),
+        (
+            "rcpt_1111111111111111111111111111111111111111111111111111111111111111.json",
+            "{\"subject\":{\"tree_oid\":\"\"}}".to_string(),
+        ),
+        (
+            "rcpt_2222222222222222222222222222222222222222222222222222222222222222.json",
+            "{\"subject\":{\"tree_oid\":\"not-a-tree\"}}".to_string(),
+        ),
+        (
+            "rcpt_3333333333333333333333333333333333333333333333333333333333333333.json",
+            format!(
+                "{{\"subject\":{{\"tree_oid\":\"{}\"}}}}",
+                "a".repeat(real_tree.len() - 1)
+            ),
+        ),
+    ] {
+        let path = f.repo.join(".sykli/receipts").join(name);
+        fs::write(&path, content).unwrap();
+        // The default v1 projector refuses, naming the corrupt record.
+        let out = f.output(&args);
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{name}: a corrupt kept receipt must not be skipped silently: {said}"
+        );
+        assert!(
+            said.contains(name),
+            "{name}: the refusal must name the corrupt record: {said}"
+        );
+        // The shadow v2 projector: verdict unknown, the gap clone-unknown
+        // and current-affecting, and the real pass still visible.
+        let out = f
+            .sykli(&args)
+            .env("SYKLI_COMMIT_STATUS_V2", "1")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let said = text(&out.stdout);
+        let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(status["verdict"], "unknown", "{name}: {status}");
+        let gaps = status["evidence_gaps"].as_array().unwrap();
+        assert_eq!(gaps.len(), 1, "{name}: {status}");
+        assert_eq!(gaps[0]["code"], "unreadable_receipt", "{name}: {status}");
+        assert_eq!(gaps[0]["scope"], "clone-unknown", "{name}: {status}");
+        assert_eq!(gaps[0]["affects_current"], true, "{name}: {status}");
+        assert_eq!(gaps[0]["record"], name, "{name}: {status}");
+        assert_eq!(
+            gaps[0]["path"],
+            format!(".sykli/receipts/{name}"),
+            "{name}: {status}"
+        );
+        let current = status["current"].as_array().unwrap();
+        assert_eq!(current.len(), 1, "{name}: {status}");
+        assert_eq!(current[0]["judgement"], "verified", "{name}: {status}");
+        assert!(
+            !said.contains(private.as_str()),
+            "{name}: WP-02 M1: the v2 document leaked an absolute private path: {said}"
+        );
+        fs::remove_file(&path).unwrap();
+    }
+    // Control: a well-formed oid of a DIFFERENT tree is that tree's
+    // evidence, out of this evaluation — no gap, the real pass decides.
+    // (Guard against an over-strict check failing every multi-tree store.)
+    let name = "rcpt_4444444444444444444444444444444444444444444444444444444444444444.json";
+    let path = f.repo.join(".sykli/receipts").join(name);
+    fs::write(
+        &path,
+        format!("{{\"subject\":{{\"tree_oid\":\"{other_tree}\"}}}}"),
+    )
+    .unwrap();
     let out = f.output(&args);
-    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(
         out.status.code(),
-        Some(2),
-        "a corrupt kept receipt must not be skipped silently: {said}"
+        Some(0),
+        "another tree's well-formed receipt is out of scope: {}",
+        text(&out.stderr)
     );
-    assert!(
-        said.contains(name),
-        "the refusal must name the corrupt record: {said}"
-    );
-    // The shadow v2 projector: verdict unknown, the gap clone-unknown and
-    // current-affecting, and the real pass still visible as evidence.
-    let out = f
-        .sykli(&args)
-        .env("SYKLI_COMMIT_STATUS_V2", "1")
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    let said = text(&out.stdout);
     let status: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(status["verdict"], "unknown", "{status}");
-    let gaps = status["evidence_gaps"].as_array().unwrap();
-    assert_eq!(gaps.len(), 1, "{status}");
-    assert_eq!(gaps[0]["code"], "unreadable_receipt", "{status}");
-    assert_eq!(gaps[0]["scope"], "clone-unknown", "{status}");
-    assert_eq!(gaps[0]["affects_current"], true, "{status}");
-    assert_eq!(gaps[0]["record"], name, "{status}");
-    assert_eq!(
-        gaps[0]["path"],
-        format!(".sykli/receipts/{name}"),
-        "{status}"
-    );
-    let current = status["current"].as_array().unwrap();
-    assert_eq!(current.len(), 1, "{status}");
-    assert_eq!(current[0]["judgement"], "verified", "{status}");
-    // No absolute private path anywhere.
-    let private = f.base.to_str().unwrap().to_owned();
-    assert!(
-        !said.contains(private.as_str()),
-        "WP-02 M1: the v2 document leaked an absolute private path: {said}"
-    );
+    assert_eq!(status["verdict"], "passed", "{status}");
+    fs::remove_file(&path).unwrap();
 }
 
 /// Review finding L1, receipt side (adversarial review of the stack): the
@@ -3110,6 +3162,71 @@ fn wp02_d_v2_task_names_are_sanitized_not_copied() {
     assert!(
         !said.contains("\"/\""),
         "no raw all-slash name may be projected: {said}"
+    );
+}
+
+/// Review finding L1 follow-up (second re-review): the v2 projector copied
+/// `retried` — raw journal task names — verbatim, so a path-named task with
+/// more than one attempt leaked its absolute name into current[].retried.
+/// Every retried name now goes through `safe` like every other copied
+/// identifier. Red before the fix: the raw absolute path appeared there.
+#[test]
+fn wp02_d_v2_retried_names_are_sanitized_not_copied() {
+    let f = Fixture::new("wp02l1retried", "one\n", |base| {
+        let b = base.display();
+        vec![(
+            format!("{}/secret-task", base.join("repo").display()),
+            format!(
+                "if [ ! -e '{b}/go' ]; then printf ready > '{b}/second.ready'; read token < '{b}/second.latch'; fi; true"
+            ),
+            vec![],
+        )]
+    });
+    let named = format!("{}/secret-task", f.repo.display());
+    // Window-5 pattern: kill the coordinator while the task is latched,
+    // let the orphan finish, then resume — the task keeps two attempts.
+    let child = f.spawn(&["run", "sykli.json", "--json"], None);
+    f.wait_ready("second");
+    f.wait_started(&named);
+    f.stop(child.id(), "KILL");
+    let _ = child.wait_with_output().unwrap();
+    let run = f.run_id();
+    f.unlatch();
+    f.release("second.latch");
+    wait_until(|| state(&f.status(&run), &named) == "lost");
+    let resumed = f.resume(&run);
+    assert_eq!(resumed.status.code(), Some(0), "{}", text(&resumed.stderr));
+    let status = f.status(&run);
+    assert_eq!(attempts(&status, &named).len(), 2, "{status}");
+    // The v2 document must carry the safe spelling in `retried`, never the
+    // raw absolute name.
+    let private = f.base.to_str().unwrap().to_owned();
+    let out = f
+        .sykli(&[
+            "status",
+            "--commit",
+            "HEAD",
+            "--contract",
+            "sykli.json",
+            "--json",
+        ])
+        .env("SYKLI_COMMIT_STATUS_V2", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let current = status["current"].as_array().unwrap();
+    let entry = current
+        .iter()
+        .find(|entry| entry["run"] == run.as_str())
+        .unwrap_or_else(|| panic!("no current entry for {run}: {status}"));
+    let retried = entry["retried"].as_array().unwrap();
+    assert_eq!(retried.len(), 1, "{entry}");
+    assert_eq!(retried[0], "secret-task", "{entry}");
+    assert!(
+        !said.contains(private.as_str()),
+        "WP-02 M1: the v2 document leaked an absolute private path: {said}"
     );
 }
 

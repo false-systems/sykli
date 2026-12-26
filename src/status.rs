@@ -206,15 +206,25 @@ fn status_of(
     for (path, required) in kept_paths {
         match read_kept(path.clone()) {
             Ok(receipt) => {
-                // Review fix (second adversarial review, blocking B3): a
-                // kept receipt that parses as JSON but names no subject
-                // tree is corrupt evidence, not another tree's receipt —
-                // the tree filter below would silently discard it. Treated
-                // exactly like an unreadable file: a claimed path stays
-                // with the walk, which attributes it to the claiming run;
-                // unclaimed, it names no trustworthy tree, so ratified H1
-                // fails closed clone-wide.
-                if receipt.receipt["subject"]["tree_oid"].as_str().is_none() {
+                // Review fix (second adversarial review, blocking B3, and
+                // its re-review follow-up): a kept receipt must name a
+                // well-formed tree oid in this clone's format. One that
+                // names none — missing, not a string, empty, not hex, or
+                // the wrong length — is corrupt evidence, not another
+                // tree's receipt: the tree filter below would silently
+                // discard it. Treated exactly like an unreadable file: a
+                // claimed path stays with the walk, which attributes it to
+                // the claiming run; unclaimed, it names no trustworthy
+                // tree, so ratified H1 fails closed clone-wide. A
+                // well-formed oid of a different tree is that tree's
+                // evidence and stays out of this evaluation, as before.
+                let well_formed =
+                    receipt.receipt["subject"]["tree_oid"]
+                        .as_str()
+                        .is_some_and(|oid| {
+                            oid.len() == at.tree.len() && oid.bytes().all(|b| b.is_ascii_hexdigit())
+                        });
+                if !well_formed {
                     if !is_claimed(path) {
                         let record = path
                             .file_name()
@@ -229,7 +239,7 @@ fn status_of(
                             path: crate::evaluate::repo_relative(path, repository),
                             message: crate::evaluate::sanitize(
                                 &format!(
-                                    "{record}: not a receipt document (it names no subject tree), so what evidence exists is unknown"
+                                    "{record}: not a receipt document (no well-formed subject tree oid), so what evidence exists is unknown"
                                 ),
                                 &roots,
                             ),
@@ -745,7 +755,16 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
             "judgement": entry["judgement"],
             "stage": entry["stage"],
             "recorded": entry["recorded"],
-            "retried": entry["retried"],
+            // Review fix (second re-review, L1 follow-up): `retried` holds
+            // raw journal task names — map each through `safe` like every
+            // other copied identifier, so a path-named task with several
+            // attempts cannot leak its absolute name.
+            "retried": entry["retried"].as_array().map(|items| {
+                items
+                    .iter()
+                    .map(|item| item.as_str().map(&safe))
+                    .collect::<Vec<_>>()
+            }),
             "message": entry["refusal"].as_str().map(&sanitize),
             "path": crate::evaluate::repo_relative(Path::new(receipt), repository),
         })

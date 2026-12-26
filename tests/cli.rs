@@ -2575,6 +2575,7 @@ fn contract_preview_does_not_accept_drift_or_execute_commands() {
 /// PATH points at is never run, the inherited secret reaches nothing, and
 /// the root task reports an input error. The control re-locks the same
 /// contract and shows the probe running, so the vector is not vacuous.
+#[cfg(unix)]
 #[test]
 fn an_unaccepted_preview_probes_no_environment() {
     use std::os::unix::fs::PermissionsExt;
@@ -2682,6 +2683,35 @@ fn an_unaccepted_preview_probes_no_environment() {
     let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         document["contract_preview"]["matches_lock"], false,
+        "{document}"
+    );
+    assert_eq!(
+        document["explanations"][0]["cache"]["status"], "input_error",
+        "{document}"
+    );
+    // Second re-review follow-up: an ABSENT lock also reports
+    // matches_lock false and must withhold the probes too — a contract no
+    // lock has ever accepted executes nothing during preview.
+    fs::remove_file(root.join("sykli.lock")).unwrap();
+    let out = plan();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(
+        !marker.exists(),
+        "a preview with no lock executed the contract's declared PATH: {said}"
+    );
+    assert!(!said.contains(secret), "{said}");
+    let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        document["contract_preview"]["matches_lock"], false,
+        "{document}"
+    );
+    assert!(
+        document["contract_preview"]["pinned_hash"].is_null(),
         "{document}"
     );
     assert_eq!(
