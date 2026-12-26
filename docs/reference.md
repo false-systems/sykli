@@ -585,9 +585,12 @@ whose journal cannot be read is a gap. For evidence whose tree is known:
 
 - the newest run of the tree being unreadable makes the current proof
   `unknown`; an older pass cannot hide it;
-- a newer complete readable run for the same tree (journal read, concluded,
-  its receipt read) supersedes older gaps: they stay visible — the run named
-  `unreadable` in `runs`, its receipt kept `historical` — but do not decide;
+- a newer complete readable run for the same tree and the same evaluated
+  contract — journal read, concluded, its receipt read and judged
+  full-coverage (`verified` or `failed`; a partial or empty selection is
+  never complete and never clears a gap) — supersedes older gaps: they stay
+  visible — the run named `unreadable` in `runs`, its receipt kept
+  `historical` — but do not decide;
 - a gap wins a `started_at_ms` tie.
 
 Evidence whose tree cannot be determined — an unparseable first record, a

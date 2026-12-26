@@ -2965,7 +2965,12 @@ fn wp02_a_corrupt_unclaimed_kept_receipt_is_a_clone_wide_gap() {
         ),
         (
             "rcpt_2222222222222222222222222222222222222222222222222222222222222222.json",
-            "{\"subject\":{\"tree_oid\":\"not-a-tree\"}}".to_string(),
+            // Correct length, non-hex: isolates the hexadecimal check (a
+            // wrong-length non-hex fixture would pass on length alone).
+            format!(
+                "{{\"subject\":{{\"tree_oid\":\"{}\"}}}}",
+                "z".repeat(real_tree.len())
+            ),
         ),
         (
             "rcpt_3333333333333333333333333333333333333333333333333333333333333333.json",
