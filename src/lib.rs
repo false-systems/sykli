@@ -259,6 +259,12 @@ pub enum Error {
         dependency: String,
     },
     DependencyCycle,
+    /// The contract document declares no tasks (D-04): a zero-task full graph
+    /// cannot issue proof. This is refused on the document, in
+    /// `ValidContract::parse`, never in `validate`: a *selection* projected
+    /// from a larger contract may validly be empty, and projections are
+    /// validated directly, not through the document constructor.
+    EmptyGraph,
     /// `canonical_contract` was asked about a hash this process never parsed.
     UnknownContract {
         hash: String,
@@ -305,6 +311,9 @@ impl fmt::Display for Error {
                 write!(f, "task {task:?} depends on unknown task {dependency:?}")
             }
             Self::DependencyCycle => f.write_str("dependency cycle detected"),
+            Self::EmptyGraph => f.write_str(
+                "the contract declares no tasks; a zero-task graph cannot run or issue proof",
+            ),
             Self::UnknownContract { hash } => {
                 write!(f, "contract {hash} was not parsed by this process")
             }
@@ -336,6 +345,15 @@ impl ValidContract {
         let contract: Contract =
             serde_json::from_value(value).map_err(|error| Error::Json(error.to_string()))?;
         let levels = validate(&contract)?;
+        // D-04: a zero-task full graph cannot issue proof, so the document is
+        // refused here, where every command that runs or judges a contract
+        // reads it (`run`, `plan`, `validate`, `lock`, `verify`, the hooks,
+        // `resume`). `validate` itself keeps accepting an empty task list: a
+        // selection projected from a larger contract may be empty, and the
+        // documented behavior there (exit 4, partial) is unchanged.
+        if contract.tasks.is_empty() {
+            return Err(Error::EmptyGraph);
+        }
         // Remember only a document that is a contract: a hash nothing can run
         // is never asked for again.
         let mut parsed = CANONICAL_CONTRACTS.lock().unwrap();

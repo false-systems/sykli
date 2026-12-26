@@ -418,6 +418,114 @@ fn pre_push_passes_where_there_is_no_contract() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// WP-06/D-04 desired behavior (ratified 2026-12-25), converted from the
+/// WP-00 S1 characterization, which pinned the vulnerable behavior: a
+/// contract with `tasks: []` and `land.review` off ran green (`run` exited 0
+/// with `{"outcome":"passed","tasks":[]}`), `verify --commit` exited 0, and
+/// the pre-push hook let the commit onto the gated branch (exit 0). D-04:
+/// a zero-task FULL graph cannot issue proof. This regression proves run,
+/// verify and pre-push agree, with the repository's documented
+/// contract-validation error semantics — `run` exits 2, `validate` exits 1,
+/// `verify` exits 2 naming the contract, the hook refuses (exit 3) — and
+/// that a legacy empty receipt an older sykli wrote must not prove the
+/// current tree. Valid empty *selections* keep their documented behavior
+/// (exit 4, partial), pinned at the end and in
+/// `selected_run_never_proves_the_commit` (tests/cli.rs).
+#[test]
+fn wp06_d04_an_empty_full_graph_cannot_run_verify_or_push_green() {
+    // The fixture mirrors `repo`, but the empty contract is never locked:
+    // `lock` refuses it too (exit 2), as the documentation lists it among
+    // the commands that refuse an invalid contract.
+    let root = std::env::temp_dir().join(format!(
+        "sykli-boundary-wp06-d04-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("sykli.json"),
+        r#"{"schema":"sykli-contract.v1","tasks":[],"land":{"review":"off"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("file.txt"), "one\n").unwrap();
+    git(&root, &["init", "--quiet", "--initial-branch=main"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
+    let origin = root.join(".git/origin.git");
+    git(
+        &root,
+        &["init", "--quiet", "--bare", origin.to_str().unwrap()],
+    );
+    git(
+        &root,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let head = commit(&root, "fixture");
+    const REFUSAL: &str = "the contract declares no tasks";
+
+    // `run` refuses the zero-task full graph: exit 2, saying why, and no
+    // receipt is written.
+    let out = sykli(&root, &["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(REFUSAL), "{}", text(&out.stderr));
+    assert!(!root.join(".sykli/receipts").exists());
+    let out = sykli(&root, &["validate", "sykli.json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(REFUSAL), "{}", text(&out.stderr));
+    let out = sykli(&root, &["lock", "sykli.json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+
+    // A legacy empty receipt, as an older sykli wrote it: schema-valid,
+    // `passed`, no tasks, naming this tree. It must not verify — the contract
+    // it names is refused before any digest is compared.
+    let tree = git(&root, &["rev-parse", "HEAD^{tree}"]);
+    let legacy = serde_json::json!({
+        "schema": "sykli-receipt.v1",
+        "contract_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "subject": {"tree_oid": tree, "inputs_digest": "0000000000000000000000000000000000000000000000000000000000000000", "dirty": false},
+        "tasks": [],
+        "outcome": "passed",
+    });
+    let path = root.with_extension("receipt-wp06-d04.json");
+    fs::write(&path, legacy.to_string()).unwrap();
+    let out = verify_commit(&root, &path, &head);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(REFUSAL), "{}", text(&out.stderr));
+
+    // The same legacy receipt where the hook looks must not let the push
+    // onto the gated branch through.
+    fs::create_dir_all(root.join(".sykli")).unwrap();
+    fs::write(root.join(".sykli/receipt.json"), legacy.to_string()).unwrap();
+    let out = pre_push(&root, "origin", &[update(&head, "refs/heads/main")]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(REFUSAL), "{}", text(&out.stderr));
+    let _ = fs::remove_file(path);
+    fs::remove_dir_all(&root).unwrap();
+
+    // Valid empty selections are untouched: a non-empty contract whose
+    // selection is empty stays partial (exit 4), and its receipt never
+    // verifies as proof (exit 4, stage `selection`).
+    let root = repo("wp06-d04-empty-selection", PASSING);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let out = sykli(
+        &root,
+        &["run", "sykli.json", "--changed", "unrelated", "--json"],
+    );
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["outcome"], "partial", "{value}");
+    assert_eq!(value["selected"], serde_json::json!([]), "{value}");
+    assert_eq!(value["tasks"].as_array().map_or(0, Vec::len), 0, "{value}");
+    let path = root.with_extension("receipt-wp06-d04-selection.json");
+    fs::write(&path, &out.stdout).unwrap();
+    let out = verify_commit(&root, &path, &head);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    let _ = fs::remove_file(path);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 fn hooks_dir(root: &Path) -> PathBuf {
     root.join(".git/hooks")
 }

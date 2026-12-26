@@ -751,6 +751,135 @@ fn the_cache_key_covers_the_declaration_not_the_directory() {
     assert_eq!(keys(&b).len(), 2);
 }
 
+/// D-06 regression (reproduced 2026-12-25): the toolchain probe must resolve
+/// tools through the same expansion `launch` uses. A task whose declared
+/// `PATH` names `${worktree_cache}/bin` resolves its compiler from the
+/// directory the placeholder expands to; probing the declaration as written
+/// never saw that directory, so replacing the compiler under one unchanged
+/// declaration left the next run `cached` with the previous compiler's
+/// output — a stale hit. The probe now prepares the directory and uses the
+/// same expansion as `launch` (`worktree_cache::environment`), so the change
+/// misses and the task reruns, `plan --explain` agrees, and an unchanged
+/// environment still caches.
+#[test]
+fn a_compiler_change_in_the_expanded_worktree_cache_path_must_rerun() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("expand-path");
+    // A Cargo graph: the toolchain probe exists only for one.
+    fixture.write("Cargo.toml", "[package]\nname = \"t\"\nversion = \"0.1.0\n");
+    fixture.write("file.txt", "one\n");
+    fixture.write(".gitignore", ".sykli/\nout.txt\n");
+    // Constant stand-ins on the process PATH for the strict probe; the
+    // task's declared PATH overrides them at launch.
+    let probe_bin = fixture.base.join("probe-bin");
+    fs::create_dir_all(&probe_bin).unwrap();
+    for (tool, line) in [
+        ("rustc", "rustc 9.9.9-probe"),
+        ("cargo", "cargo 9.9.9-probe"),
+    ] {
+        let path = probe_bin.join(tool);
+        fs::write(&path, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", probe_bin.display(), std::env::var("PATH").unwrap());
+    // Review finding L2: the fallback directory is fixture-controlled and
+    // EMPTY, never /usr/bin:/bin — the priming run below asserts that no
+    // compiler resolves, and a machine with a distribution-installed rustc
+    // in /usr/bin would find one there and fail the vector.
+    let empty_bin = fixture.base.join("empty-bin");
+    fs::create_dir_all(&empty_bin).unwrap();
+    fixture.contract(|b| {
+        json!([{
+            "name": "t",
+            "run": format!("printf %s \"$BIN\" > '{b}/bindir.txt'; rustc -vV > out.txt"),
+            "inputs": ["Cargo.toml", "file.txt"],
+            "outputs": ["out.txt"],
+            "env": {
+                "PATH": format!("${{worktree_cache}}/bin:{}", empty_bin.display()),
+                "BIN": "${worktree_cache}/bin",
+            },
+        }])
+    });
+    fixture.commit_locked(&["sykli.json"]);
+    let run = || {
+        let out = fixture
+            .sykli(&fixture.repo, &["run", "sykli.json", "--json"])
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let code = out.status.code();
+        let receipt: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", text(&out.stderr)));
+        (code, receipt)
+    };
+    let explain = || {
+        let out = fixture
+            .sykli(&fixture.repo, &["plan", "--explain", "--json"])
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+        plan["explanations"][0]["cache"]["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // A priming run makes the worktree directory and says where it is; no
+    // compiler is there yet, so the task fails and nothing is cached.
+    let (code, _) = run();
+    assert_eq!(code, Some(1), "the priming run has no compiler yet");
+    let bin = fs::read_to_string(fixture.base.join("bindir.txt")).unwrap();
+    let fake = |payload: &str| {
+        fs::create_dir_all(&bin).unwrap();
+        let path = Path::new(&bin).join("rustc");
+        fs::write(&path, format!("#!/bin/sh\necho 'payload-{payload}'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // Run A: the compiler in the expanded directory reports payload A; the
+    // task runs and is cached with its output.
+    fake("A");
+    fs::write(fixture.repo.join("file.txt"), "A\n").unwrap();
+    let (code, a) = run();
+    assert_eq!(code, Some(0), "{a}");
+    assert_eq!(outcome(&a), "passed", "{a}");
+    assert_eq!(
+        fs::read_to_string(fixture.repo.join("out.txt")).unwrap(),
+        "payload-A\n"
+    );
+    assert_eq!(explain(), "available", "run and plan agree after run A");
+    // Run B: the compiler changes under the SAME declaration. It must MISS
+    // and rerun — exit 0, outcome `passed`, the new payload — never restore
+    // the previous compiler's output as `cached`. Plan agrees before the run.
+    fake("B");
+    assert_eq!(
+        explain(),
+        "missing",
+        "plan must see the compiler change before run B does"
+    );
+    let (code, b) = run();
+    assert_eq!(code, Some(0), "{b}");
+    assert_eq!(
+        outcome(&b),
+        "passed",
+        "a compiler change must rerun, not restore the old output: {b}"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.repo.join("out.txt")).unwrap(),
+        "payload-B\n",
+        "run B must produce the new compiler's output, not restore A's: {b}"
+    );
+    // Unchanged, the new pass caches as usual: the fix binds the environment
+    // without disabling reuse.
+    let (code, c) = run();
+    assert_eq!(code, Some(0), "{c}");
+    assert_eq!(outcome(&c), "cached", "{c}");
+    assert_eq!(
+        fs::read_to_string(fixture.repo.join("out.txt")).unwrap(),
+        "payload-B\n"
+    );
+}
+
 /// What one arm of the hazard observed.
 #[derive(Debug)]
 struct Observed {

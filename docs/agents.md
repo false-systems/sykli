@@ -103,7 +103,11 @@ exists; an explicit JSON path selects a different contract. Missing JSON
 contracts require `sykli init`. Explain rejects Rust emitters, runs no task
 or emitter commands, and creates no cache entries, receipts or restored
 outputs. Git and shell discovery still invoke those
-tools, so explain requires Git and the task shell.
+tools, so explain requires Git and the task shell. For a Cargo graph whose
+tasks name `${worktree_cache}`, explain also prepares the worktree directory
+(D-06): the toolchain probe must resolve tools through the same expansion
+`launch` uses, and the expansion exists only once the directory is prepared,
+so that `run` and explain agree on a key.
 
 Add `--json` for the existing `sykli-plan.v1` document with an optional
 `explanations` array. Without `--explain`, output is unchanged. Each
@@ -313,15 +317,36 @@ keep their existing output. This diagnostic does not modify the graph.
 The same Cargo-graph test decides one more thing (sykli#64): the compiler is
 part of every task's runtime. `cargo` is usually rustup's proxy, and moving
 rustup's default changes no file or `PATH` entry, so `run` and explain both
-fold what the task shell resolves `rustc -vV` and `cargo -V` to (in each
-workdir, with the tasks' environment) into the runtime fingerprint. A pass
-recorded under one compiler is `missing` under another. A Cargo graph whose
-task shell cannot run them cannot be evaluated (exit 2).
+fold what the task shell resolves `rustc -vV` and `cargo -V` to into the
+runtime fingerprint. Two probes join it (D-06). The first runs in each
+workdir with the runtime's inherited environment and is strict: a Cargo graph
+whose task shell cannot run the tools there cannot be evaluated (exit 2). The
+second runs in each workdir with each distinct task environment — the
+runtime's environment overlaid with the task's declared `env` and inherited
+variables, as `launch` applies them, with `${worktree_cache}` expanded by the
+same `worktree_cache::environment` `launch` uses — and is tolerant: a tool
+that environment cannot run is recorded as such, never an error, so a task
+that never calls the tool keeps its run, and a tool that appears or changes
+misses the cache. The directory is prepared before probing, so the expansion
+exists and `run` and `plan --explain` agree (explain therefore prepares the
+directory for a Cargo graph that names the placeholder). A fake `rustc`
+earlier on a task-declared `PATH` — including one inside the expanded
+`${worktree_cache}` directory — therefore reruns the task when it changes. A
+pass recorded under one compiler is `missing` under another. Only what the
+tools report is hashed; environment values, which may be secret, are never
+printed or persisted. Scope, a known limitation pending owner review: identity
+is bound by report, not by binary — two different binaries with identical
+`-vV`/`-V` output share a key and a cached pass.
 
 To inspect a contract edit before accepting it, use
 `sykli plan --explain --preview --json`. Preview reads the edited JSON despite
 lock drift and labels the result with `contract_preview.pinned_hash` and
-`matches_lock`. It runs no task or emitter and writes no lock. Ordinary planning
+`matches_lock`. It runs no task or emitter and writes no lock. When
+`matches_lock` is false, a Cargo graph's toolchain probes are withheld as
+well: no declared environment is executed and no cache key is evaluated, each
+root task reports `input_error` and the command exits 2, so previewing an edit
+never runs what the edit declares; a shell graph probes nothing and explains
+as usual. Ordinary planning
 and execution still enforce the lock; malformed locks still fail. Preview does
 not suppress Cargo completeness errors. After review, use `sykli lock sykli.json`.
 
@@ -333,7 +358,15 @@ Cache states:
   not establish which input changed or identify a previous run.
 - `invalid`: `code` is `entry_unreadable`, `entry_invalid`,
   `provenance_invalid`, `artifact_missing`, `artifact_unreadable`, or
-  `artifact_invalid`. Execution falls back to running the task.
+  `artifact_invalid`. Execution falls back to running the task. An entry
+  whose recorded key or evaluator version is not the lookup's own — a cache
+  directory copied from another input's key, or one another sykli wrote — is
+  `provenance_invalid`; an entry that predates those fields does not decode
+  and is `entry_invalid` (D-06). Both miss and recompute. Deletion differs by
+  kind: a legacy entry (one predating the fields, under a key the current
+  evaluator never computes) is left in place, bounded by the budget, while an
+  invalid entry found under the current key — such as one copied from another
+  key — is renamed aside and removed when the recomputed pass is stored.
 - `deferred`: named `dependencies` need execution, output restoration,
   or resolution of an input error before this task can be evaluated.
   Ancestors are inspected even when omitted by the display filter. When
@@ -363,7 +396,16 @@ is unknown, never passed or failed. Continue such a run with `sykli resume
 --run ID --json`. To ask whether a commit is validated, use `sykli status
 --commit REV --json` (`sykli-commit-status.v1`): `current` holds the receipts
 that verify for that commit now, `historical` those of the same tree that do
-not, and `verdict` is `passed`, `failed`, `pending` or `none`. `sykli verify
+not, and `verdict` is `passed`, `failed`, `conflict`, `pending` or `none`.
+Exit 2 means the current proof is `unknown`: unreadable or missing evidence
+is a gap that refuses the document, naming the full run ID and record
+basename and never an absolute private path. A newer complete readable run
+of the same tree supersedes older gaps; evidence whose tree is unknown fails
+closed clone-wide until the store reads completely again. With
+`SYKLI_COMMIT_STATUS_V2=1` (opt-in, default off) the same command emits the
+draft `sykli-commit-status.v2` document instead: verdict `unknown` plus
+structured `evidence_gaps` where v1 refuses, safe identifiers only, no
+absolute paths. `sykli verify
 RECEIPT --commit REV --json` gives one receipt's verdict (`sykli-verify.v1`)
 with its trust tiers. Never infer a result from a receipt you parsed yourself.
 

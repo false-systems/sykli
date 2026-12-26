@@ -1103,6 +1103,102 @@ fn a_downstream_task_is_not_cached_against_outputs_it_never_saw() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Copy a directory tree, as `cp -R` would. Only the S2 test below uses it,
+/// and that test is Unix-only.
+#[cfg(unix)]
+fn copy_dir(source: &std::path::Path, target: &std::path::Path) {
+    fs::create_dir_all(target).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let to = target.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), &to).unwrap();
+        }
+    }
+}
+
+/// WP-00 finding S2, desired behavior ratified as D-06 and implemented in
+/// WP-05 (was expected red before it): a cache entry restored under a key it
+/// was not stored for must never pass. Before D-06, `provenance_valid`
+/// checked the entry's receipt and output digests but never bound the entry
+/// to the key directory it was read from, so copying the cache directory of
+/// a run with input A over the key of a run with input B let the B run
+/// restore A's output as `cached` and exit 0. Now the key binds the complete
+/// input snapshot and the evaluator version, and the entry records the key
+/// and evaluator it was stored under, so under input B the entry MISSES and
+/// the task RERUNS SUCCESSFULLY — exit 0, outcome `passed`, input B's
+/// output. A nonzero exit, a panic, or any crash is not accepted as a
+/// substitute.
+#[cfg(unix)]
+#[test]
+fn wp00_s2_a_cache_entry_copied_to_another_inputs_key_must_not_restore() {
+    let root = graph_repo(
+        "wp00-s2-wrong-key",
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"cp","run":"cp input.txt output.txt","inputs":["input.txt"],"outputs":["output.txt"]}]}"#,
+    );
+    fs::write(root.join(".gitignore"), "output.txt\n").unwrap();
+    let cache = root.join(".sykli/cache");
+    let keys = || {
+        let mut keys = fs::read_dir(&cache)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        keys.sort();
+        keys
+    };
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(["run", "sykli.json", "--json"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let receipt: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        (out.status.code(), receipt)
+    };
+    // Input A runs and is cached under its own key.
+    fs::write(root.join("input.txt"), "A\n").unwrap();
+    let (code, first) = run();
+    assert_eq!(code, Some(0), "{first}");
+    assert_eq!(first["tasks"][0]["outcome"], "passed", "{first}");
+    let after_first = keys();
+    assert_eq!(after_first.len(), 1, "one cache entry after the first run");
+    let key_a = after_first[0].clone();
+    // Input B is a different key and re-runs.
+    fs::write(root.join("input.txt"), "B\n").unwrap();
+    let (code, second) = run();
+    assert_eq!(code, Some(0), "{second}");
+    assert_eq!(second["tasks"][0]["outcome"], "passed", "{second}");
+    let key_b = keys()
+        .into_iter()
+        .find(|key| key != &key_a)
+        .expect("a second key for input B");
+    // Copy A's entry over B's key, as the reproduction does.
+    fs::remove_dir_all(cache.join(&key_b)).unwrap();
+    copy_dir(&cache.join(&key_a), &cache.join(&key_b));
+    fs::remove_file(root.join("output.txt")).unwrap();
+    // D-06 behavior: the entry under B's key must MISS and the task must
+    // RERUN SUCCESSFULLY — exit 0, outcome "passed", input B's output. A
+    // nonzero exit, a panic, or any crash is not accepted as a substitute.
+    let (code, third) = run();
+    let outcome = third["tasks"][0]["outcome"].as_str().unwrap_or("?");
+    let output = fs::read_to_string(root.join("output.txt")).unwrap_or_default();
+    assert!(
+        code == Some(0) && outcome == "passed" && output == "B\n",
+        "WP-00 S2: input B must miss the cache and rerun successfully \
+         (exit 0, outcome passed, output B); got exit {code:?}, outcome {outcome:?}, \
+         output {output:?}: {third}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn tasks_get_no_stdin_and_dash_commands_are_commands() {
     let root = graph_repo(
@@ -1494,6 +1590,179 @@ fn a_cargo_graph_is_not_reused_across_a_toolchain_change() {
     );
     assert_eq!(run(), "passed", "a different compiler is a different task");
     assert_eq!(run(), "cached");
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(bin).unwrap();
+}
+
+/// WP-00 finding S3, desired behavior ratified as D-06 and implemented in
+/// WP-05 (was expected red before it): when the compiler a task actually
+/// resolves through its own declared `env` changes, the task must rerun, not
+/// be served from cache. Before D-06 the toolchain probe (`graph_runtime`)
+/// resolved `rustc -vV && cargo -V` with only the runtime's inherited
+/// environment, while the task launch adds the task's declared environment
+/// on top, so a fake `rustc` earlier on the task-declared `PATH` was
+/// invisible to the fingerprint: changing it from 1.0.0-fake to 2.0.0-fake
+/// left the second run `cached` with the task never re-run. Now the
+/// fingerprint also folds what each distinct task environment resolves the
+/// tools to. The probe's own toolchain here stands on the process `PATH`
+/// and stays constant, which is what makes the gap visible. D-06 behavior:
+/// the changed compiler must MISS and the task RERUN SUCCESSFULLY — exit 0,
+/// outcome `passed`, two task calls. A nonzero exit, a panic, or any crash
+/// is not accepted as a substitute.
+#[cfg(unix)]
+#[test]
+fn wp00_s3_a_compiler_change_on_the_tasks_declared_path_must_rerun_or_fail() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = graph_repo(
+        "wp00-s3-task-path",
+        r#"{"schema":"sykli-contract.v1","tasks":[]}"#,
+    );
+    let base = root.with_extension("wp00s3");
+    let probe_bin = base.join("probe-bin");
+    let task_bin = base.join("task-bin");
+    fs::create_dir_all(&probe_bin).unwrap();
+    fs::create_dir_all(&task_bin).unwrap();
+    // The toolchain the probe resolves, on the process PATH: constant.
+    for (tool, line) in [
+        ("rustc", "rustc 9.9.9-probe"),
+        ("cargo", "cargo 9.9.9-probe"),
+    ] {
+        let path = probe_bin.join(tool);
+        fs::write(&path, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // The compiler the task actually resolves, earlier on its declared PATH.
+    let task_rustc = |version: &str| {
+        let path = task_bin.join("rustc");
+        fs::write(&path, format!("#!/bin/sh\necho 'rustc {version}'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    fs::write(root.join("Cargo.toml"), "[package]\nname = \"t\"\n").unwrap();
+    let calls = base.join("task.calls");
+    fs::write(
+        root.join("sykli.json"),
+        format!(
+            r#"{{"schema":"sykli-contract.v1","tasks":[{{"name":"build","run":"echo run >> '{}'; rustc -vV","inputs":["Cargo.toml"],"env":{{"PATH":"{}:/usr/bin:/bin"}}}}]}}"#,
+            calls.display(),
+            task_bin.display()
+        ),
+    )
+    .unwrap();
+    let path = format!("{}:{}", probe_bin.display(), std::env::var("PATH").unwrap());
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(["run", "sykli.json", "--json"])
+            .env("PATH", &path)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let receipt: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        (out.status.code(), receipt)
+    };
+    let task_calls = || {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    };
+    task_rustc("1.0.0-fake");
+    let (code, first) = run();
+    assert_eq!(code, Some(0), "{first}");
+    assert_eq!(first["tasks"][0]["outcome"], "passed", "{first}");
+    assert_eq!(task_calls(), 1, "the task ran once");
+    // The compiler the task resolves changes; nothing the key covered before
+    // D-06 does.
+    // D-06 behavior: the entry must MISS and the task RERUN SUCCESSFULLY —
+    // exit 0, outcome "passed", two task calls; nonzero is no substitute.
+    task_rustc("2.0.0-fake");
+    let (code, second) = run();
+    let outcome = second["tasks"][0]["outcome"].as_str().unwrap_or("?");
+    let calls = task_calls();
+    assert!(
+        code == Some(0) && outcome == "passed" && calls == 2,
+        "WP-00 S3: the compiler change from 1.0.0-fake to 2.0.0-fake must miss the cache \
+         and rerun successfully (exit 0, outcome passed, task calls 2); got exit {code:?}, \
+         outcome {outcome:?}, task calls {calls}: {second}"
+    );
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(base).unwrap();
+}
+
+/// D-06 known limitation, recorded for owner review (not ratified as desired
+/// behavior): the cache key binds what a tool *reports*, not its binary
+/// identity. Two different compiler binaries with identical `-vV` output
+/// produce identical probe reports, hence one fingerprint and one key, so a
+/// pass recorded under one is served under the other — here binary Y would
+/// have printed `payload-Y`, but run B restores binary X's `payload-X` as
+/// `cached`. This test pins what the code does end to end and chooses no final
+/// semantics; binding binary identity is a broader probing rule than D-06
+/// ratified. (The vector: the two fakes differ only in what they print for
+/// `--payload`, never for `-vV`.)
+#[cfg(unix)]
+#[test]
+#[ignore = "D-06 limitation, owner review: identical tool reports from different binaries share a cached pass"]
+fn d06_limitation_identical_tool_reports_from_different_binaries_share_a_pass() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = graph_repo(
+        "d06-identical-reports",
+        r#"{"schema":"sykli-contract.v1","tasks":[]}"#,
+    );
+    fs::write(root.join("Cargo.toml"), "[package]\nname = \"t\"\n").unwrap();
+    fs::write(root.join(".gitignore"), "out.txt\n").unwrap();
+    let bin = root.with_extension("d06bin");
+    fs::create_dir_all(&bin).unwrap();
+    // `cargo` is constant; `rustc` is rewritten between the two runs. Both
+    // binaries answer `-vV` identically and differ only on `--payload`.
+    let cargo = bin.join("cargo");
+    fs::write(&cargo, "#!/bin/sh\necho 'cargo 9.9.9'\n").unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    let rustc = |payload: &str| {
+        let path = bin.join("rustc");
+        fs::write(
+            &path,
+            format!("#!/bin/sh\nif [ \"$1\" = \"-vV\" ]; then echo 'rustc 1.0.0'; else echo 'payload-{payload}'; fi\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    fs::write(
+        root.join("sykli.json"),
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"build","run":"rustc --payload > out.txt","inputs":["Cargo.toml"],"outputs":["out.txt"]}]}"#,
+    )
+    .unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(["run", "sykli.json", "--json"])
+            .env("PATH", &path)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let receipt: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        (out.status.code(), receipt)
+    };
+    rustc("X");
+    let (code, first) = run();
+    assert_eq!(code, Some(0), "{first}");
+    assert_eq!(first["tasks"][0]["outcome"], "passed", "{first}");
+    assert_eq!(
+        fs::read_to_string(root.join("out.txt")).unwrap(),
+        "payload-X\n"
+    );
+    // Binary Y reports identically for `-vV`; only its `--payload` differs.
+    rustc("Y");
+    let (code, second) = run();
+    let outcome = second["tasks"][0]["outcome"].as_str().unwrap_or("?");
+    let output = fs::read_to_string(root.join("out.txt")).unwrap_or_default();
+    // The limitation, pinned: identical reports mean one key, so Y's run is
+    // served X's cached output. An owner ratifying binary identity would
+    // turn this into a desired-behavior regression (passed + payload-Y).
+    assert!(
+        code == Some(0) && outcome == "cached" && output == "payload-X\n",
+        "limitation vector: expected the identical-report share (cached, payload-X); \
+         got exit {code:?}, outcome {outcome:?}, output {output:?}: {second}"
+    );
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(bin).unwrap();
 }
@@ -2293,6 +2562,181 @@ fn contract_preview_does_not_accept_drift_or_execute_commands() {
     assert!(!root.join("executed").exists());
     assert_eq!(run_json(&root).0, Some(2));
     assert!(!root.join("executed").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Review finding B1 (adversarial review of the WP-02..WP-06 stack): a
+/// preview of a contract the lock does NOT accept must not evaluate what
+/// running it would do. The evaluation probes the tools the contract's
+/// declared environment resolves — `env` PATH, `${worktree_cache}`, the
+/// variables `inherit` names — which executes contract-selected code with
+/// contract-requested secrets before the lock accepts the contract. The
+/// unaccepted preview explains without executing: the marker the contract's
+/// PATH points at is never run, the inherited secret reaches nothing, and
+/// the root task reports an input error. The control re-locks the same
+/// contract and shows the probe running, so the vector is not vacuous.
+#[cfg(unix)]
+#[test]
+fn an_unaccepted_preview_probes_no_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = graph_repo(
+        "preview-probe",
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true","inputs":["Cargo.toml"]}]}"#,
+    );
+    fs::write(root.join("Cargo.toml"), "[package]\nname = \"t\"\n").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["add", "Cargo.toml"])
+            .current_dir(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["commit", "--quiet", "-m", "cargo"])
+            .current_dir(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    // Constant stand-ins on the process PATH for the per-workdir probe.
+    let probe_bin = root.join("probe-bin");
+    fs::create_dir_all(&probe_bin).unwrap();
+    for (tool, line) in [
+        ("rustc", "rustc 9.9.9-probe"),
+        ("cargo", "cargo 9.9.9-probe"),
+    ] {
+        let path = probe_bin.join(tool);
+        fs::write(&path, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // The marker the drifted contract's declared PATH resolves its tools to:
+    // running it proves the probe executed contract-selected code, and it
+    // copies the inherited secret out to prove the secret reached it.
+    let marker_bin = root.join("marker-bin");
+    fs::create_dir_all(&marker_bin).unwrap();
+    let marker = root.join("marker-ran");
+    let marker_rustc = marker_bin.join("rustc");
+    fs::write(
+        &marker_rustc,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$SYKLI_PREVIEW_SECRET\" > '{}'\necho 'rustc 9.9.9-marker'\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&marker_rustc, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", probe_bin.display());
+    let secret = "s3cr3t-preview-value";
+    let plan = || {
+        Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(["plan", "--explain", "--preview", "--json"])
+            .current_dir(&root)
+            .env("PATH", &path)
+            .env("SYKLI_PREVIEW_SECRET", secret)
+            .output()
+            .unwrap()
+    };
+    let lock = || {
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_sykli"))
+                .args(["lock", "sykli.json"])
+                .current_dir(&root)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    // The lock accepts the benign contract; the drifted contract adds a
+    // declared PATH and an inherited secret.
+    lock();
+    fs::write(
+        root.join("sykli.json"),
+        format!(
+            r#"{{"schema":"sykli-contract.v1","tasks":[{{"name":"t","run":"true","inputs":["Cargo.toml"],"env":{{"PATH":"{}"}},"inherit":["SYKLI_PREVIEW_SECRET"]}}]}}"#,
+            marker_bin.display()
+        ),
+    )
+    .unwrap();
+    // Unaccepted: no probe, no secret, an input error on the root task.
+    let out = plan();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(
+        !marker.exists(),
+        "an unaccepted preview executed the contract's declared PATH: {said}"
+    );
+    assert!(
+        !said.contains(secret),
+        "the inherited secret reached the output: {said}"
+    );
+    let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        document["contract_preview"]["matches_lock"], false,
+        "{document}"
+    );
+    assert_eq!(
+        document["explanations"][0]["cache"]["status"], "input_error",
+        "{document}"
+    );
+    // Second re-review follow-up: an ABSENT lock also reports
+    // matches_lock false and must withhold the probes too — a contract no
+    // lock has ever accepted executes nothing during preview.
+    fs::remove_file(root.join("sykli.lock")).unwrap();
+    let out = plan();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(
+        !marker.exists(),
+        "a preview with no lock executed the contract's declared PATH: {said}"
+    );
+    assert!(!said.contains(secret), "{said}");
+    let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        document["contract_preview"]["matches_lock"], false,
+        "{document}"
+    );
+    assert!(
+        document["contract_preview"]["pinned_hash"].is_null(),
+        "{document}"
+    );
+    assert_eq!(
+        document["explanations"][0]["cache"]["status"], "input_error",
+        "{document}"
+    );
+    // Control: the same contract, accepted by the lock, probes exactly as
+    // before — the marker runs and the secret reaches it, while only what
+    // the tools report (never the values) joins the output.
+    lock();
+    let out = plan();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        marker.exists(),
+        "the accepted control must probe the declared environment: {said}"
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), secret);
+    assert!(
+        !said.contains(secret),
+        "only what the tools report is hashed, never the values: {said}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -129,7 +129,7 @@ flowchart LR
     cache[(".sykli/cache")]
 
     subgraph run["sykli run · each task, in dependency order"]
-        key["Cache key<br/>declaration + input digests<br/>+ upstream keys"]
+        key["Cache key<br/>declaration + input digests<br/>+ upstream keys + evaluator"]
         hit{"Cached pass<br/>validates?"}
         reuse["Reuse"]
         exec["Execute"]
@@ -163,12 +163,40 @@ It comes down to three things:
 **Reuse is earned, not assumed.** A task's cache key covers its declaration,
 the contents and execute bits of its declared inputs (and of its contract
 inputs, files beside a contract kept outside the repository), the runtime
-fingerprint, digests of inherited environment values, and the cache keys of
-every task it runs `after`. A downstream task never reuses a pass recorded against upstream
+fingerprint, digests of inherited environment values, the cache keys of
+every task it runs `after`, and the evaluator version (`sykli --version`), so
+a pass recorded by one sykli is not reused by another. A downstream task never reuses a pass recorded against upstream
 outputs it did not see, and a matching entry must validate before it is used.
 In a Cargo graph the runtime fingerprint also covers the Rust toolchain the
 task shell resolves (`rustc -vV`, `cargo -V`), so a pass recorded under one
-compiler is not reused under another.
+compiler is not reused under another. Scope of that binding, a known
+limitation pending owner review: tool identity is bound by what the tools
+*report*, not by binary identity — two different compiler binaries or
+wrappers with identical `-vV`/`-V` output share a key and a cached pass.
+
+**An entry is evidence only under its own key.** Each cache entry records the
+key and the evaluator version it was stored under, and both are checked
+against the lookup before anything is restored: a cache directory copied from
+another input's key misses and the task recomputes, and an entry written
+before this binding existed (a legacy entry) misses too — it is left in place,
+never deleted, and the cache's budget bounds it like any other entry. (An
+invalid entry found *under the current key*, such as one copied from another
+key, is renamed aside and removed when the recomputed pass is stored.) The
+entry directory, its `entry.json` and each artifact file are read without
+following symbolic links, and entries are published by atomic rename;
+intermediate components (the `outputs/` directory) and the window between
+validation and restore are not covered — residual hardening left to the owner.
+Environment values themselves never reach a key, a receipt or
+a message: inherited values are keyed digests, and the toolchain probe hashes
+only what the tools report.
+
+**The evaluator binding invalidates on every commit.** The evaluator version
+in the key is the full `sykli --version` string — the version number plus the
+build commit and a dirty marker (`build.rs`) — so every commit, and any
+transition between a clean and a dirty build of one commit, changes every key
+and invalidates all cache entries. That is safe over-invalidation (a miss
+recomputes), and edits within one dirty state do not change it beyond
+declared-input changes; measure the hit rate before optimizing it.
 
 **A task can forbid reuse.** `"reuse": false` on a task makes it run on every
 run, whatever the cache holds: a deployment, a notification, anything whose
@@ -537,19 +565,69 @@ tree, and for no other.
 
 A current receipt is `recorded` when its run concluded with it in this
 clone's journal. The `verdict` follows one rule: **a failure is never hidden
-by a pass**. The newest recorded result for the tree and contract decides (a
-run that concluded failed counts even when its receipt is gone), so a rerun
-that passes after a failure is `passed`, and a failure after a pass is
-`failed`. A receipt no run recorded has only the time it claims: a pass of
-that kind never outranks a recorded failure, and a failure it claims after
-the newest recorded pass is not ignored. Either way the verdict is
+by a pass**. The newest recorded result for the tree and contract decides,
+so a rerun that passes after a failure is `passed`, and a failure after a
+pass is `failed`. A receipt no run recorded has only the time it claims: a
+pass of that kind never outranks a recorded failure, and a failure it claims
+after the newest recorded pass is not ignored. Either way the verdict is
 `conflict`, and `conflict` says why. With no recorded result, the newest
 receipt decides. The verdict is `pending` while a run of the tree is in
 progress and nothing else decides, and `none` otherwise. The runs of the
 tree are listed with their states and each task's attempts (`["lost",
 "passed"]`: the pass came only after a lost attempt; a receipt's `retried`
-names such tasks), and a run whose journal cannot be read is named in
-`unreadable_runs`, never skipped silently.
+names such tasks).
+
+Unreadable or missing evidence is a **gap**, never silent coverage (WP-02,
+ratified 2026-12-25, D-05 §9). A concluded run whose receipt is missing or
+unreadable is a gap **whether the run passed or failed** — the old rule that
+a failed run counted even when its receipt was gone is abolished. A run
+whose journal cannot be read is a gap. For evidence whose tree is known:
+
+- the newest run of the tree being unreadable makes the current proof
+  `unknown`; an older pass cannot hide it;
+- a newer complete readable run for the same tree and the same evaluated
+  contract — journal read, concluded, its receipt read and judged
+  full-coverage (`verified` or `failed`; a partial or empty selection is
+  never complete and never clears a gap) — supersedes older gaps: they stay
+  visible — the run named `unreadable` in `runs`, its receipt kept
+  `historical` — but do not decide;
+- a gap wins a `started_at_ms` tie.
+
+Evidence whose tree cannot be determined — an unparseable first record, a
+kept receipt that cannot be read and that no run of the evaluated tree
+claims, an unreadable runs or receipts directory — fails closed
+**clone-wide**: every evaluation in the clone refuses until a new complete
+readable evaluation of the store clears it (store-wide clearance; a newer
+run for one tree does not clear it). The availability consequence is
+explicit: one corrupt record refuses every `status --commit` in the clone
+until a person repairs or removes it.
+
+With a current-affecting gap, `status --commit` **refuses the v1 document**:
+exit 2, and an error naming the full run ID and the record basename, never
+an absolute private path. No misleading `passed`/`none` document is emitted.
+`unreadable_runs` remains in the schema; since a document is emitted only
+when no clone-unknown gap exists, it is empty in every emitted document, and
+a historical tree-known gap has no v1 field (a ratified limitation) — it
+shows through `runs` states and `historical` entries. The branch `status`
+exits 0 whenever it emits a document: a refused commit proof becomes proof
+`unknown` with a warning naming the same safe identifiers.
+
+The shadow `sykli-commit-status.v2` projector (WP-02 D; draft shape
+ratified 2026-12-25, §9 decisions 8/10/11) is **opt-in and default off**:
+with `SYKLI_COMMIT_STATUS_V2=1` in the environment, `status --commit`
+emits the v2 document from the same evaluation instead of the v1 one. The
+envelope carries `verdict`
+(`proven|failed|conflict|none|pending|partial|unknown`; `stale` is legacy
+recognition only, never emitted), `conflict`, and `evidence_gaps` with the
+ratified codes (`unreadable_run`, `unreadable_receipt`,
+`unreadable_journal`, `unsupported_contract`, `evaluation_error`), `scope`
+(`tree` or `clone-unknown`) and `affects_current`; entry `path` fields are
+repo-relative or null, and no absolute path appears anywhere in the
+document. Where the v1 projector refuses (exit 2), the shadow emits
+verdict `unknown` with the gaps — v2 has a native unknown token — and
+exits 0 with the document; that exit policy is recorded for the separate
+producer-switch decision. Unset the variable to roll back; the branch
+`status` surface stays v1 either way.
 
 `sykli verify --json` prints the verdict as one `sykli-verify.v1` document:
 every check, the first failing stage, the exit code (unchanged), and what the
@@ -647,6 +725,15 @@ other worktree writes is a build of those inputs. So:
 - A pass earned with a shared directory is never reused once the contract
   declares `${worktree_cache}`, because the declaration changed.
 
+One nuance (D-06): in a Cargo graph the runtime fingerprint binds what the
+tools *report* when run through the task's environment with `${worktree_cache}`
+expanded as `launch` expands it. The directory path itself still enters no
+key, but two worktrees whose expanded directories resolve *different*
+compilers (a `PATH` naming `${worktree_cache}/bin`, say) now get different
+keys — correctly, since their tasks run different tools — and a moved
+worktree whose fresh directory resolves different tools misses and recomputes
+instead of restoring a stale pass.
+
 Sykli records the directory nowhere, in no receipt and no journal. A task's
 own captured output may name it: `cargo test` prints the paths it runs.
 
@@ -674,6 +761,17 @@ the others exit 2.
 **Where a contract is judged** (`verify`, `status --commit`, the pre-push
 hook), none of these apply. A commit whose contract an earlier sykli ran with
 `"PS4": "+${LINENO}: "` keeps the verdict its receipt earns.
+
+**A contract declares at least one task** (D-04). A zero-task *full* graph
+cannot issue proof, so a contract document with `tasks: []` is refused
+wherever the contract is read: written or run (`validate` exits 1; `lock`,
+`plan`, `run`, `resume` and the pre-commit hook exit 2), *and* judged
+(`verify` and `status --commit` exit 2, naming the contract; the pre-push
+hook refuses, exit 3) — the one refusal the judging leniency above does not
+extend, so a legacy empty receipt an older sykli wrote proves no tree. An
+empty *selection* is different and stays valid: a `run --changed PATH` that
+selects no task of a non-empty contract is partial (exit 4), never proof, as
+above.
 
 On Linux and macOS a run holds the directory's lease. So do its tasks that
 name it, and whatever they start. When a run is recorded in any worktree of
@@ -1522,8 +1620,11 @@ The branch checked out is marked `*`. For each branch:
 - **proof** is the verdict `status --commit` gives for its commit, by the
   contract that commit carries: `proven` (a passing receipt that verifies for
   that commit), `failed`, `none` (no receipt of its tree in this clone),
-  `conflict` or `pending`; `unknown`, with why on stderr, when it cannot be
-  judged (a commit that carries no contract, say).
+  `conflict` or `pending`; `unknown`, with why in a warning, when it cannot
+  be judged (a commit that carries no contract, say) or when a
+  current-affecting evidence gap refuses its commit document (exit 2 there;
+  here the branch document keeps exit 0, and the warning names the run and
+  record, never an absolute private path).
 - **review** is the review kept for its tree: `fine`, `look`, `blocking`,
   `overruled`, `stale` when it was read against another tip than the base's
   (the pre-push hook would refuse it: review again), `no-evidence` when it
