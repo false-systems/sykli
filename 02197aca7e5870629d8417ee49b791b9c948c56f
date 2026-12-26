@@ -1,0 +1,42 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "02197aca7e5870629d8417ee49b791b9c948c56f",
+  "head": "4e2588cb0344b63663527a7a84d7bb0bb29eed79",
+  "base": "59e88cc410b55ef42b66f93c2a5b4b8dd667ba18",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "tests/cli.rs:2580 The new preview regression imports `std::os::unix::fs::PermissionsExt` without `#[cfg(unix)]`, breaking compilation of the Windows CI test suite."
+    },
+    {
+      "level": "blocking",
+      "text": "src/main.rs:2704 Earlier finding B1 remains for an absent lock because preview reports `matches_lock: false` yet executes contract-selected tools with inherited secrets, contrary to the documented preview guarantee."
+    },
+    {
+      "level": "blocking",
+      "text": "src/status.rs:217 Earlier finding B3 remains for corrupt receipts containing an empty or malformed string `tree_oid`, which passes the string check and is silently discarded by the tree filter without a clone-wide gap."
+    },
+    {
+      "level": "look",
+      "text": "src/status.rs:748 The v2 projector still copies `retried` directly from journal task names, allowing an absolute task name to leak when that task has multiple attempts."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798244878,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "4c725e15f5d94f9c32bd97f566d9f97056197217"
+}
