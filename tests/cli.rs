@@ -2565,6 +2565,151 @@ fn contract_preview_does_not_accept_drift_or_execute_commands() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Review finding B1 (adversarial review of the WP-02..WP-06 stack): a
+/// preview of a contract the lock does NOT accept must not evaluate what
+/// running it would do. The evaluation probes the tools the contract's
+/// declared environment resolves — `env` PATH, `${worktree_cache}`, the
+/// variables `inherit` names — which executes contract-selected code with
+/// contract-requested secrets before the lock accepts the contract. The
+/// unaccepted preview explains without executing: the marker the contract's
+/// PATH points at is never run, the inherited secret reaches nothing, and
+/// the root task reports an input error. The control re-locks the same
+/// contract and shows the probe running, so the vector is not vacuous.
+#[test]
+fn an_unaccepted_preview_probes_no_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = graph_repo(
+        "preview-probe",
+        r#"{"schema":"sykli-contract.v1","tasks":[{"name":"t","run":"true","inputs":["Cargo.toml"]}]}"#,
+    );
+    fs::write(root.join("Cargo.toml"), "[package]\nname = \"t\"\n").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["add", "Cargo.toml"])
+            .current_dir(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["commit", "--quiet", "-m", "cargo"])
+            .current_dir(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    // Constant stand-ins on the process PATH for the per-workdir probe.
+    let probe_bin = root.join("probe-bin");
+    fs::create_dir_all(&probe_bin).unwrap();
+    for (tool, line) in [
+        ("rustc", "rustc 9.9.9-probe"),
+        ("cargo", "cargo 9.9.9-probe"),
+    ] {
+        let path = probe_bin.join(tool);
+        fs::write(&path, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // The marker the drifted contract's declared PATH resolves its tools to:
+    // running it proves the probe executed contract-selected code, and it
+    // copies the inherited secret out to prove the secret reached it.
+    let marker_bin = root.join("marker-bin");
+    fs::create_dir_all(&marker_bin).unwrap();
+    let marker = root.join("marker-ran");
+    let marker_rustc = marker_bin.join("rustc");
+    fs::write(
+        &marker_rustc,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$SYKLI_PREVIEW_SECRET\" > '{}'\necho 'rustc 9.9.9-marker'\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&marker_rustc, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", probe_bin.display());
+    let secret = "s3cr3t-preview-value";
+    let plan = || {
+        Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(["plan", "--explain", "--preview", "--json"])
+            .current_dir(&root)
+            .env("PATH", &path)
+            .env("SYKLI_PREVIEW_SECRET", secret)
+            .output()
+            .unwrap()
+    };
+    let lock = || {
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_sykli"))
+                .args(["lock", "sykli.json"])
+                .current_dir(&root)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    // The lock accepts the benign contract; the drifted contract adds a
+    // declared PATH and an inherited secret.
+    lock();
+    fs::write(
+        root.join("sykli.json"),
+        format!(
+            r#"{{"schema":"sykli-contract.v1","tasks":[{{"name":"t","run":"true","inputs":["Cargo.toml"],"env":{{"PATH":"{}"}},"inherit":["SYKLI_PREVIEW_SECRET"]}}]}}"#,
+            marker_bin.display()
+        ),
+    )
+    .unwrap();
+    // Unaccepted: no probe, no secret, an input error on the root task.
+    let out = plan();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(
+        !marker.exists(),
+        "an unaccepted preview executed the contract's declared PATH: {said}"
+    );
+    assert!(
+        !said.contains(secret),
+        "the inherited secret reached the output: {said}"
+    );
+    let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        document["contract_preview"]["matches_lock"], false,
+        "{document}"
+    );
+    assert_eq!(
+        document["explanations"][0]["cache"]["status"], "input_error",
+        "{document}"
+    );
+    // Control: the same contract, accepted by the lock, probes exactly as
+    // before — the marker runs and the secret reaches it, while only what
+    // the tools report (never the values) joins the output.
+    lock();
+    let out = plan();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        marker.exists(),
+        "the accepted control must probe the declared environment: {said}"
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), secret);
+    assert!(
+        !said.contains(secret),
+        "only what the tools report is hashed, never the values: {said}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// A task that declares inputs in a folder reads that folder. A file added
 /// there without being declared must refuse the run, not leave a cached pass
 /// (the case of a test reading a whole fixture folder).

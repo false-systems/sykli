@@ -2105,11 +2105,30 @@ fn explain_plan(
     levels: &[Vec<usize>],
     changed: &[PathBuf],
     selected: &[String],
+    accepted: bool,
 ) -> Result<Vec<TaskExplanation>, String> {
     let repository = git(&["rev-parse", "--show-toplevel"])
         .map_err(|_| "plan --explain requires a git repository".to_string())?;
-    let runtime = graph_runtime(contract)?;
-    let contract_inputs = contract_input_records(contract, &contract_directory(contract_path)?);
+    // Review finding B1: evaluating a Cargo graph means probing the tools
+    // its declared environment resolves — `env` PATH, `${worktree_cache}`,
+    // the variables `inherit` names, the workdir's toolchain resolution —
+    // which executes contract-selected code with contract-requested
+    // secrets. A preview of a contract the lock refuses must not do that
+    // before acceptance, so it explains WITHOUT evaluating: no runtime is
+    // built and no cache key is computed (the runtime fingerprint is part
+    // of every key), and each root task reports an input error that
+    // propagates downstream like any other input error. A shell graph
+    // probes nothing contract-controlled (the runtime only resolves and
+    // hashes the system shell and digests the inherited PATH/HOME/TMPDIR),
+    // so its preview keeps evaluating exactly as before.
+    let evaluation = if accepted || !is_cargo_graph(contract)? {
+        Some((
+            graph_runtime(contract)?,
+            contract_input_records(contract, &contract_directory(contract_path)?),
+        ))
+    } else {
+        None
+    };
     let cache = LocalCache::new(Path::new(&repository));
     let changed: HashSet<_> = changed
         .iter()
@@ -2139,7 +2158,7 @@ fn explain_plan(
                 dependencies,
                 input_errors: input_errors.clone(),
             }
-        } else {
+        } else if let Some((runtime, contract_inputs)) = &evaluation {
             let after = task
                 .after
                 .iter()
@@ -2154,7 +2173,7 @@ fn explain_plan(
             };
             match unkeyed.and_then(|unkeyed| {
                 (!unkeyed)
-                    .then(|| cache_key(task, &runtime, &after, &contract_inputs))
+                    .then(|| cache_key(task, runtime, &after, contract_inputs))
                     .transpose()
             }) {
                 Ok(None) => CacheExplanation::Missing {
@@ -2174,6 +2193,14 @@ fn explain_plan(
                     Err(code @ CacheMiss::EntryMissing) => CacheExplanation::Missing { code },
                     Err(code) => CacheExplanation::Invalid { code },
                 },
+            }
+        } else {
+            // B1: the contract is not accepted by the lock, so no
+            // environment was probed and no cache key was evaluated.
+            CacheExplanation::InputError {
+                message: "the contract differs from the lock; no environment was \
+                          probed and no cache was evaluated — run `sykli lock` to accept it"
+                    .to_string(),
             }
         };
         if let CacheExplanation::InputError { message } = &state {
@@ -2669,13 +2696,20 @@ fn main() -> ExitCode {
                 authored(&loaded)?;
                 placed(&loaded, &contract)?;
                 let tasks = affected(&loaded, &levels, &changed)?;
+                // Acceptance mirrors `load`: only a lock that pins a
+                // different hash refuses the contract (an absent lock pins
+                // nothing). Read the pin BEFORE explaining, so a preview of
+                // a refused contract withholds every probe (finding B1).
+                let pinned_hash = if preview { read_lock(&contract)? } else { None };
+                let accepted = !pinned_hash.as_ref().is_some_and(|pin| pin != &hash);
                 let mut explanations = if explain {
-                    Some(explain_plan(&loaded, &contract, &levels, &changed, &tasks)?)
+                    Some(explain_plan(
+                        &loaded, &contract, &levels, &changed, &tasks, accepted,
+                    )?)
                 } else {
                     None
                 };
                 let contract_preview = if preview {
-                    let pinned_hash = read_lock(&contract)?;
                     Some(ContractPreview {
                         matches_lock: pinned_hash.as_ref() == Some(&hash),
                         pinned_hash,

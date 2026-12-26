@@ -341,7 +341,12 @@ is bound by report, not by binary — two different binaries with identical
 To inspect a contract edit before accepting it, use
 `sykli plan --explain --preview --json`. Preview reads the edited JSON despite
 lock drift and labels the result with `contract_preview.pinned_hash` and
-`matches_lock`. It runs no task or emitter and writes no lock. Ordinary planning
+`matches_lock`. It runs no task or emitter and writes no lock. When
+`matches_lock` is false, a Cargo graph's toolchain probes are withheld as
+well: no declared environment is executed and no cache key is evaluated, each
+root task reports `input_error` and the command exits 2, so previewing an edit
+never runs what the edit declares; a shell graph probes nothing and explains
+as usual. Ordinary planning
 and execution still enforce the lock; malformed locks still fail. Preview does
 not suppress Cargo completeness errors. After review, use `sykli lock sykli.json`.
 

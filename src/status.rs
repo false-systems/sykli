@@ -206,6 +206,37 @@ fn status_of(
     for (path, required) in kept_paths {
         match read_kept(path.clone()) {
             Ok(receipt) => {
+                // Review fix (second adversarial review, blocking B3): a
+                // kept receipt that parses as JSON but names no subject
+                // tree is corrupt evidence, not another tree's receipt —
+                // the tree filter below would silently discard it. Treated
+                // exactly like an unreadable file: a claimed path stays
+                // with the walk, which attributes it to the claiming run;
+                // unclaimed, it names no trustworthy tree, so ratified H1
+                // fails closed clone-wide.
+                if receipt.receipt["subject"]["tree_oid"].as_str().is_none() {
+                    if !is_claimed(path) {
+                        let record = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        gaps.push(Gap {
+                            code: GapCode::UnreadableReceipt,
+                            scope: Scope::CloneUnknown,
+                            affects_current: true,
+                            run: None,
+                            record: Some(record.clone()),
+                            path: crate::evaluate::repo_relative(path, repository),
+                            message: crate::evaluate::sanitize(
+                                &format!(
+                                    "{record}: not a receipt document (it names no subject tree), so what evidence exists is unknown"
+                                ),
+                                &roots,
+                            ),
+                        });
+                    }
+                    continue;
+                }
                 read_ok.insert(sha256(&receipt.bytes));
                 kept.push(receipt);
             }
@@ -386,9 +417,29 @@ fn status_of(
     newest_first(&mut current);
     newest_first(&mut historical);
 
+    // Review fix (second adversarial review, blocking B2): only a run whose
+    // concluded receipt covers the FULL contract selection may supersede
+    // gaps. The ratified rule lets "a newer complete readable run"
+    // supersede older evidence; a partial or empty selection provides no
+    // full proof, so it never clears another run's gap — recorded here as
+    // an interpretation for the owner register, in the fail-closed
+    // direction (narrower supersession means more unknowns, never fewer),
+    // as item 13 recorded the contract scope. The walk above has judged
+    // every readable receipt of this tree: a run is complete when its
+    // recorded digest was judged `verified` or `failed` — full selection,
+    // readable, applying to this commit — and never when `partial` or
+    // unjudged.
+    let full_proof: HashSet<&str> = current
+        .iter()
+        .chain(historical.iter())
+        .filter(|entry| matches!(entry["judgement"].as_str(), Some("verified" | "failed")))
+        .filter_map(|entry| entry["digest"].as_str())
+        .collect();
+
     // WP-02 B3: the ratified supersession walk over this tree's runs. A
     // complete readable run (journal read, concluded, its receipt digest
-    // read) supersedes the gaps of every run it is STRICTLY newer than;
+    // read, full selection per full_proof above) supersedes the gaps of
+    // every run it is STRICTLY newer than;
     // a gap wins a started_at_ms tie, and the clone-unknown gaps are never
     // superseded by any run (ratified H1 store-wide clearance, 2026-12-25).
     //
@@ -409,6 +460,9 @@ fn status_of(
         concluded: bool,
         journal_readable: bool,
         receipt_ok: bool,
+        /// B2: the concluded receipt was judged full-coverage (verified or
+        /// failed), so this run may supersede older gaps.
+        complete: bool,
         digest: String,
         receipt_path: Option<String>,
         outcome: String,
@@ -430,6 +484,7 @@ fn status_of(
                 concluded: status["state"].as_str() == Some("completed"),
                 journal_readable: run_state.journal_readable,
                 receipt_ok: !digest.is_empty() && read_ok.contains(&digest),
+                complete: full_proof.contains(digest.as_str()),
                 digest,
                 receipt_path: status["receipt"]["path"].as_str().map(str::to_string),
                 outcome: status["outcome"].as_str().unwrap_or("?").to_string(),
@@ -443,7 +498,7 @@ fn status_of(
     let newest_complete = facts
         .iter()
         .filter(of_contract)
-        .filter(|fact| fact.concluded && fact.journal_readable && fact.receipt_ok)
+        .filter(|fact| fact.concluded && fact.journal_readable && fact.receipt_ok && fact.complete)
         .map(|fact| fact.started)
         .max();
     for fact in facts.iter().filter(of_contract) {
@@ -636,6 +691,27 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
     use serde_json::json;
     let roots = crate::evaluate::private_roots(repository);
     let sanitize = |text: &str| crate::evaluate::sanitize(text, &roots);
+    // Review fix (second adversarial review, L1): no identifier copied from
+    // raw evidence may carry an absolute path into the path-free v2
+    // document. sanitize strips the private roots; anything that still
+    // reads as an absolute path afterwards — a spelling of a root sanitize
+    // does not know (macOS /var versus /private/var), or a path outside
+    // every root — is reduced to its basename, the same spelling sanitize
+    // itself uses for a matched root. Sentence messages keep sanitize; the
+    // residual limitation there is recorded for the owner register.
+    let safe = |text: &str| {
+        let sanitized = sanitize(text);
+        if sanitized.starts_with('/') {
+            let trimmed = sanitized.trim_end_matches('/');
+            if trimmed.is_empty() {
+                "?".to_string()
+            } else {
+                trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
+            }
+        } else {
+            sanitized
+        }
+    };
 
     // The contract path, repo-relative or null; a relative CLI path is
     // resolved against the working directory first.
@@ -658,11 +734,14 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
             // `run` and `outcome` are copied from the raw receipt value;
             // sanitize them like every other emitted string (review fix:
             // a forged receipt must not smuggle a path into v2).
-            "run": entry["run"].as_str().map(&sanitize),
+            "run": entry["run"].as_str().map(&safe),
             "record": record,
             "digest": entry["digest"],
-            "started_at_ms": entry["started_at_ms"],
-            "outcome": entry["outcome"].as_str().map(&sanitize),
+            // Review fix (second adversarial review, L1): type-checked, not
+            // copied — a forged receipt must not smuggle a path through a
+            // number field; a non-integer projects as null.
+            "started_at_ms": entry["started_at_ms"].as_u64(),
+            "outcome": entry["outcome"].as_str().map(&safe),
             "judgement": entry["judgement"],
             "stage": entry["stage"],
             "recorded": entry["recorded"],
@@ -677,7 +756,7 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
         .map(|gap| {
             json!({
                 "code": gap.code.v2_token(),
-                "run": gap.run,
+                "run": gap.run.as_deref().map(&safe),
                 "record": gap.record,
                 "path": gap.path,
                 "scope": gap.scope.v2_token(),
@@ -688,19 +767,22 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
         .collect();
 
     // The runs of the tree, sanitized: no receipt paths, only digests and
-    // presence booleans.
+    // presence booleans. Review fix (second adversarial review, L1): every
+    // string copied from the raw status document is sanitized like the
+    // receipt-side strings — a forged journal (or a contract whose task
+    // name is a path) must not smuggle an absolute path into v2.
     let runs: Vec<serde_json::Value> = listing
         .runs
         .iter()
         .map(|run_state| {
             let status = &run_state.status;
             json!({
-                "run": status["run"],
-                "state": status["state"],
-                "outcome": status["outcome"],
+                "run": status["run"].as_str().map(&safe),
+                "state": status["state"].as_str().map(&safe),
+                "outcome": status["outcome"].as_str().map(&safe),
                 "started_at_ms": run_state.started_at_ms,
                 "receipt": {
-                    "digest": status["receipt"]["digest"],
+                    "digest": status["receipt"]["digest"].as_str().map(&safe),
                     "present": status["receipt"]["present"],
                     "kept_present": status["receipt"]["kept"]["present"],
                 },
@@ -710,13 +792,18 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
                     .flatten()
                     .map(|task| {
                         json!({
-                            "name": task["name"],
-                            "state": task["state"],
+                            "name": task["name"].as_str().map(&safe),
+                            "state": task["state"].as_str().map(&safe),
                             "attempts": task["attempts"]
                                 .as_array()
                                 .into_iter()
                                 .flatten()
-                                .map(|attempt| attempt["outcome"].as_str().unwrap_or("running"))
+                                .map(|attempt| {
+                                    attempt["outcome"]
+                                        .as_str()
+                                        .map(&safe)
+                                        .unwrap_or_else(|| "running".to_string())
+                                })
                                 .collect::<Vec<_>>(),
                         })
                     })

@@ -782,6 +782,12 @@ fn a_compiler_change_in_the_expanded_worktree_cache_path_must_rerun() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let path = format!("{}:{}", probe_bin.display(), std::env::var("PATH").unwrap());
+    // Review finding L2: the fallback directory is fixture-controlled and
+    // EMPTY, never /usr/bin:/bin — the priming run below asserts that no
+    // compiler resolves, and a machine with a distribution-installed rustc
+    // in /usr/bin would find one there and fail the vector.
+    let empty_bin = fixture.base.join("empty-bin");
+    fs::create_dir_all(&empty_bin).unwrap();
     fixture.contract(|b| {
         json!([{
             "name": "t",
@@ -789,7 +795,7 @@ fn a_compiler_change_in_the_expanded_worktree_cache_path_must_rerun() {
             "inputs": ["Cargo.toml", "file.txt"],
             "outputs": ["out.txt"],
             "env": {
-                "PATH": "${worktree_cache}/bin:/usr/bin:/bin",
+                "PATH": format!("${{worktree_cache}}/bin:{}", empty_bin.display()),
                 "BIN": "${worktree_cache}/bin",
             },
         }])
