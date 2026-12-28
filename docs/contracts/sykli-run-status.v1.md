@@ -24,7 +24,7 @@ journal and its locks, runs no git once the repository is known, and writes noth
 | `run` | string | the run id |
 | `state` | string | see below |
 | `generation` | number | the coordinator generation; each coordinator that takes a run over opens a new one |
-| `coordinator_live` | bool | whether the run's coordinator (or a process of one of its attempts) is still alive |
+| `coordinator_live` | bool | whether the run's coordinator still holds its lease — the coordinator only, not its attempts: an orphaned attempt may still be running (its own lease), and the run's `state` is then `lost` while that attempt's task says `running` |
 | `requested_at_ms` | number | when the run was requested |
 | `contract` | string | the contract path as the run recorded it |
 | `contract_digest` | string | the contract's canonical hash the run ran under |
@@ -46,11 +46,15 @@ journal and its locks, runs no git once the repository is known, and writes noth
 | `completed` | the run concluded and its receipt was written durably |
 | `interrupted` | the run was stopped by a signal |
 | `lost` | the coordinator ended without concluding the run; an orphaned attempt may still be running |
-| `unreadable` | the journal does not load — emitted only inside a commit-status `runs` listing (with an `error` field), never by `status --run` itself |
+| `unreadable` | the journal does not load. **Never emitted by `status --run` itself** — that command errors instead (see below). It appears only as a `runs[]` entry state inside an emitted *commit-status* document, and only when the gap is historical: superseded by a newer complete readable run of the same tree and contract. A current-affecting unreadable journal refuses the v1 commit-status document (exit 2) instead of emitting one. The projected `runs[]` entry carries no `error` field; the refusal message names the run and the record |
 
-`status --run` for a run this clone never kept is an error (exit 2), never an empty document; a
-run removed by the run budget answers from its tombstone (`sykli/pruned-runs/`), saying what it
-was.
+`status --run` never emits an empty or partial document for a run it cannot
+read: it exits 2 and, with `--json`, prints the JSON diagnostic
+`{"code": 2, "message": "error", "cause": "…"}` on stderr (plain text without
+`--json`). The `cause` names what happened: a run this clone never kept answers
+`unknown run <id>`; a run removed by the run budget answers from its tombstone
+(`sykli/pruned-runs/`), saying what it was (`run <id> was pruned: it was
+<state>…`); a run whose journal does not load names the record that failed.
 
 ## Task entries
 

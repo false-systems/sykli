@@ -85,12 +85,14 @@ fn shape_of(value: &serde_json::Value) -> BTreeSet<String> {
     into
 }
 
-#[test]
-fn the_commit_status_fixture_matches_its_spec() {
-    let doc = fixture("sykli-commit-status.v1.fixture.json");
+/// A `sykli-commit-status.v1` document carries its schema identifier, its
+/// field shape and its verdict tokens per `docs/contracts/` — checked on the
+/// vendored fixture and on what the emitter emits, so a changed identifier,
+/// field or token spelling fails on either side.
+fn check_commit_status(doc: &serde_json::Value) {
     assert_eq!(doc["schema"], "sykli-commit-status.v1");
     assert_keys(
-        &doc,
+        doc,
         &[
             "schema",
             "commit",
@@ -155,16 +157,17 @@ fn the_commit_status_fixture_matches_its_spec() {
     assert!(doc["trust"].as_str().is_some_and(|trust| !trust.is_empty()));
 }
 
-#[test]
-fn the_branch_status_fixture_matches_its_spec() {
-    let doc = fixture("sykli-branch-status.v1.fixture.json");
+/// A `sykli-branch-status.v1` document, per `docs/contracts/`.
+fn check_branch_status(doc: &serde_json::Value) {
     assert_eq!(doc["schema"], "sykli-branch-status.v1");
     assert_keys(
-        &doc,
+        doc,
         &["schema", "remote", "base", "branches", "warnings"],
         "top level",
     );
-    assert_keys(&doc["base"], &["branch", "commit"], "base");
+    if !doc["base"].is_null() {
+        assert_keys(&doc["base"], &["branch", "commit"], "base");
+    }
     assert!(!doc["branches"].as_array().unwrap().is_empty());
     for branch in doc["branches"].as_array().unwrap() {
         assert_keys(
@@ -201,12 +204,11 @@ fn the_branch_status_fixture_matches_its_spec() {
     assert!(doc["warnings"].is_array());
 }
 
-#[test]
-fn the_run_status_fixture_matches_its_spec() {
-    let doc = fixture("sykli-run-status.v1.fixture.json");
+/// A `sykli-run-status.v1` document, per `docs/contracts/`.
+fn check_run_status(doc: &serde_json::Value) {
     assert_eq!(doc["schema"], "sykli-run-status.v1");
     assert_keys(
-        &doc,
+        doc,
         &[
             "schema",
             "run",
@@ -229,15 +231,7 @@ fn the_run_status_fixture_matches_its_spec() {
     );
     let state = doc["state"].as_str().unwrap();
     assert!(
-        [
-            "requested",
-            "running",
-            "completed",
-            "interrupted",
-            "lost",
-            "unreadable"
-        ]
-        .contains(&state),
+        ["requested", "running", "completed", "interrupted", "lost"].contains(&state),
         "{state}"
     );
     assert_keys(
@@ -277,28 +271,29 @@ fn the_run_status_fixture_matches_its_spec() {
             );
         }
     }
-    assert_keys(
-        &doc["receipt"],
-        &["path", "digest", "present", "kept"],
-        "receipt",
-    );
-    assert_keys(
-        &doc["receipt"]["kept"],
-        &["path", "present"],
-        "receipt.kept",
-    );
+    if !doc["receipt"].is_null() {
+        assert_keys(
+            &doc["receipt"],
+            &["path", "digest", "present", "kept"],
+            "receipt",
+        );
+        assert_keys(
+            &doc["receipt"]["kept"],
+            &["path", "present"],
+            "receipt.kept",
+        );
+    }
     assert_eq!(
         doc["trust"],
         "trusted-local-coordinator-and-journal; no authenticity claim"
     );
 }
 
-#[test]
-fn the_review_fixture_matches_its_spec() {
-    let doc = fixture("sykli-review.v1.fixture.json");
+/// A `sykli-review.v1` note, per `docs/contracts/`.
+fn check_review(doc: &serde_json::Value) {
     assert_eq!(doc["schema"], "sykli-review.v1");
     assert_fields(
-        &doc,
+        doc,
         &[
             "schema",
             "tree",
@@ -338,6 +333,26 @@ fn the_review_fixture_matches_its_spec() {
             assert_keys(interpreter, &["path", "sha256"], "interpreter");
         }
     }
+}
+
+#[test]
+fn the_commit_status_fixture_matches_its_spec() {
+    check_commit_status(&fixture("sykli-commit-status.v1.fixture.json"));
+}
+
+#[test]
+fn the_branch_status_fixture_matches_its_spec() {
+    check_branch_status(&fixture("sykli-branch-status.v1.fixture.json"));
+}
+
+#[test]
+fn the_run_status_fixture_matches_its_spec() {
+    check_run_status(&fixture("sykli-run-status.v1.fixture.json"));
+}
+
+#[test]
+fn the_review_fixture_matches_its_spec() {
+    check_review(&fixture("sykli-review.v1.fixture.json"));
 }
 
 /// A scratch repository mirroring the fixture captures: a contract of two
@@ -401,6 +416,10 @@ fn fixture_repo(name: &str) -> (PathBuf, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
             .args(args)
             .arg("--json")
+            // The shadow v2 projector is opt-in per environment; the drift
+            // test compares v1 documents, so the opt-in must not leak in from
+            // a developer's shell.
+            .env_remove("SYKLI_COMMIT_STATUS_V2")
             .current_dir(&root)
             .output()
             .unwrap();
@@ -424,8 +443,9 @@ fn fixture_repo(name: &str) -> (PathBuf, String) {
 }
 
 /// The emitters still emit the fixture shape: the same documents captured
-/// into the fixtures, compared key path by key path. A field added, renamed
-/// or dropped on either side fails here.
+/// into the fixtures, checked against the spec's identifiers and tokens and
+/// compared key path by key path with the fixture. A field added, renamed or
+/// dropped, a schema identifier or token respelled, on either side, fails here.
 #[cfg(unix)]
 #[test]
 fn the_emitters_still_emit_the_fixture_shape() {
@@ -434,6 +454,7 @@ fn the_emitters_still_emit_the_fixture_shape() {
         let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
             .args(args)
             .arg("--json")
+            .env_remove("SYKLI_COMMIT_STATUS_V2")
             .current_dir(&root)
             .output()
             .unwrap();
@@ -441,12 +462,14 @@ fn the_emitters_still_emit_the_fixture_shape() {
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
     };
     let branch = sykli(&["status"]);
+    check_branch_status(&branch);
     assert_eq!(
         shape_of(&branch),
         shape_of(&fixture("sykli-branch-status.v1.fixture.json")),
         "branch status drift"
     );
     let run = sykli(&["status", "--run", &first_run]);
+    check_run_status(&run);
     assert_eq!(
         shape_of(&run),
         shape_of(&fixture("sykli-run-status.v1.fixture.json")),
@@ -474,6 +497,7 @@ fn the_emitters_still_emit_the_fixture_shape() {
     )
     .unwrap();
     let commit = sykli(&["status", "--commit", "HEAD"]);
+    check_commit_status(&commit);
     assert!(
         !commit["historical"].as_array().unwrap().is_empty(),
         "the forged receipt should land in historical"
