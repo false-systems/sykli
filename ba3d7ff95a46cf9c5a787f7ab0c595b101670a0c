@@ -1,0 +1,30 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "ba3d7ff95a46cf9c5a787f7ab0c595b101670a0c",
+  "head": "1a2dee0f67d0eeb25f54b6f7e821e3395252392f",
+  "base": "6de7edc020950e1acb2e21d7cbc7145817b373ba",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "tests/contracts.rs:660 The capability probe treats every Git failure as an unsupported version and skips the entire branch shape comparison, allowing unrelated field-type drift to pass on older Git installations."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798498227,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "a7ab391a64acdc5ce7d09dbb967498f0fadeb983"
+}
