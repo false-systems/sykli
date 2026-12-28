@@ -1,0 +1,34 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "415e7263433b49a22c358614a267cb1010e9ec4f",
+  "head": "9a9a5619c5ea26947cb08c159c71a2fc985c523a",
+  "base": "6de7edc020950e1acb2e21d7cbc7145817b373ba",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "docs/contracts/sykli-run-status.v1.md:49 The historical-only restriction overlooks unreadable runs of another contract on the same tree, which v1 lists without requiring supersession, and current-affecting unreadable runs, which v2 lists with verdict `unknown`."
+    },
+    {
+      "level": "look",
+      "text": "tests/contracts.rs:447 The drift check still accepts field-type changes and respelled tokens such as `branches[].review` or `current[].judgement`, because the helpers validate only selected values and the shape comparison ignores scalar types."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798497492,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "85dc77a354f791bbebc3e51bb8c2a091258d56da"
+}
