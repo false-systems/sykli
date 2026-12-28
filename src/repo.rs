@@ -383,12 +383,35 @@ impl Session {
     }
 
     /// Close the process and check it ended well.
-    pub(crate) fn finish(mut self) -> Result<(), String> {
+    pub(crate) fn finish(self) -> Result<(), String> {
+        self.finish_within(crate::child::GIT_WAITS)
+    }
+
+    /// `finish` with the wait given: once its input closes, a cat-file
+    /// that does not exit is killed, reaped and said at the bound, never
+    /// waited on forever (WP-11 review round 2, look).
+    fn finish_within(mut self, waits: std::time::Duration) -> Result<(), String> {
         let Some((mut child, stdin, _)) = self.process.take() else {
             return Ok(());
         };
         drop(stdin);
-        let status = child.wait().map_err(|error| error.to_string())?;
+        let started = std::time::Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(error) => return Err(format!("could not wait for git cat-file: {error}")),
+            }
+            if started.elapsed() > waits {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "git cat-file did not exit within {} s of its input closing; killed and said",
+                    waits.as_secs()
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
         if status.success() {
             Ok(())
         } else {
@@ -408,11 +431,29 @@ fn failure_of(mut child: Child, error: String) -> String {
 }
 
 fn stderr_of(child: &mut Child) -> String {
-    let mut reason = String::new();
+    let mut reason = Vec::new();
     if let Some(mut stderr) = child.stderr.take() {
-        let _ = stderr.read_to_string(&mut reason);
+        // Capped like every other stream (WP-11 review round 2, look):
+        // past the cap the read stops and the truncation is said, never
+        // taken as the whole.
+        let _ = stderr
+            .by_ref()
+            .take(crate::child::OUTPUT_CAP as u64 + 1)
+            .read_to_end(&mut reason);
     }
-    reason.trim().to_string()
+    capped_reason(reason)
+}
+
+/// Git's reason, capped: past the cap the truncation is said, never taken
+/// as the whole (WP-11 review round 2, look).
+fn capped_reason(mut reason: Vec<u8>) -> String {
+    let over = reason.len() > crate::child::OUTPUT_CAP;
+    reason.truncate(crate::child::OUTPUT_CAP);
+    let mut said = String::from_utf8_lossy(&reason).trim().to_string();
+    if over {
+        said.push_str("\n… (git's stderr past the cap; truncated and said)");
+    }
+    said
 }
 
 /// One answer per name: `<id> <type> <size>` and the contents, or
@@ -604,7 +645,7 @@ fn ref_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Repository, Session, branch_name, remote_name, strict};
+    use super::{Repository, Session, branch_name, capped_reason, remote_name, strict};
     use sha2::{Digest, Sha256};
     use std::io::BufReader;
     use std::process::{Command, Stdio};
@@ -728,6 +769,61 @@ mod tests {
         );
         assert!(session.process.is_none(), "the session was dropped");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// WP-11 review round 2 (look): `finish` waits bounded for cat-file
+    /// to exit once its input closes; one that does not is killed, reaped
+    /// and said.
+    #[test]
+    fn a_session_whose_child_does_not_exit_is_bounded_at_finish() {
+        let root = std::env::temp_dir().join(format!("sykli-finish-bound-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        let mut child = Command::new("sh")
+            .args(["-c", "exec sleep 5"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let session = Session {
+            root: root.clone(),
+            env: Vec::new(),
+            process: Some((child, Some(stdin), stdout)),
+        };
+        let started = std::time::Instant::now();
+        let error = session
+            .finish_within(std::time::Duration::from_secs(1))
+            .unwrap_err();
+        assert!(error.contains("did not exit within 1 s"), "{error}");
+        assert!(error.contains("killed and said"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the bound held, in {:?}",
+            started.elapsed()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// WP-11 review round 2 (look): git's stderr is read capped; past the
+    /// cap the truncation is said, never taken as the whole. (Tested on
+    /// the pure helper: a child cannot write past the pipe buffer while
+    /// nobody reads, so a flooding-pipe vector would deadlock.)
+    #[test]
+    fn a_flooding_stderr_is_capped_and_said() {
+        let reason = capped_reason(vec![b'x'; 2 * crate::child::OUTPUT_CAP]);
+        assert!(
+            reason.len() <= crate::child::OUTPUT_CAP + 64,
+            "capped, got {} bytes",
+            reason.len()
+        );
+        assert!(reason.contains("truncated and said"), "the cap is said");
+        // Under the cap the reason is whole and unmarked.
+        assert_eq!(
+            capped_reason(b"fatal: small reason".to_vec()),
+            "fatal: small reason"
+        );
     }
 
     #[test]

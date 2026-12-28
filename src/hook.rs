@@ -122,11 +122,32 @@ pub(crate) fn pre_commit(contract: Option<&Path>) -> ExitCode {
             }
         },
     };
-    if git(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
-        eprintln!(
-            "sykli hook {HOOK}: no commit yet, and a receipt binds to one; the first commit is not checked"
-        );
-        return ExitCode::SUCCESS;
+    // The HEAD probe distinguishes the quiet "no commit yet" (exit 1, no
+    // message) from every other failure: a timeout, an over-cap answer or
+    // a broken repository is not a first commit and must not bypass the
+    // checks (WP-11 review round 2, blocking).
+    match crate::child::output_bounded(
+        repo::git_command().args(["rev-parse", "--verify", "--quiet", "HEAD"]),
+        "git",
+    ) {
+        Ok(output) if output.status.success() => {}
+        Ok(output) if output.status.code() == Some(1) && output.stderr.is_empty() => {
+            eprintln!(
+                "sykli hook {HOOK}: no commit yet, and a receipt binds to one; the first commit is not checked"
+            );
+            return ExitCode::SUCCESS;
+        }
+        Ok(output) => {
+            eprintln!(
+                "sykli hook {HOOK}: cannot check the commit: git rev-parse HEAD: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            return ExitCode::from(CANNOT_EVALUATE);
+        }
+        Err(error) => {
+            eprintln!("sykli hook {HOOK}: cannot check the commit: {error}");
+            return ExitCode::from(CANNOT_EVALUATE);
+        }
     }
     let refuse = |reason: String| {
         eprintln!("sykli hook {HOOK}: refusing the commit: {reason}");
@@ -909,7 +930,7 @@ fn take_in(
             "+refs/notes/sykli/*:refs/notes-fetched/sykli/*",
         ],
     )?;
-    let listed = review::git(
+    let listed = review::git_identity(
         root,
         &[
             "for-each-ref",

@@ -1,6 +1,11 @@
 //! One explicit pass over trusted clones. No pushes, approvals or merges
 //! into an existing user branch. Remember only a completed judgement.
-use crate::{journal::Lease, repo, review::git, sha256};
+use crate::{
+    journal::Lease,
+    repo,
+    review::{git, git_identity},
+    sha256,
+};
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs::{self, File};
@@ -66,7 +71,7 @@ fn ref_id(root: &Path, name: &str) -> Result<String> {
     if !repo::branch_name(name) {
         return Err("invalid branch name".into());
     }
-    git(
+    git_identity(
         root,
         &[
             "rev-parse",
@@ -77,7 +82,7 @@ fn ref_id(root: &Path, name: &str) -> Result<String> {
 }
 
 fn queue(root: &Path, state: &Path, drafts: bool, jobs: &mut Vec<Job>) -> Result<()> {
-    let root = PathBuf::from(git(root, &["rev-parse", "--show-toplevel"])?)
+    let root = PathBuf::from(git_identity(root, &["rev-parse", "--show-toplevel"])?)
         .canonicalize()
         .map_err(io)?;
     let listing = output(Command::new("gh").current_dir(&root).args([
@@ -172,7 +177,7 @@ fn available(root: &Path, branches: &[&str]) -> Result<()> {
 // Construct the candidate without touching the caller's index or merging
 // anything into a checked-out branch. A conflict is a result, not a run.
 fn candidate(root: &Path, head: &str, base: &str) -> Result<std::result::Result<String, String>> {
-    if git(root, &["merge-base", head, base])? == base {
+    if git_identity(root, &["merge-base", head, base])? == base {
         return Ok(Ok(head.into()));
     }
     let merge = crate::child::output_bounded(
@@ -202,7 +207,7 @@ fn candidate(root: &Path, head: &str, base: &str) -> Result<std::result::Result<
     if !merge.status.success() {
         return Err("cannot compute merge tree".into());
     }
-    Ok(Ok(git(
+    Ok(Ok(git_identity(
         root,
         &[
             "commit-tree",
@@ -226,16 +231,16 @@ fn worktree(
 ) -> Result<()> {
     let clean = |expected: Option<&str>| -> Result<()> {
         let common = |dir| {
-            git(
+            git_identity(
                 dir,
                 &["rev-parse", "--path-format=absolute", "--git-common-dir"],
             )
         };
         if tree.is_symlink()
             || common(tree)? != common(root)?
-            || git(tree, &["rev-parse", "--show-toplevel"])? != tree.to_string_lossy()
-            || git(tree, &["symbolic-ref", "HEAD"])? != format!("refs/heads/{name}")
-            || Some(git(tree, &["rev-parse", "HEAD"])?.as_str()) != expected
+            || git_identity(tree, &["rev-parse", "--show-toplevel"])? != tree.to_string_lossy()
+            || git_identity(tree, &["symbolic-ref", "HEAD"])? != format!("refs/heads/{name}")
+            || Some(git_identity(tree, &["rev-parse", "HEAD"])?.as_str()) != expected
             || crate::review::uncommitted(tree)?
         {
             return Err(format!(
@@ -345,7 +350,7 @@ impl Job {
         let verdict = if proof.success() {
             // Notes belong to the clone, not just this worktree. A
             // different base needs an explicit decision to replace one.
-            let tree_id = git(&tree, &["rev-parse", &format!("{tip}^{{tree}}")])?;
+            let tree_id = git_identity(&tree, &["rev-parse", &format!("{tip}^{{tree}}")])?;
             if crate::review::read_record(&tree, &tree_id)?.is_some_and(|r| r.base != *base) {
                 return Err("existing review on a different base; left it intact".into());
             }
@@ -375,7 +380,8 @@ impl Job {
             None
         };
         verify_refs()?;
-        if git(&tree, &["rev-parse", "HEAD"])? != tip || crate::review::uncommitted(&tree)? {
+        if git_identity(&tree, &["rev-parse", "HEAD"])? != tip || crate::review::uncommitted(&tree)?
+        {
             return Err("checkout changed during the checks".into());
         }
         let status = output(
@@ -593,7 +599,7 @@ fn github_origin(url: &str) -> Option<(&str, &str)> {
 /// the same PR and repository. No user-controlled query or shell fragments.
 fn observe_merge(root: &Path, number: u64) -> Result<String> {
     check_environment()?;
-    let url = git(root, &["config", "--get", "remote.origin.url"])?;
+    let url = git_identity(root, &["config", "--get", "remote.origin.url"])?;
     let (owner, name) = github_origin(&url).ok_or("origin is not a supported GitHub URL")?;
     let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){number merged mergeCommit{oid} baseRefName baseRef{name target{oid}}}}}";
     let raw = output(Command::new("gh").current_dir(root).args([

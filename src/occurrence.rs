@@ -109,7 +109,7 @@ fn operation_at(repository: &std::path::Path, common: &std::path::Path) -> Optio
 
 #[cfg(unix)]
 fn common_dir(root: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    crate::review::git(
+    crate::review::git_identity(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )

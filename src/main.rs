@@ -6865,7 +6865,12 @@ fn git(args: &[&str]) -> Result<String, String> {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().into())
+    // Every production caller reads identity — object ids, ref names,
+    // paths — so the answer decodes strictly, a non-UTF-8 name a said gap
+    // (WP-11 review round 2, look).
+    Ok(crate::repo::strict(&output.stdout, "git's answer")?
+        .trim()
+        .to_string())
 }
 
 /// The fields verify checks; unknown receipt fields are deliberately ignored

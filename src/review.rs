@@ -1650,18 +1650,28 @@ pub(crate) fn uncommitted(root: &Path) -> Result<bool, String> {
         .any(|entry| !entry.is_empty() && !entry.starts_with(b"?? .sykli/")))
 }
 
-/// Whether `name` is a commit this clone has.
-pub(crate) fn commit_exists(root: &Path, name: &str) -> bool {
-    git(
-        root,
-        &[
+/// Whether `name` is a commit this clone has. The quiet "no such ref"
+/// (exit 1, no message) is `false`; anything else that fails — a wrong
+/// object type, a timeout, an over-cap answer — is said, never read as
+/// "absent" (WP-11 review round 2, look).
+pub(crate) fn commit_exists(root: &Path, name: &str) -> Result<bool, String> {
+    let output = crate::child::output_bounded(
+        git_command(root).args([
             "rev-parse",
             "--verify",
             "--quiet",
             &format!("{name}^{{commit}}"),
-        ],
-    )
-    .is_ok()
+        ]),
+        "git",
+    )?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) if output.stderr.is_empty() => Ok(false),
+        _ => Err(format!(
+            "git rev-parse --verify {name}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
 }
 
 /// The remote's default branch, by the rule the pre-push hook gates with:
@@ -1713,17 +1723,21 @@ pub(crate) fn default_branch(
             ));
         }
     };
-    let exists = target
-        .as_deref()
-        .is_some_and(|target| commit_exists(root, target));
+    let exists = match target.as_deref() {
+        Some(target) => commit_exists(root, target)?,
+        None => false,
+    };
     let (candidates, _) = hook::default_branches(Some(remote), target.as_deref(), exists);
-    let known = candidates
+    let mut known = Vec::new();
+    for branch in candidates
         .iter()
         .filter_map(|name| name.strip_prefix("refs/heads/"))
-        .filter(|branch| {
-            candidates.len() == 1 || commit_exists(root, &format!("refs/remotes/{remote}/{branch}"))
-        })
-        .collect::<Vec<_>>();
+    {
+        if candidates.len() == 1 || commit_exists(root, &format!("refs/remotes/{remote}/{branch}"))?
+        {
+            known.push(branch);
+        }
+    }
     match known[..] {
         [branch] => Ok(branch.to_string()),
         _ => Err(format!(
@@ -3883,6 +3897,31 @@ pub(crate) mod tests {
         assert!(content.contains('\u{FFFD}'), "the diff is read lossy");
         let error = git_identity(&root, &args).unwrap_err();
         assert!(error.contains("not UTF-8"), "{error}");
+    }
+
+    /// WP-11 review round 2 (look): `commit_exists` says what it could
+    /// not read — a name that is not a commit is a said gap, not a silent
+    /// "absent" that could replace a valid default branch.
+    #[test]
+    fn commit_exists_says_the_gap_instead_of_guessing_absent() {
+        let root = branch_repo("review-commit-exists");
+        assert!(commit_exists(&root, "HEAD").unwrap());
+        assert!(!commit_exists(&root, "refs/heads/nonexistent").unwrap());
+        // A tree is not a commit: git answers with a reason, and the
+        // reason is said rather than read as "absent".
+        let tree = String::from_utf8(
+            Command::new("git")
+                .args(["write-tree"])
+                .current_dir(&root)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        let error = commit_exists(&root, &tree).unwrap_err();
+        assert!(error.contains("rev-parse"), "{error}");
     }
 
     #[test]
