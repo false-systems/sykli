@@ -1,0 +1,37 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "e1579ef32df55df50e3238e691cae3f144ed67d4",
+  "head": "7b17a72f890dee571ce2f8268f50e08758b3379b",
+  "base": "9eb4e3f25921b75afc3ab182b746c679ded04ca1",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "src/child.rs:1 The claim that every Git child is bounded misses production calls including `repo::files`, `Session::ask_bounded` and `main::git`, which can still wait indefinitely."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:1610 Strict decoding also applies to the complete diff requested at line 792, so a change to an ordinary non-UTF-8 text file now prevents review even when every path and ref is valid UTF-8."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:1674 Calling `.ok()` discards the new timeout and decoding errors when resolving the remote HEAD, allowing review to silently select `main` or `master` when the actual default branch could not be determined."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798447007,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
