@@ -326,9 +326,8 @@ pub(crate) fn command(remote: &str, branch: Option<&str>, why: &str) -> std::pro
 /// rename is both its paths), from the repository's root.
 #[cfg(unix)]
 pub(crate) fn changed(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
-    let output = crate::repo::git_command()
-        .current_dir(root)
-        .args([
+    let output = crate::child::output_bounded(
+        crate::repo::git_command().current_dir(root).args([
             "diff-tree",
             "-r",
             "-z",
@@ -337,9 +336,9 @@ pub(crate) fn changed(root: &Path, from: &str, to: &str) -> Result<Vec<String>, 
             "--ignore-submodules=none",
             from,
             to,
-        ])
-        .output()
-        .map_err(|error| format!("could not start git: {error}"))?;
+        ]),
+        "git",
+    )?;
     if !output.status.success() {
         return Err(format!(
             "git diff-tree {from} {to}: {}",
@@ -386,12 +385,36 @@ pub(crate) fn changed_from(
         .iter()
         .map(|commit| format!("{commit} {base}\n"))
         .collect::<String>();
-    // Written beside the read: git answers each line as it reads it.
-    let writer = std::thread::spawn(move || stdin.write_all(lines.as_bytes()));
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("git diff-tree: {error}"))?;
-    let written = writer.join().map_err(|_| "writing to git panicked")?;
+    // Written beside the wait: git may answer before it has read everything.
+    // The writer reports through a channel and is waited within the
+    // remainder of the same bound, never joined unconditionally: a
+    // descendant holding stdin open past git's death would otherwise
+    // outlive the deadline (WP-11 review round 1, look).
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = stdin.write_all(lines.as_bytes());
+        let _ = tx.send(result);
+    });
+    let started = std::time::Instant::now();
+    let output = crate::child::wait_bounded(
+        child,
+        "git",
+        crate::child::GIT_WAITS,
+        crate::child::OUTPUT_CAP,
+    )?;
+    let remaining = crate::child::GIT_WAITS.saturating_sub(started.elapsed());
+    let written = match rx.recv_timeout(remaining) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            return Err(
+                "git diff-tree's input writer did not finish within the bound; the answer is not trusted"
+                    .to_string(),
+            );
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            return Err("writing to git panicked".to_string());
+        }
+    };
     if !output.status.success() {
         return Err(format!(
             "git diff-tree: {}",

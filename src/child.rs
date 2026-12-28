@@ -1,9 +1,14 @@
-//! Bounded child processes (WP-11, values ratified 2026-12-28): every git
-//! and /bin/ps child gets a deadline and a per-stream output cap; on
-//! timeout or over-cap the child is killed and reaped and the failure is
-//! said — truncation is a visible gap, never a shorter answer taken as
-//! the whole. The reviewer has its own deadline in `review::converse` and
-//! shares the cap through `drain` there.
+//! Bounded child processes (WP-11, values ratified 2026-12-28): every
+//! one-shot git child and /bin/ps gets a deadline and a per-stream output
+//! cap through `wait_bounded`/`output_bounded`, and the persistent
+//! `git cat-file --batch` session is bounded per ask in
+//! `repo::Session::ask_bounded_within` with the same values. On timeout or
+//! over-cap the child is killed and reaped and the failure is said —
+//! truncation is a visible gap, never a shorter answer taken as the whole.
+//! The reviewer has its own deadline in `review::converse` and shares the
+//! cap through `drain` there. Deliberately outside this bound, each its own
+//! work package: task execution, the contract emitter's `cargo run`, shell
+//! and toolchain probing, `tend`'s `gh` calls, and test helpers.
 
 use std::io::Read;
 use std::process::{Child, Command, Output, Stdio};

@@ -37,10 +37,7 @@ fn root_contract() -> Option<PathBuf> {
 
 /// Paths a git listing prints with `-z`, for messages.
 fn git_names(args: &[&str]) -> Result<Vec<String>, String> {
-    let output = repo::git_command()
-        .args(args)
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output = crate::child::output_bounded(repo::git_command().args(args), "git")?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
