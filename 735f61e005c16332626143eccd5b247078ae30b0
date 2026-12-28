@@ -1,0 +1,42 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "735f61e005c16332626143eccd5b247078ae30b0",
+  "head": "182d7b45a705f68af89a0fc0e60185d67cea9ef5",
+  "base": "9eb4e3f25921b75afc3ab182b746c679ded04ca1",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/main.rs:6864 The new timeout can bypass pre-commit checks because `hook.rs:125` treats every failed HEAD probe as a first commit and returns success, even in an established repository."
+    },
+    {
+      "level": "look",
+      "text": "src/repo.rs:391 `Session::finish` still waits indefinitely for `cat-file` to exit, and `stderr_of` reads without a deadline or size cap, so the persistent session remains incompletely bounded."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:1718 `commit_exists` still converts Git timeouts into absent refs, allowing a valid remote default branch to be silently replaced by `main` or `master`."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:1613 Restoring lossy decoding to the shared `git` helper also restores it for `tend.rs:80` and `tend.rs:229`, where repository paths are used for filesystem access and worktree ownership checks."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798448108,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "7b17a72f890dee571ce2f8268f50e08758b3379b"
+}
