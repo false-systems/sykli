@@ -1,0 +1,30 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "ddddbbc657ca459eeff158fbadb48ebc9a1824f0",
+  "head": "42487d3de98bc9f33c47dc51d17e67a7366a9409",
+  "base": "6de7edc020950e1acb2e21d7cbc7145817b373ba",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "tests/contracts.rs:660 The `||` counts a branch with only one null distance as fully null, so the distance warning still disables type checks when every branch has a null `ahead` but a malformed `behind`, or vice versa."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798498610,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "af0fc8bff46fb26c96e1c1c1e6ffabc1fabb1675"
+}
