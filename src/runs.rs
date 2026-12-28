@@ -2030,7 +2030,9 @@ pub(crate) fn runs_of_tree(tree: &str) -> Result<RunsOfTree, String> {
 /// Keep at most the run budget: remove the oldest runs whose coordinator
 /// is not alive, concluded ones first. Never `keep`, never a held run.
 fn prune(common: &Path, keep: &str) {
-    sweep_leftovers(common);
+    for say in sweep_leftovers(common) {
+        eprintln!("sykli: {say}");
+    }
     let budget = std::env::var("SYKLI_RUN_BUDGET")
         .ok()
         .and_then(|value| value.trim().parse().ok())
@@ -2123,9 +2125,18 @@ fn remove_run(common: &Path, path: &Path) {
 /// (its tombstone is written if it is missing, then it goes), or one being
 /// created that was never renamed into place. Only once no one holds it,
 /// and a minute old, so a creation or removal under way is never touched.
-fn sweep_leftovers(common: &Path) {
+/// What a remover that died left behind: a run moved aside to be pruned
+/// (its tombstone is written if it is missing, then it goes), or one being
+/// created that was never renamed into place. Only once no one holds it,
+/// and a minute old, so a creation or removal under way is never touched.
+/// Returns the say for each removal — path and age — so the caller can
+/// print it and an operator can see and count what the sweeper removed
+/// (WP-11 slice 3, owner's word 2026-12-28: a leftover never disappears
+/// silently).
+fn sweep_leftovers(common: &Path) -> Vec<String> {
+    let mut says = Vec::new();
     let Ok(entries) = fs::read_dir(runs_directory(common)) else {
-        return;
+        return says;
     };
     for path in entries.flatten().map(|entry| entry.path()) {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -2137,19 +2148,31 @@ fn sweep_leftovers(common: &Path) {
         if pruning.is_none() && !name.starts_with(".creating-") {
             continue;
         }
-        let old = fs::metadata(&path)
+        let age = fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .ok()
-            .and_then(|at| at.elapsed().ok())
-            .is_some_and(|age| age > Duration::from_secs(60));
+            .and_then(|at| at.elapsed().ok());
+        let old = age.is_some_and(|age| age > Duration::from_secs(60));
         if !old || Lease::observe(&path.join("lease")).unwrap_or(true) {
             continue;
         }
         if let Some(run) = pruning {
             let _ = note_pruned(common, &path, run);
         }
-        let _ = fs::remove_dir_all(&path);
+        let say = age.map(|age| age.as_secs()).unwrap_or(0);
+        match fs::remove_dir_all(&path) {
+            Ok(()) => says.push(format!(
+                "removed stale {} ({} s old, unheld)",
+                path.display(),
+                say
+            )),
+            Err(error) => says.push(format!(
+                "could not remove stale {}: {error}",
+                path.display()
+            )),
+        }
     }
+    says
 }
 
 /// Write the tombstone of the run in `path`, about to be pruned.
@@ -2556,5 +2579,48 @@ mod tests {
         assert!(b.dispatch("t", &id('c')).is_ok());
         drop((a, b));
         fs::remove_dir_all(common).unwrap();
+    }
+
+    /// WP-11 slice 3 (owner's word 2026-12-28): the sweeper removes a stale
+    /// unheld leftover and SAYS so — path and age — while a fresh or held
+    /// one is left alone. The say removed, this test goes red with no say.
+    #[test]
+    fn a_stale_leftover_is_removed_and_said_a_fresh_one_is_kept() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let common = std::env::temp_dir().join(format!("sykli-sweep-{nonce}"));
+        let runs = runs_directory(&common);
+        fs::create_dir_all(&runs).unwrap();
+        let stale = runs.join(format!(".creating-{}-1", "a".repeat(64)));
+        let fresh = runs.join(format!(".creating-{}-2", "b".repeat(64)));
+        fs::create_dir_all(&stale).unwrap();
+        fs::create_dir_all(&fresh).unwrap();
+        // Backdate the stale one past the minute guard (touch -t works on
+        // macOS and Linux alike).
+        let touched = std::process::Command::new("touch")
+            .args(["-t", "202001010000.00"])
+            .arg(&stale)
+            .status()
+            .unwrap();
+        assert!(touched.success());
+
+        let says = sweep_leftovers(&common);
+
+        assert!(!stale.exists(), "the stale leftover is removed");
+        assert!(fresh.exists(), "the fresh leftover is kept");
+        assert_eq!(says.len(), 1, "exactly one removal is said: {says:?}");
+        assert!(
+            says[0].contains("removed stale") && says[0].contains("unheld"),
+            "the say names the removal: {}",
+            says[0]
+        );
+        assert!(
+            says[0].contains(&stale.display().to_string()),
+            "the say names the path: {}",
+            says[0]
+        );
+        fs::remove_dir_all(&common).unwrap();
     }
 }
