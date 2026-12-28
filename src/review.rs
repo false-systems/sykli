@@ -549,7 +549,7 @@ fn earlier_review(
     forbidden: &Forbidden,
 ) -> Result<Option<(String, Record)>, String> {
     let limit = format!("--max-count={EARLIER_LIMIT}");
-    let commits = git(
+    let commits = git_identity(
         root,
         &["log", "--format=%H %T", &limit, &format!("{base}..{head}")],
     )?;
@@ -744,9 +744,9 @@ pub(crate) fn review(
             "uncommitted or untracked files here: a review is of a commit, so commit first".into(),
         );
     }
-    let head = git(root, &["rev-parse", "HEAD"])?;
-    let tree = git(root, &["rev-parse", "HEAD^{tree}"])?;
-    let base = git(root, &["merge-base", base_ref, "HEAD"])
+    let head = git_identity(root, &["rev-parse", "HEAD"])?;
+    let tree = git_identity(root, &["rev-parse", "HEAD^{tree}"])?;
+    let base = git_identity(root, &["merge-base", base_ref, "HEAD"])
         .map_err(|error| format!("no common ancestor with {base_ref} ({error}): fetch it first"))?;
     if base == head {
         return Ok(None);
@@ -767,7 +767,7 @@ pub(crate) fn review(
         }
     }
     let range = format!("{base}..{head}");
-    let trailers = git(
+    let trailers = git_identity(
         root,
         &[
             "log",
@@ -887,7 +887,7 @@ pub(crate) fn review(
         }
     }
     let verdict = parse_verdict(&reply, &tokens.verdict)?;
-    if git(root, &["rev-parse", "HEAD^{tree}"])? != tree || uncommitted(root)? {
+    if git_identity(root, &["rev-parse", "HEAD^{tree}"])? != tree || uncommitted(root)? {
         return Err(format!(
             "the worktree changed while {agent} reviewed it: nothing was recorded"
         ));
@@ -926,8 +926,8 @@ pub(crate) fn overrule(
     why: &str,
     forbidden: &Forbidden,
 ) -> Result<Record, String> {
-    let tree = git(root, &["rev-parse", "HEAD^{tree}"])?;
-    let base = git(root, &["merge-base", base_ref, "HEAD"])?;
+    let tree = git_identity(root, &["rev-parse", "HEAD^{tree}"])?;
+    let base = git_identity(root, &["merge-base", base_ref, "HEAD"])?;
     let Some(mut record) = read_record(root, &tree)?.filter(|kept| kept.base == base) else {
         return Err("no review is kept for this commit: run `sykli review` first".into());
     };
@@ -1240,11 +1240,12 @@ fn from_proc(pid: u32, stat: &str, cmdline: std::io::Result<Vec<u8>>) -> Result<
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn processes_above(start: u32) -> Result<Vec<Process>, String> {
     let ps = |columns: &str| -> Result<String, String> {
-        let output = Command::new("/bin/ps")
-            .args(["-A", "-o", columns])
-            .env("LC_ALL", "C")
-            .output()
-            .map_err(|error| format!("/bin/ps: {error}"))?;
+        let output = crate::child::output_bounded(
+            Command::new("/bin/ps")
+                .args(["-A", "-o", columns])
+                .env("LC_ALL", "C"),
+            "/bin/ps",
+        )?;
         if !output.status.success() {
             return Err(format!(
                 "/bin/ps: {}",
@@ -1472,22 +1473,22 @@ fn write_record(root: &Path, record: &Record) -> Result<(), String> {
 /// a private copy without -f (a note may have appeared while we waited),
 /// then publish only if nobody changed the notes ref during that edit.
 fn add_review(root: &Path, tree: &str, bytes: &[u8]) -> Result<(), String> {
-    let old = git(root, &["for-each-ref", "--format=%(objectname)", NOTES])?;
+    let old = git_identity(root, &["for-each-ref", "--format=%(objectname)", NOTES])?;
     let key = crate::random_key().map_err(|e| e.to_string())?;
     let scratch = format!("refs/notes/sykli-tend/{}", crate::sha256(&key));
     let blob = git_with_input(root, &["hash-object", "-w", "--stdin"], bytes)?;
     if !old.is_empty() {
-        git(root, &["update-ref", &scratch, &old, ""])?;
+        git_identity(root, &["update-ref", &scratch, &old, ""])?;
     }
     let publish = (|| {
         git(
             root,
             &["notes", "--ref", &scratch, "add", "-C", &blob, tree],
         )?;
-        let new = git(root, &["rev-parse", "--verify", &scratch])?;
-        git(root, &["update-ref", "--no-deref", NOTES, &new, &old])
+        let new = git_identity(root, &["rev-parse", "--verify", &scratch])?;
+        git_identity(root, &["update-ref", "--no-deref", NOTES, &new, &old])
     })();
-    let cleanup = git(root, &["update-ref", "-d", &scratch]);
+    let cleanup = git_identity(root, &["update-ref", "-d", &scratch]);
     publish?;
     cleanup.map(|_| ())
 }
@@ -1495,10 +1496,10 @@ fn add_review(root: &Path, tree: &str, bytes: &[u8]) -> Result<(), String> {
 /// The note `notes` holds on `object`, byte for byte, or None when there is
 /// none. Any other failure is an error: unknown is not "no note".
 pub(crate) fn read_note(root: &Path, notes: &str, object: &str) -> Result<Option<Vec<u8>>, String> {
-    let output = git_command(root)
-        .args(["notes", "--ref", notes, "show", object])
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output = crate::child::output_bounded(
+        git_command(root).args(["notes", "--ref", notes, "show", object]),
+        "git",
+    )?;
     if output.status.success() {
         return Ok(Some(output.stdout));
     }
@@ -1538,11 +1539,35 @@ fn git_with_input(root: &Path, args: &[&str], input: &[u8]) -> Result<String, St
     // Written beside the wait: git may answer before it has read everything.
     let mut stdin = child.stdin.take().ok_or("git's stdin is piped")?;
     let bytes = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&bytes));
-    let output = child
-        .wait_with_output()
-        .map_err(|error| error.to_string())?;
-    let written = writer.join().map_err(|_| "writing to git panicked")?;
+    // The writer reports through a channel and is waited within the
+    // remainder of the same bound, never joined unconditionally: a
+    // descendant holding stdin open past git's death would otherwise
+    // outlive the deadline (WP-11, values ratified 2026-12-28).
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = stdin.write_all(&bytes);
+        let _ = tx.send(result);
+    });
+    let started = std::time::Instant::now();
+    let output = crate::child::wait_bounded(
+        child,
+        "git",
+        crate::child::GIT_WAITS,
+        crate::child::OUTPUT_CAP,
+    )?;
+    let remaining = crate::child::GIT_WAITS.saturating_sub(started.elapsed());
+    let written = match rx.recv_timeout(remaining) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            return Err(
+                "git's input writer did not finish within the bound; the answer is not trusted"
+                    .to_string(),
+            );
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            return Err("writing to git panicked".to_string());
+        }
+    };
     if !output.status.success() {
         return Err(format!(
             "git {}: {}",
@@ -1551,7 +1576,12 @@ fn git_with_input(root: &Path, args: &[&str], input: &[u8]) -> Result<String, St
         ));
     }
     written.map_err(|error| format!("git {}: {error}", args.join(" ")))?;
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    // git's answer is identity — refs, object ids and paths callers pass
+    // back to git or compare — so it decodes strictly and a name that is
+    // not UTF-8 is a said gap, never a lossy string (WP-11 slice 2).
+    Ok(crate::repo::strict(&output.stdout, "git's answer")?
+        .trim()
+        .to_string())
 }
 
 pub(crate) fn now() -> u64 {
@@ -1569,10 +1599,7 @@ fn git_command(root: &Path) -> Command {
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = git_command(root)
-        .args(args)
-        .output()
-        .map_err(|error| format!("could not start git: {error}"))?;
+    let output = crate::child::output_bounded(git_command(root).args(args), "git")?;
     if !output.status.success() {
         return Err(format!(
             "git {}: {}",
@@ -1580,17 +1607,37 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
+    // Content — diffs, commit messages — stays lossy: an ordinary
+    // non-UTF-8 text file in the change must not prevent its review
+    // (review round 1, look). Identity answers go through git_identity.
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// `git`, for answers that are identity — refs, object ids, paths passed
+/// back to git or compared — decoded strictly: a name that is not UTF-8 is
+/// a said gap, never a lossy string (WP-11 slice 2, review round 1).
+pub(crate) fn git_identity(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = crate::child::output_bounded(git_command(root).args(args), "git")?;
+    if !output.status.success() {
+        return Err(format!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(crate::repo::strict(&output.stdout, "git's answer")?
+        .trim()
+        .to_string())
 }
 
 /// Whether anything at `root` is uncommitted or untracked, sykli's own
 /// `.sykli/` aside (a run writes its receipts there, and receipt trees leave
 /// it out too).
 pub(crate) fn uncommitted(root: &Path) -> Result<bool, String> {
-    let output = git_command(root)
-        .args(["status", "--porcelain", "-z", "--untracked-files=normal"])
-        .output()
-        .map_err(|error| format!("could not start git: {error}"))?;
+    let output = crate::child::output_bounded(
+        git_command(root).args(["status", "--porcelain", "-z", "--untracked-files=normal"]),
+        "git",
+    )?;
     if !output.status.success() {
         return Err(format!(
             "git status: {}",
@@ -1603,18 +1650,28 @@ pub(crate) fn uncommitted(root: &Path) -> Result<bool, String> {
         .any(|entry| !entry.is_empty() && !entry.starts_with(b"?? .sykli/")))
 }
 
-/// Whether `name` is a commit this clone has.
-pub(crate) fn commit_exists(root: &Path, name: &str) -> bool {
-    git(
-        root,
-        &[
+/// Whether `name` is a commit this clone has. The quiet "no such ref"
+/// (exit 1, no message) is `false`; anything else that fails — a wrong
+/// object type, a timeout, an over-cap answer — is said, never read as
+/// "absent" (WP-11 review round 2, look).
+pub(crate) fn commit_exists(root: &Path, name: &str) -> Result<bool, String> {
+    let output = crate::child::output_bounded(
+        git_command(root).args([
             "rev-parse",
             "--verify",
             "--quiet",
             &format!("{name}^{{commit}}"),
-        ],
-    )
-    .is_ok()
+        ]),
+        "git",
+    )?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) if output.stderr.is_empty() => Ok(false),
+        _ => Err(format!(
+            "git rev-parse --verify {name}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
 }
 
 /// The remote's default branch, by the rule the pre-push hook gates with:
@@ -1642,18 +1699,45 @@ pub(crate) fn default_branch(
         return Ok(branch.to_string());
     }
     let head = format!("refs/remotes/{remote}/HEAD");
-    let target = git(root, &["symbolic-ref", "--quiet", &head]).ok();
-    let exists = target
-        .as_deref()
-        .is_some_and(|target| commit_exists(root, target));
+    // The symbolic-ref answer is identity (a ref name passed back to git),
+    // so it is read strict, and a failed read is said rather than swallowed
+    // into the main/master fallback (WP-11 review round 1, look). Exit 1
+    // with an empty stderr is the normal --quiet "not a symbolic ref".
+    let target = {
+        let output = crate::child::output_bounded(
+            git_command(root).args(["symbolic-ref", "--quiet", &head]),
+            "git",
+        )?;
+        if output.status.success() {
+            Some(
+                repo::strict(&output.stdout, "git symbolic-ref")?
+                    .trim()
+                    .to_string(),
+            )
+        } else if output.status.code() == Some(1) && output.stderr.is_empty() {
+            None
+        } else {
+            return Err(format!(
+                "git symbolic-ref {head}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    };
+    let exists = match target.as_deref() {
+        Some(target) => commit_exists(root, target)?,
+        None => false,
+    };
     let (candidates, _) = hook::default_branches(Some(remote), target.as_deref(), exists);
-    let known = candidates
+    let mut known = Vec::new();
+    for branch in candidates
         .iter()
         .filter_map(|name| name.strip_prefix("refs/heads/"))
-        .filter(|branch| {
-            candidates.len() == 1 || commit_exists(root, &format!("refs/remotes/{remote}/{branch}"))
-        })
-        .collect::<Vec<_>>();
+    {
+        if candidates.len() == 1 || commit_exists(root, &format!("refs/remotes/{remote}/{branch}"))?
+        {
+            known.push(branch);
+        }
+    }
     match known[..] {
         [branch] => Ok(branch.to_string()),
         _ => Err(format!(
@@ -1757,8 +1841,13 @@ fn interpreter_of(script: &Path, search: &std::ffi::OsStr) -> Result<Option<Path
     let Some(line) = head[..read].strip_prefix(b"#!") else {
         return Ok(None);
     };
-    let line = String::from_utf8_lossy(line.split(|byte| *byte == b'\n').next().unwrap_or(&[]))
-        .into_owned();
+    // The interpreter path is identity — it is resolved and executed — so
+    // the line decodes strictly and a name that is not UTF-8 is a said
+    // gap, never a lossy path (WP-11 slice 2).
+    let line = crate::repo::strict(
+        line.split(|byte| *byte == b'\n').next().unwrap_or(&[]),
+        "a script's `#!` line",
+    )?;
     let mut words = line.split_whitespace();
     let named = words
         .next()
@@ -1893,17 +1982,24 @@ fn converse(
     let mut stdin = child.stdin.take().ok_or("the reviewer's stdin is piped")?;
     let text = prompt.to_string();
     let writer = beside(move || stdin.write_all(text.as_bytes()));
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reader = drain(
         child
             .stdout
             .take()
             .ok_or("the reviewer's stdout is piped")?,
+        crate::child::OUTPUT_CAP,
+        over.clone(),
+        who.to_string(),
     );
     let said = drain(
         child
             .stderr
             .take()
             .ok_or("the reviewer's stderr is piped")?,
+        crate::child::OUTPUT_CAP,
+        over.clone(),
+        who.to_string(),
     );
     let started = Instant::now();
     let status = loop {
@@ -1911,6 +2007,14 @@ fn converse(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => return Err(format!("could not wait for {who}: {error}")),
+        }
+        if over.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "{who} wrote more than {} bytes on a stream; stopped and said",
+                crate::child::OUTPUT_CAP
+            ));
         }
         if started.elapsed() > limit {
             // Killed, its pipes are closed: the writer ends by itself. A
@@ -1954,11 +2058,29 @@ fn beside<T: Send + 'static>(
     result
 }
 
-fn drain(mut from: impl Read + Send + 'static) -> Arriving<String> {
+fn drain(
+    mut from: impl Read + Send + 'static,
+    cap: usize,
+    over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    who: String,
+) -> Arriving<String> {
     beside(move || {
         let mut bytes = Vec::new();
-        from.read_to_end(&mut bytes)
-            .map(|_| String::from_utf8_lossy(&bytes).into_owned())
+        // Read at most cap + 1 bytes: past the cap the flag lets the wait
+        // loop kill the child promptly instead of deadlocking against a
+        // full pipe, and the result is the over-cap say (WP-11, values
+        // ratified 2026-12-28: truncation is a visible gap).
+        let read = from.by_ref().take(cap as u64 + 1).read_to_end(&mut bytes);
+        match read {
+            Ok(_) if bytes.len() > cap => {
+                over.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err(std::io::Error::other(format!(
+                    "{who} wrote more than {cap} bytes on a stream; stopped and said"
+                )))
+            }
+            Ok(_) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => Err(error),
+        }
     })
 }
 
@@ -3738,6 +3860,70 @@ pub(crate) mod tests {
         assert!(default_branch(&root, "elsewhere", None).is_err());
     }
 
+    /// WP-11 review round 1 (look): a `symbolic-ref` that fails other
+    /// than the quiet "not a symbolic ref" is said, never swallowed into
+    /// the main/master fallback.
+    #[test]
+    fn a_broken_remote_head_is_said_not_guessed() {
+        let root = branch_repo("review-broken-remote-head");
+        // A refs/remotes/origin/HEAD that git cannot read as a ref: the
+        // failure must surface, not become a silent "main".
+        let head = root.join(".git/refs/remotes/origin/HEAD");
+        fs::create_dir_all(head.parent().unwrap()).unwrap();
+        fs::write(&head, b"not-a-ref\n").unwrap();
+        let error = default_branch(&root, "origin", None).unwrap_err();
+        assert!(error.contains("symbolic-ref"), "{error}");
+    }
+
+    /// WP-11 review round 1 (look): content stays lossy and identity
+    /// strict. A change to an ordinary non-UTF-8 file must not prevent its
+    /// review — the diff is read lossy — while the same bytes through the
+    /// identity reading are a said gap, never a guessed string.
+    #[test]
+    fn content_is_lossy_and_identity_is_strict() {
+        let root = branch_repo("review-content-identity");
+        fs::write(root.join("raw.bin"), b"one\nraw \xff\xfe bytes\n").unwrap();
+        run_git(&root, &["add", "-A"]);
+        run_git(&root, &["commit", "-q", "-m", "raw bytes"]);
+        let args = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            BASE,
+            "HEAD",
+        ];
+        let content = git(&root, &args).unwrap();
+        assert!(content.contains('\u{FFFD}'), "the diff is read lossy");
+        let error = git_identity(&root, &args).unwrap_err();
+        assert!(error.contains("not UTF-8"), "{error}");
+    }
+
+    /// WP-11 review round 2 (look): `commit_exists` says what it could
+    /// not read — a name that is not a commit is a said gap, not a silent
+    /// "absent" that could replace a valid default branch.
+    #[test]
+    fn commit_exists_says_the_gap_instead_of_guessing_absent() {
+        let root = branch_repo("review-commit-exists");
+        assert!(commit_exists(&root, "HEAD").unwrap());
+        assert!(!commit_exists(&root, "refs/heads/nonexistent").unwrap());
+        // A tree is not a commit: git answers with a reason, and the
+        // reason is said rather than read as "absent".
+        let tree = String::from_utf8(
+            Command::new("git")
+                .args(["write-tree"])
+                .current_dir(&root)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        let error = commit_exists(&root, &tree).unwrap_err();
+        assert!(error.contains("rev-parse"), "{error}");
+    }
+
     #[test]
     fn the_codex_reviewer_is_sandboxed_and_loads_no_user_configuration() {
         let command = reviewer_command("codex".to_string(), Path::new("/tmp/last.txt"));
@@ -3834,6 +4020,43 @@ pub(crate) mod tests {
         let prompt = "x".repeat(2_000_000);
         let printed = converse(echo, "sh", &prompt, Duration::from_secs(10)).unwrap();
         assert_eq!(printed.trim(), "2000000");
+    }
+
+    /// WP-11 (values ratified 2026-12-28): a reviewer that floods its
+    /// output past the 1 MiB cap is killed, reaped and said — truncation
+    /// is a visible gap, never a shorter review taken as the whole. The
+    /// cap removed, this test goes red by hearing the flood whole.
+    #[test]
+    fn a_reviewer_that_floods_its_output_is_stopped_at_the_cap_and_said() {
+        let mut flooding = Command::new("sh");
+        flooding.args(["-c", "cat >/dev/null; yes x | head -c 2000000"]);
+        let started = Instant::now();
+        let error = converse(flooding, "sh", "prompt", Duration::from_secs(30)).unwrap_err();
+        assert!(error.contains("wrote more than"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// WP-11 slice 2: a script whose `#!` line is not UTF-8 names an
+    /// interpreter that cannot be represented, so it is a said gap —
+    /// never a lossy U+FFFD path resolved and executed. The strict decode
+    /// replaced by a lossy one, this test goes red with a different error.
+    #[test]
+    fn a_script_whose_shebang_is_not_utf8_is_a_said_gap() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("sykli-shebang-{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("tool.sh");
+        let mut bytes = b"#!/usr/bin/".to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe]);
+        bytes.extend_from_slice(b"\necho hi\n");
+        std::fs::write(&script, bytes).unwrap();
+        let error = interpreter_of(&script, std::ffi::OsStr::new("/usr/bin")).unwrap_err();
+        assert!(error.contains("not UTF-8"), "{error}");
+        assert!(error.contains("said as a gap"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

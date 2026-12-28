@@ -272,6 +272,56 @@ fn pre_commit_runs_the_graph_on_exactly_what_is_staged() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// WP-11 review round 2 (blocking): a HEAD probe that fails other than
+/// the quiet "no commit yet" — here a git that hangs on the probe, caught
+/// by the bound — must not read as a first commit and wave the commit
+/// through; it cannot be evaluated, and says so.
+#[cfg(unix)]
+#[test]
+fn pre_commit_does_not_read_a_failed_head_probe_as_a_first_commit() {
+    let root = repo("headprobe", PASSING);
+    // A `git` that hangs only on the HEAD probe and is the real git
+    // otherwise, so repository discovery still works and the probe is
+    // what fails.
+    let real = String::from_utf8(
+        Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(
+        bin.join("git"),
+        format!(
+            "#!/bin/sh\ncase \" $* \" in\n  *\" rev-parse --verify --quiet HEAD \"*) exec sleep 60 ;;\n  *) exec {real} \"$@\" ;;\nesac\n"
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+        .args(["hook", "pre-commit"])
+        .current_dir(&root)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("cannot check the commit"),
+        "{}",
+        text(&out.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn pre_commit_passes_where_there_is_no_contract() {
     let root = repo("nocontract", PASSING);

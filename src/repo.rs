@@ -120,20 +120,34 @@ pub(crate) fn repository() -> Result<&'static Repository, String> {
         .map_err(Clone::clone)
 }
 
+/// Strict UTF-8 decode for identity-bearing output (WP-11 slice 2; D-08
+/// principle ratified 2026-12-26, WI-6b policy): a value that is not UTF-8
+/// cannot be represented in this architecture's `String` identities, so it
+/// is a said gap naming what could not be named — never a lossy U+FFFD
+/// string passed back to git as an argument, used as a map key, compared
+/// for equality, or turned into a path. Display-only text stays lossy.
+pub(crate) fn strict(bytes: &[u8], what: &str) -> Result<String, String> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| {
+        format!("{what} is not UTF-8, so it cannot be named; said as a gap, never guessed")
+    })
+}
+
 fn discover() -> Result<Repository, String> {
-    let output = Command::new("git")
-        .args([
+    let output = crate::child::output_bounded(
+        Command::new("git").args([
             "rev-parse",
             "--path-format=absolute",
             "--show-toplevel",
             "--git-common-dir",
-        ])
-        .output()
-        .map_err(|error| error.to_string())?;
+        ]),
+        "git",
+    )?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    // The root and common dir are identity: they become the repository's
+    // paths, passed back to git and used as map keys (WP-11 slice 2).
+    let text = strict(&output.stdout, "git rev-parse's answer")?;
     let mut lines = text.lines();
     match (lines.next(), lines.next()) {
         (Some(root), Some(common_dir)) => Ok(Repository::at(
@@ -259,6 +273,24 @@ impl Session {
         names: &[String],
         keep: usize,
     ) -> Result<Vec<Option<Object>>, String> {
+        self.ask_bounded_within(names, keep, crate::child::GIT_WAITS)
+    }
+
+    /// `ask_bounded` with the wait given. Each ask is bounded like every
+    /// other git child, so a cat-file that stops answering is killed,
+    /// reaped and said instead of waited on forever (WP-11 review round 1,
+    /// look). The session is taken apart for the ask — the answers read on
+    /// a thread of their own, the input written on another, both reporting
+    /// through channels and waited within the same bound, never joined
+    /// unconditionally — and put back together only when both ended well;
+    /// on any failure the child is killed and the session dropped, and the
+    /// next ask starts a fresh one.
+    fn ask_bounded_within(
+        &mut self,
+        names: &[String],
+        keep: usize,
+        waits: std::time::Duration,
+    ) -> Result<Vec<Option<Object>>, String> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
@@ -282,72 +314,161 @@ impl Session {
             let stdout = BufReader::new(child.stdout.take().ok_or("git cat-file has no stdout")?);
             self.process = Some((child, Some(stdin), stdout));
         }
-        let Some((_, stdin, stdout)) = self.process.as_mut() else {
+        let Some((mut child, stdin, stdout)) = self.process.take() else {
             return Err("git cat-file is not running".into());
         };
-        let mut writer = stdin.take().ok_or("git cat-file's input is closed")?;
+        let Some(mut writer) = stdin else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("git cat-file's input is closed".into());
+        };
         let mut input = names.join("\n");
         input.push('\n');
         // Written from another thread, so a long answer can never block it;
         // cat-file answers each name as it reads it.
-        let writing = std::thread::spawn(move || {
-            writer.write_all(input.as_bytes())?;
-            writer.flush()?;
-            Ok::<_, std::io::Error>(writer)
+        let (written_tx, written_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = writer
+                .write_all(input.as_bytes())
+                .and_then(|_| writer.flush())
+                .map(|_| writer);
+            let _ = written_tx.send(result);
         });
-        let answers = read_answers(stdout, names, keep);
-        let written = writing
-            .join()
-            .map_err(|_| "writing to git cat-file panicked".to_string())?;
+        let (answers_tx, answers_rx) = std::sync::mpsc::channel();
+        let asked = names.to_vec();
+        std::thread::spawn(move || {
+            let mut stdout = stdout;
+            let result = read_answers(&mut stdout, &asked, keep);
+            let _ = answers_tx.send((result, stdout));
+        });
+        let started = std::time::Instant::now();
+        let deadline = started + waits;
+        let (answers, stdout) = match answers_rx.recv_timeout(waits) {
+            Ok(pair) => pair,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "git cat-file did not answer within {} s; killed and said",
+                    waits.as_secs()
+                ));
+            }
+        };
+        // The writer is waited within the remainder of the same bound.
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let written = match written_rx.recv_timeout(remaining) {
+            Ok(result) => result,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "git cat-file's input writer did not finish within {} s; killed and said",
+                    waits.as_secs()
+                ));
+            }
+        };
         match (answers, written) {
             (Ok(answers), Ok(writer)) => {
-                if let Some((_, stdin, _)) = self.process.as_mut() {
-                    *stdin = Some(writer);
-                }
+                self.process = Some((child, Some(writer), stdout));
                 Ok(answers)
             }
-            (Ok(_), Err(error)) => Err(self.failure(error.to_string())),
+            (Ok(_), Err(error)) => Err(failure_of(child, error.to_string())),
             // Close the input first: cat-file waits on it, so waiting for
             // cat-file with it open would never end.
             (Err(error), written) => {
                 drop(written);
-                Err(self.failure(error))
+                Err(failure_of(child, error))
             }
         }
     }
 
     /// Close the process and check it ended well.
-    pub(crate) fn finish(mut self) -> Result<(), String> {
+    pub(crate) fn finish(self) -> Result<(), String> {
+        self.finish_within(crate::child::GIT_WAITS)
+    }
+
+    /// `finish` with the wait given: once its input closes, a cat-file
+    /// that does not exit is killed, reaped and said at the bound, never
+    /// waited on forever (WP-11 review round 2, look).
+    fn finish_within(mut self, waits: std::time::Duration) -> Result<(), String> {
         let Some((mut child, stdin, _)) = self.process.take() else {
             return Ok(());
         };
         drop(stdin);
-        let status = child.wait().map_err(|error| error.to_string())?;
+        let started = std::time::Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(error) => return Err(format!("could not wait for git cat-file: {error}")),
+            }
+            if started.elapsed() > waits {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "git cat-file did not exit within {} s of its input closing; killed and said",
+                    waits.as_secs()
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
         if status.success() {
             Ok(())
         } else {
-            Err(stderr_of(&mut child))
+            Err(stderr_of(&mut child, started + waits))
         }
-    }
-
-    /// Git's own reason when it stopped answering, else `error`.
-    fn failure(&mut self, error: String) -> String {
-        let Some((mut child, stdin, _)) = self.process.take() else {
-            return error;
-        };
-        drop(stdin);
-        let _ = child.wait();
-        let reason = stderr_of(&mut child);
-        if reason.is_empty() { error } else { reason }
     }
 }
 
-fn stderr_of(child: &mut Child) -> String {
-    let mut reason = String::new();
-    if let Some(mut stderr) = child.stderr.take() {
-        let _ = stderr.read_to_string(&mut reason);
+/// Git's own reason when it stopped answering, else `error`. The child is
+/// killed and reaped first, so this wait is bounded too (WP-11 review
+/// round 1); what git already wrote on stderr survives the kill.
+fn failure_of(mut child: Child, error: String) -> String {
+    let _ = child.kill();
+    let _ = child.wait();
+    let reason = stderr_of(
+        &mut child,
+        std::time::Instant::now() + crate::child::GIT_WAITS,
+    );
+    if reason.is_empty() { error } else { reason }
+}
+
+fn stderr_of(child: &mut Child, deadline: std::time::Instant) -> String {
+    let Some(stderr) = child.stderr.take() else {
+        return String::new();
+    };
+    // Read on a thread of its own within the deadline, capped like every
+    // other stream: a descendant holding the pipe open after the child
+    // ended must not hang the read, and past the cap or the deadline the
+    // truncation is said, never taken as the whole (WP-11 review round 3,
+    // look).
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut reason = Vec::new();
+        let _ = stderr
+            .by_ref()
+            .take(crate::child::OUTPUT_CAP as u64 + 1)
+            .read_to_end(&mut reason);
+        let _ = tx.send(reason);
+    });
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(reason) => capped_reason(reason),
+        Err(_) => "git's stderr did not finish within the bound; said as a gap".to_string(),
     }
-    reason.trim().to_string()
+}
+
+/// Git's reason, capped: past the cap the truncation is said, never taken
+/// as the whole (WP-11 review round 2, look).
+fn capped_reason(mut reason: Vec<u8>) -> String {
+    let over = reason.len() > crate::child::OUTPUT_CAP;
+    reason.truncate(crate::child::OUTPUT_CAP);
+    let mut said = String::from_utf8_lossy(&reason).trim().to_string();
+    if over {
+        said.push_str("\n… (git's stderr past the cap; truncated and said)");
+    }
+    said
 }
 
 /// One answer per name: `<id> <type> <size>` and the contents, or
@@ -369,7 +490,10 @@ fn read_answers(
             return Err("git cat-file ended early".into());
         }
         line.pop();
-        let header = String::from_utf8_lossy(&line).into_owned();
+        // The header echoes the name asked for and carries the type and
+        // size the answer is parsed by: identity, decoded strictly
+        // (WP-11 slice 2).
+        let header = strict(&line, "a git cat-file header")?;
         if header == format!("{name} missing") || header == format!("{name} ambiguous") {
             answers.push(None);
             continue;
@@ -456,12 +580,8 @@ pub(crate) fn files(directory: &Path, others: bool) -> Result<Files, String> {
     if others {
         args.extend(["--others", "--exclude-standard"]);
     }
-    let output = git_command()
-        .arg("-C")
-        .arg(directory)
-        .args(&args)
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output =
+        crate::child::output_bounded(git_command().arg("-C").arg(directory).args(&args), "git")?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into());
     }
@@ -540,8 +660,27 @@ fn ref_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Repository, branch_name, remote_name};
+    use super::{Repository, Session, branch_name, capped_reason, remote_name, stderr_of, strict};
     use sha2::{Digest, Sha256};
+    use std::io::BufReader;
+    use std::process::{Command, Stdio};
+
+    /// WP-11 slice 2 (D-08 / WI-6b policy): identity-bearing output
+    /// decodes strictly — valid UTF-8 whole, anything else a said gap
+    /// naming what could not be named. The strict decode replaced by a
+    /// lossy one, the gap test goes red by returning Ok with U+FFFD.
+    #[test]
+    fn identity_output_decodes_strictly_and_a_non_utf8_name_is_a_said_gap() {
+        assert_eq!(strict(b"main", "a ref").unwrap(), "main");
+        assert_eq!(
+            strict(b"refs/heads/feature", "a ref").unwrap(),
+            "refs/heads/feature"
+        );
+        let error = strict(&[b'm', b'a', b'i', b'n', 0xff, 0xfe], "a ref").unwrap_err();
+        assert!(error.contains("not UTF-8"), "{error}");
+        assert!(error.contains("said as a gap"), "{error}");
+        assert!(!error.contains('\u{FFFD}'), "no lossy stand-in: {error}");
+    }
 
     /// `verify --commit` hashes every declared input's blob. A blob larger
     /// than the bound is hashed as it is read and never held whole, so a
@@ -603,6 +742,131 @@ mod tests {
         assert!(big_answer.bytes.is_empty(), "a large blob is not kept");
         assert_eq!(big_answer.sha256.as_deref(), Some(hex(&big).as_str()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// WP-11 review round 1 (look): a cat-file that stops answering is
+    /// killed, reaped and said at the bound, never waited on forever; the
+    /// session is dropped, so the next ask starts a fresh child.
+    #[test]
+    fn a_session_whose_child_stops_answering_is_bounded() {
+        let root = std::env::temp_dir().join(format!("sykli-session-bound-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        // A child that takes the pipes but never answers, in place of git.
+        let mut child = Command::new("sh")
+            .args(["-c", "exec sleep 5"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut session = Session {
+            root: root.clone(),
+            env: Vec::new(),
+            process: Some((child, Some(stdin), stdout)),
+        };
+        let started = std::time::Instant::now();
+        let error = session
+            .ask_bounded_within(
+                &["HEAD^{tree}".to_string()],
+                64 * 1024,
+                std::time::Duration::from_secs(1),
+            )
+            .err()
+            .expect("the unanswered ask fails");
+        assert!(error.contains("did not answer within 1 s"), "{error}");
+        assert!(error.contains("killed and said"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the bound held, in {:?}",
+            started.elapsed()
+        );
+        assert!(session.process.is_none(), "the session was dropped");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// WP-11 review round 2 (look): `finish` waits bounded for cat-file
+    /// to exit once its input closes; one that does not is killed, reaped
+    /// and said.
+    #[test]
+    fn a_session_whose_child_does_not_exit_is_bounded_at_finish() {
+        let root = std::env::temp_dir().join(format!("sykli-finish-bound-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        let mut child = Command::new("sh")
+            .args(["-c", "exec sleep 5"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let session = Session {
+            root: root.clone(),
+            env: Vec::new(),
+            process: Some((child, Some(stdin), stdout)),
+        };
+        let started = std::time::Instant::now();
+        let error = session
+            .finish_within(std::time::Duration::from_secs(1))
+            .unwrap_err();
+        assert!(error.contains("did not exit within 1 s"), "{error}");
+        assert!(error.contains("killed and said"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the bound held, in {:?}",
+            started.elapsed()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// WP-11 review round 2 (look): git's stderr is read capped; past the
+    /// cap the truncation is said, never taken as the whole. (Tested on
+    /// the pure helper: a child cannot write past the pipe buffer while
+    /// nobody reads, so a flooding-pipe vector would deadlock.)
+    #[test]
+    fn a_flooding_stderr_is_capped_and_said() {
+        let reason = capped_reason(vec![b'x'; 2 * crate::child::OUTPUT_CAP]);
+        assert!(
+            reason.len() <= crate::child::OUTPUT_CAP + 64,
+            "capped, got {} bytes",
+            reason.len()
+        );
+        assert!(reason.contains("truncated and said"), "the cap is said");
+        // Under the cap the reason is whole and unmarked.
+        assert_eq!(
+            capped_reason(b"fatal: small reason".to_vec()),
+            "fatal: small reason"
+        );
+    }
+
+    /// WP-11 review round 3 (look): a descendant holding stderr open
+    /// after the child ended does not hang the read; the gap is said at
+    /// the deadline.
+    #[test]
+    fn a_descendant_holding_stderr_open_is_bounded_and_said() {
+        // `sh` starts a sleep that inherits stderr, then exits at once:
+        // the pipe stays open until the sleep ends.
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 5 & exec true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        let started = std::time::Instant::now();
+        let reason = stderr_of(&mut child, started + std::time::Duration::from_secs(1));
+        assert!(
+            reason.contains("did not finish within the bound"),
+            "{reason:?}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the bound held, in {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

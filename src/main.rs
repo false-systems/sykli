@@ -19,6 +19,7 @@ use sykli::{Contract, Task, ValidContract, sha256};
 
 mod canonical;
 mod cargo_inputs;
+mod child;
 mod evaluate;
 #[cfg(unix)]
 mod harness;
@@ -1888,12 +1889,10 @@ fn coverage_root() -> Result<PathBuf, String> {
 }
 
 fn git_paths(repository: &Path, args: &[&str]) -> Result<Vec<PathBuf>, String> {
-    let output = repo::git_command()
-        .arg("-C")
-        .arg(repository)
-        .args(args)
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output = crate::child::output_bounded(
+        repo::git_command().arg("-C").arg(repository).args(args),
+        "git",
+    )?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into());
     }
@@ -1942,10 +1941,10 @@ fn input_coverage(
             Ok(commit) => Some(commit),
             Err(error) => {
                 let branch = git(&["symbolic-ref", "--quiet", "HEAD"])?;
-                let exists = repo::git_command()
-                    .args(["show-ref", "--verify", "--quiet", &branch])
-                    .output()
-                    .map_err(|error| error.to_string())?;
+                let exists = crate::child::output_bounded(
+                    repo::git_command().args(["show-ref", "--verify", "--quiet", &branch]),
+                    "git",
+                )?;
                 if exists.status.code() != Some(1) {
                     return Err(error);
                 }
@@ -6617,12 +6616,15 @@ fn submodules_modified(repository: &Path) -> Result<bool, String> {
     if !repository.join(".gitmodules").is_file() {
         return Ok(false);
     }
-    let output = repo::git_command()
-        .arg("-C")
-        .arg(repository)
-        .args(["status", "--porcelain=v2", "-z", "--ignore-submodules=none"])
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output = crate::child::output_bounded(
+        repo::git_command().arg("-C").arg(repository).args([
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--ignore-submodules=none",
+        ]),
+        "git",
+    )?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
@@ -6851,7 +6853,7 @@ fn git_with_temporary_state(
     for setting in PATHSPEC_SETTINGS {
         command.env_remove(setting);
     }
-    let output = command.output().map_err(|error| error.to_string())?;
+    let output = crate::child::output_bounded(&mut command, "git")?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
@@ -6859,14 +6861,16 @@ fn git_with_temporary_state(
 }
 
 fn git(args: &[&str]) -> Result<String, String> {
-    let output = repo::git_command()
-        .args(args)
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output = crate::child::output_bounded(repo::git_command().args(args), "git")?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().into())
+    // Every production caller reads identity — object ids, ref names,
+    // paths — so the answer decodes strictly, a non-UTF-8 name a said gap
+    // (WP-11 review round 2, look).
+    Ok(crate::repo::strict(&output.stdout, "git's answer")?
+        .trim()
+        .to_string())
 }
 
 /// The fields verify checks; unknown receipt fields are deliberately ignored
