@@ -9,7 +9,10 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 
 fn fixture(name: &str) -> serde_json::Value {
@@ -56,6 +59,7 @@ fn assert_fields(value: &serde_json::Value, required: &[&str], optional: &[&str]
 
 /// Every key path of a document: objects contribute their keys, arrays
 /// recurse into every element, so array length and null values never matter.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn shape(value: &serde_json::Value, at: &str, into: &mut BTreeSet<String>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -74,6 +78,7 @@ fn shape(value: &serde_json::Value, at: &str, into: &mut BTreeSet<String>) {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 fn shape_of(value: &serde_json::Value) -> BTreeSet<String> {
     let mut into = BTreeSet::new();
     shape(value, "$", &mut into);
