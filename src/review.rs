@@ -1240,11 +1240,12 @@ fn from_proc(pid: u32, stat: &str, cmdline: std::io::Result<Vec<u8>>) -> Result<
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn processes_above(start: u32) -> Result<Vec<Process>, String> {
     let ps = |columns: &str| -> Result<String, String> {
-        let output = Command::new("/bin/ps")
-            .args(["-A", "-o", columns])
-            .env("LC_ALL", "C")
-            .output()
-            .map_err(|error| format!("/bin/ps: {error}"))?;
+        let output = crate::child::output_bounded(
+            Command::new("/bin/ps")
+                .args(["-A", "-o", columns])
+                .env("LC_ALL", "C"),
+            "/bin/ps",
+        )?;
         if !output.status.success() {
             return Err(format!(
                 "/bin/ps: {}",
@@ -1495,10 +1496,10 @@ fn add_review(root: &Path, tree: &str, bytes: &[u8]) -> Result<(), String> {
 /// The note `notes` holds on `object`, byte for byte, or None when there is
 /// none. Any other failure is an error: unknown is not "no note".
 pub(crate) fn read_note(root: &Path, notes: &str, object: &str) -> Result<Option<Vec<u8>>, String> {
-    let output = git_command(root)
-        .args(["notes", "--ref", notes, "show", object])
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output = crate::child::output_bounded(
+        git_command(root).args(["notes", "--ref", notes, "show", object]),
+        "git",
+    )?;
     if output.status.success() {
         return Ok(Some(output.stdout));
     }
@@ -1538,11 +1539,35 @@ fn git_with_input(root: &Path, args: &[&str], input: &[u8]) -> Result<String, St
     // Written beside the wait: git may answer before it has read everything.
     let mut stdin = child.stdin.take().ok_or("git's stdin is piped")?;
     let bytes = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&bytes));
-    let output = child
-        .wait_with_output()
-        .map_err(|error| error.to_string())?;
-    let written = writer.join().map_err(|_| "writing to git panicked")?;
+    // The writer reports through a channel and is waited within the
+    // remainder of the same bound, never joined unconditionally: a
+    // descendant holding stdin open past git's death would otherwise
+    // outlive the deadline (WP-11, values ratified 2026-12-28).
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = stdin.write_all(&bytes);
+        let _ = tx.send(result);
+    });
+    let started = std::time::Instant::now();
+    let output = crate::child::wait_bounded(
+        child,
+        "git",
+        crate::child::GIT_WAITS,
+        crate::child::OUTPUT_CAP,
+    )?;
+    let remaining = crate::child::GIT_WAITS.saturating_sub(started.elapsed());
+    let written = match rx.recv_timeout(remaining) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            return Err(
+                "git's input writer did not finish within the bound; the answer is not trusted"
+                    .to_string(),
+            );
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            return Err("writing to git panicked".to_string());
+        }
+    };
     if !output.status.success() {
         return Err(format!(
             "git {}: {}",
@@ -1569,10 +1594,7 @@ fn git_command(root: &Path) -> Command {
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = git_command(root)
-        .args(args)
-        .output()
-        .map_err(|error| format!("could not start git: {error}"))?;
+    let output = crate::child::output_bounded(git_command(root).args(args), "git")?;
     if !output.status.success() {
         return Err(format!(
             "git {}: {}",
@@ -1587,10 +1609,10 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 /// `.sykli/` aside (a run writes its receipts there, and receipt trees leave
 /// it out too).
 pub(crate) fn uncommitted(root: &Path) -> Result<bool, String> {
-    let output = git_command(root)
-        .args(["status", "--porcelain", "-z", "--untracked-files=normal"])
-        .output()
-        .map_err(|error| format!("could not start git: {error}"))?;
+    let output = crate::child::output_bounded(
+        git_command(root).args(["status", "--porcelain", "-z", "--untracked-files=normal"]),
+        "git",
+    )?;
     if !output.status.success() {
         return Err(format!(
             "git status: {}",
@@ -1893,17 +1915,24 @@ fn converse(
     let mut stdin = child.stdin.take().ok_or("the reviewer's stdin is piped")?;
     let text = prompt.to_string();
     let writer = beside(move || stdin.write_all(text.as_bytes()));
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reader = drain(
         child
             .stdout
             .take()
             .ok_or("the reviewer's stdout is piped")?,
+        crate::child::OUTPUT_CAP,
+        over.clone(),
+        who.to_string(),
     );
     let said = drain(
         child
             .stderr
             .take()
             .ok_or("the reviewer's stderr is piped")?,
+        crate::child::OUTPUT_CAP,
+        over.clone(),
+        who.to_string(),
     );
     let started = Instant::now();
     let status = loop {
@@ -1911,6 +1940,14 @@ fn converse(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => return Err(format!("could not wait for {who}: {error}")),
+        }
+        if over.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "{who} wrote more than {} bytes on a stream; stopped and said",
+                crate::child::OUTPUT_CAP
+            ));
         }
         if started.elapsed() > limit {
             // Killed, its pipes are closed: the writer ends by itself. A
@@ -1954,11 +1991,29 @@ fn beside<T: Send + 'static>(
     result
 }
 
-fn drain(mut from: impl Read + Send + 'static) -> Arriving<String> {
+fn drain(
+    mut from: impl Read + Send + 'static,
+    cap: usize,
+    over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    who: String,
+) -> Arriving<String> {
     beside(move || {
         let mut bytes = Vec::new();
-        from.read_to_end(&mut bytes)
-            .map(|_| String::from_utf8_lossy(&bytes).into_owned())
+        // Read at most cap + 1 bytes: past the cap the flag lets the wait
+        // loop kill the child promptly instead of deadlocking against a
+        // full pipe, and the result is the over-cap say (WP-11, values
+        // ratified 2026-12-28: truncation is a visible gap).
+        let read = from.by_ref().take(cap as u64 + 1).read_to_end(&mut bytes);
+        match read {
+            Ok(_) if bytes.len() > cap => {
+                over.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err(std::io::Error::other(format!(
+                    "{who} wrote more than {cap} bytes on a stream; stopped and said"
+                )))
+            }
+            Ok(_) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => Err(error),
+        }
     })
 }
 
@@ -3834,6 +3889,20 @@ pub(crate) mod tests {
         let prompt = "x".repeat(2_000_000);
         let printed = converse(echo, "sh", &prompt, Duration::from_secs(10)).unwrap();
         assert_eq!(printed.trim(), "2000000");
+    }
+
+    /// WP-11 (values ratified 2026-12-28): a reviewer that floods its
+    /// output past the 1 MiB cap is killed, reaped and said — truncation
+    /// is a visible gap, never a shorter review taken as the whole. The
+    /// cap removed, this test goes red by hearing the flood whole.
+    #[test]
+    fn a_reviewer_that_floods_its_output_is_stopped_at_the_cap_and_said() {
+        let mut flooding = Command::new("sh");
+        flooding.args(["-c", "cat >/dev/null; yes x | head -c 2000000"]);
+        let started = Instant::now();
+        let error = converse(flooding, "sh", "prompt", Duration::from_secs(30)).unwrap_err();
+        assert!(error.contains("wrote more than"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

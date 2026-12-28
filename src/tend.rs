@@ -175,11 +175,16 @@ fn candidate(root: &Path, head: &str, base: &str) -> Result<std::result::Result<
     if git(root, &["merge-base", head, base])? == base {
         return Ok(Ok(head.into()));
     }
-    let merge = Command::new("git")
-        .current_dir(root)
-        .args(["merge-tree", "--write-tree", "--name-only", head, base])
-        .output()
-        .map_err(io)?;
+    let merge = crate::child::output_bounded(
+        Command::new("git").current_dir(root).args([
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            head,
+            base,
+        ]),
+        "git",
+    )?;
     let message = String::from_utf8_lossy(&merge.stdout);
     let mut lines = message.lines();
     let tree = lines

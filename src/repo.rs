@@ -121,15 +121,15 @@ pub(crate) fn repository() -> Result<&'static Repository, String> {
 }
 
 fn discover() -> Result<Repository, String> {
-    let output = Command::new("git")
-        .args([
+    let output = crate::child::output_bounded(
+        Command::new("git").args([
             "rev-parse",
             "--path-format=absolute",
             "--show-toplevel",
             "--git-common-dir",
-        ])
-        .output()
-        .map_err(|error| error.to_string())?;
+        ]),
+        "git",
+    )?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }

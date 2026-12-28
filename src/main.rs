@@ -19,6 +19,7 @@ use sykli::{Contract, Task, ValidContract, sha256};
 
 mod canonical;
 mod cargo_inputs;
+mod child;
 mod evaluate;
 #[cfg(unix)]
 mod harness;
