@@ -1,0 +1,482 @@
+//! Conformance checks for the golden fixtures of the status and review
+//! contracts (WP-12-S). Each fixture in `fixtures/` is a wire example captured
+//! from the real emitter and specified in `docs/contracts/`; these tests pin
+//! the fixture's shape to its spec and, on Unix, pin the emitters to the
+//! fixture shape, so drift in either direction fails the gate. The
+//! `sykli-commit-status.v1` fixture is vendored byte-identical from false-brain
+//! `agent-tooling/contracts/` (register E-03: no repo referenced it before
+//! this check).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn fixture(name: &str) -> serde_json::Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join(name);
+    let text = fs::read_to_string(&path).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn keys(value: &serde_json::Value) -> BTreeSet<String> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+}
+
+/// The object holds exactly these keys.
+fn assert_keys(value: &serde_json::Value, expected: &[&str], what: &str) {
+    let expected = expected
+        .iter()
+        .map(|key| key.to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(keys(value), expected, "{what}");
+}
+
+/// The object holds every required key and no key outside required+optional.
+fn assert_fields(value: &serde_json::Value, required: &[&str], optional: &[&str], what: &str) {
+    let actual = keys(value);
+    for key in required {
+        assert!(actual.contains(*key), "{what}: missing {key}");
+    }
+    let allowed = required
+        .iter()
+        .chain(optional)
+        .map(|key| key.to_string())
+        .collect::<BTreeSet<_>>();
+    for key in &actual {
+        assert!(allowed.contains(key), "{what}: unknown key {key}");
+    }
+}
+
+/// Every key path of a document: objects contribute their keys, arrays
+/// recurse into every element, so array length and null values never matter.
+fn shape(value: &serde_json::Value, at: &str, into: &mut BTreeSet<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                let path = format!("{at}.{key}");
+                into.insert(path.clone());
+                shape(child, &path, into);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                shape(item, &format!("{at}[]"), into);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn shape_of(value: &serde_json::Value) -> BTreeSet<String> {
+    let mut into = BTreeSet::new();
+    shape(value, "$", &mut into);
+    into
+}
+
+#[test]
+fn the_commit_status_fixture_matches_its_spec() {
+    let doc = fixture("sykli-commit-status.v1.fixture.json");
+    assert_eq!(doc["schema"], "sykli-commit-status.v1");
+    assert_keys(
+        &doc,
+        &[
+            "schema",
+            "commit",
+            "tree",
+            "contract",
+            "verdict",
+            "conflict",
+            "current",
+            "historical",
+            "runs",
+            "unreadable_runs",
+            "trust",
+        ],
+        "top level",
+    );
+    assert_keys(&doc["contract"], &["path", "hash"], "contract");
+    let verdict = doc["verdict"].as_str().unwrap();
+    assert!(
+        ["passed", "failed", "conflict", "pending", "none", "partial"].contains(&verdict),
+        "{verdict}"
+    );
+    if verdict != "conflict" {
+        assert!(
+            doc["conflict"].is_null(),
+            "conflict without a conflict verdict"
+        );
+    }
+    for entry in doc["current"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(doc["historical"].as_array().unwrap())
+    {
+        assert_keys(
+            entry,
+            &[
+                "receipt",
+                "digest",
+                "run",
+                "started_at_ms",
+                "outcome",
+                "judgement",
+                "stage",
+                "refusal",
+                "recorded",
+                "retried",
+            ],
+            "current/historical entry",
+        );
+    }
+    for run in doc["runs"].as_array().unwrap() {
+        assert_keys(
+            run,
+            &["run", "state", "outcome", "dirty", "receipt", "tasks"],
+            "runs entry",
+        );
+        for task in run["tasks"].as_array().unwrap() {
+            assert_keys(task, &["name", "state", "attempts"], "runs task");
+        }
+    }
+    assert!(doc["unreadable_runs"].is_array());
+    assert!(doc["trust"].as_str().is_some_and(|trust| !trust.is_empty()));
+}
+
+#[test]
+fn the_branch_status_fixture_matches_its_spec() {
+    let doc = fixture("sykli-branch-status.v1.fixture.json");
+    assert_eq!(doc["schema"], "sykli-branch-status.v1");
+    assert_keys(
+        &doc,
+        &["schema", "remote", "base", "branches", "warnings"],
+        "top level",
+    );
+    assert_keys(&doc["base"], &["branch", "commit"], "base");
+    assert!(!doc["branches"].as_array().unwrap().is_empty());
+    for branch in doc["branches"].as_array().unwrap() {
+        assert_keys(
+            branch,
+            &[
+                "branch", "current", "commit", "tree", "proof", "review", "reviewer", "ahead",
+                "behind", "land",
+            ],
+            "branch entry",
+        );
+        let proof = branch["proof"].as_str().unwrap();
+        assert!(
+            [
+                "proven", "failed", "conflict", "pending", "none", "partial", "unknown"
+            ]
+            .contains(&proof),
+            "{proof}"
+        );
+        if !branch["land"].is_null() {
+            assert_keys(
+                &branch["land"],
+                &["review", "person", "needs", "approval", "approved_by"],
+                "land",
+            );
+            if !branch["land"]["needs"].is_null() {
+                assert_keys(
+                    &branch["land"]["needs"],
+                    &["review", "person", "touched", "changes_land"],
+                    "land.needs",
+                );
+            }
+        }
+    }
+    assert!(doc["warnings"].is_array());
+}
+
+#[test]
+fn the_run_status_fixture_matches_its_spec() {
+    let doc = fixture("sykli-run-status.v1.fixture.json");
+    assert_eq!(doc["schema"], "sykli-run-status.v1");
+    assert_keys(
+        &doc,
+        &[
+            "schema",
+            "run",
+            "state",
+            "generation",
+            "coordinator_live",
+            "requested_at_ms",
+            "contract",
+            "contract_digest",
+            "lock_digest",
+            "subject",
+            "tasks",
+            "receipt",
+            "outcome",
+            "stopped",
+            "through_sequence",
+            "trust",
+        ],
+        "top level",
+    );
+    let state = doc["state"].as_str().unwrap();
+    assert!(
+        [
+            "requested",
+            "running",
+            "completed",
+            "interrupted",
+            "lost",
+            "unreadable"
+        ]
+        .contains(&state),
+        "{state}"
+    );
+    assert_keys(
+        &doc["subject"],
+        &[
+            "tree",
+            "commit",
+            "dirty",
+            "head_tree",
+            "head_commit",
+            "inputs_digest",
+            "repository",
+        ],
+        "subject",
+    );
+    for task in doc["tasks"].as_array().unwrap() {
+        assert_fields(task, &["name", "state", "attempts"], &["reused"], "task");
+        for attempt in task["attempts"].as_array().unwrap() {
+            assert_keys(
+                attempt,
+                &[
+                    "id",
+                    "started",
+                    "finished",
+                    "exit",
+                    "signal",
+                    "outcome",
+                    "stopped_by",
+                    "supersedes",
+                    "generation",
+                    "process_group",
+                    "recorded",
+                    "withdrawn",
+                    "reason",
+                ],
+                "attempt",
+            );
+        }
+    }
+    assert_keys(
+        &doc["receipt"],
+        &["path", "digest", "present", "kept"],
+        "receipt",
+    );
+    assert_keys(
+        &doc["receipt"]["kept"],
+        &["path", "present"],
+        "receipt.kept",
+    );
+    assert_eq!(
+        doc["trust"],
+        "trusted-local-coordinator-and-journal; no authenticity claim"
+    );
+}
+
+#[test]
+fn the_review_fixture_matches_its_spec() {
+    let doc = fixture("sykli-review.v1.fixture.json");
+    assert_eq!(doc["schema"], "sykli-review.v1");
+    assert_fields(
+        &doc,
+        &[
+            "schema",
+            "tree",
+            "head",
+            "base",
+            "level",
+            "findings",
+            "reviewer",
+            "authors",
+            "independent",
+            "at",
+            "overruled",
+        ],
+        &[
+            "prompt",
+            "addressed_reviewer",
+            "verdict_like_lines",
+            "reviewer_program",
+            "follows",
+        ],
+        "note",
+    );
+    assert!(["fine", "look", "blocking"].contains(&doc["level"].as_str().unwrap()));
+    assert!(["yes", "no", "unknown"].contains(&doc["independent"].as_str().unwrap()));
+    for finding in doc["findings"].as_array().unwrap() {
+        assert_keys(finding, &["level", "text"], "finding");
+        assert!(["look", "blocking"].contains(&finding["level"].as_str().unwrap()));
+    }
+    if let Some(program) = doc.get("reviewer_program") {
+        assert_fields(
+            program,
+            &["path", "sha256"],
+            &["interpreter"],
+            "reviewer_program",
+        );
+        if let Some(interpreter) = program.get("interpreter") {
+            assert_keys(interpreter, &["path", "sha256"], "interpreter");
+        }
+    }
+}
+
+/// A scratch repository mirroring the fixture captures: a contract of two
+/// tasks, `main` pushed to a bare `origin` as its default branch, and a
+/// `feature` branch one commit ahead. Returns the root and the first run id.
+#[cfg(unix)]
+fn fixture_repo(name: &str) -> (PathBuf, String) {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("sykli-contracts-{name}-{nonce}"));
+    let root = base.join("repo");
+    let remote = base.join("remote.git");
+    fs::create_dir_all(&root).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(
+        &base,
+        &[
+            "init",
+            "--bare",
+            "-q",
+            "-b",
+            "main",
+            remote.to_str().unwrap(),
+        ],
+    );
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.name", "Fixture"]);
+    git(&root, &["config", "user.email", "fixture@example.invalid"]);
+    git(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    fs::write(
+        root.join("sykli.json"),
+        r#"{"schema":"sykli-contract.v1","tasks":[
+    {"name":"lint","run":"true","inputs":["sykli.json"]},
+    {"name":"test","run":"true","inputs":["sykli.json"],"after":["lint"]}
+]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("README.md"), "fixture repo\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture base"]);
+    git(&root, &["push", "-q", "-u", "origin", "main"]);
+    // Name the default branch explicitly: `set-head --auto` would follow the
+    // bare repository's HEAD, which differs between git installations.
+    git(&root, &["remote", "set-head", "origin", "main"]);
+    let sykli = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(args)
+            .arg("--json")
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "sykli {args:?}: {out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    sykli(&["run", "sykli.json"]);
+    let runs = root.join(".git/sykli/runs");
+    let first = fs::read_dir(&runs)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(first.len(), 1, "{first:?}");
+    let first_run = first[0].clone();
+    git(&root, &["checkout", "-q", "-b", "feature"]);
+    fs::write(root.join("README.md"), "fixture repo\nmore fixture work\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "feature work"]);
+    sykli(&["run", "sykli.json"]);
+    (root, first_run)
+}
+
+/// The emitters still emit the fixture shape: the same documents captured
+/// into the fixtures, compared key path by key path. A field added, renamed
+/// or dropped on either side fails here.
+#[cfg(unix)]
+#[test]
+fn the_emitters_still_emit_the_fixture_shape() {
+    let (root, first_run) = fixture_repo("drift");
+    let sykli = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sykli"))
+            .args(args)
+            .arg("--json")
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "sykli {args:?}: {out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let branch = sykli(&["status"]);
+    assert_eq!(
+        shape_of(&branch),
+        shape_of(&fixture("sykli-branch-status.v1.fixture.json")),
+        "branch status drift"
+    );
+    let run = sykli(&["status", "--run", &first_run]);
+    assert_eq!(
+        shape_of(&run),
+        shape_of(&fixture("sykli-run-status.v1.fixture.json")),
+        "run status drift"
+    );
+    // A kept receipt of HEAD's tree that its run did not conclude with lands
+    // in `historical`, as in the vendored fixture: copy the feature run's
+    // receipt and change a byte of its content.
+    let runs = fs::read_dir(root.join(".git/sykli/runs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let feature_run = runs.iter().find(|run| *run != &first_run).unwrap().clone();
+    let status = sykli(&["status", "--run", &feature_run]);
+    let digest = status["receipt"]["digest"].as_str().unwrap().to_string();
+    let receipt = root
+        .join(".sykli/receipts")
+        .join(format!("rcpt_{digest}.json"));
+    let mut forged: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    forged["outcome"] = serde_json::json!("failed");
+    fs::write(
+        root.join(".sykli/receipts/rcpt_forged.json"),
+        serde_json::to_vec(&forged).unwrap(),
+    )
+    .unwrap();
+    let commit = sykli(&["status", "--commit", "HEAD"]);
+    assert!(
+        !commit["historical"].as_array().unwrap().is_empty(),
+        "the forged receipt should land in historical"
+    );
+    assert_eq!(
+        shape_of(&commit),
+        shape_of(&fixture("sykli-commit-status.v1.fixture.json")),
+        "commit status drift"
+    );
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}

@@ -1,0 +1,77 @@
+{
+  "contract": "/path/to/repo/sykli.json",
+  "contract_digest": "83e772692e896115c454cf225d85925595c32bb312a008b20bf0932584b07d77",
+  "coordinator_live": false,
+  "generation": 1,
+  "lock_digest": null,
+  "outcome": "passed",
+  "receipt": {
+    "digest": "0235f1fa1d2f7dca87ec383f1cedc123b40e416317ea8e1905cdff82b06b9c2e",
+    "kept": {
+      "path": "/path/to/repo/.git/sykli/runs/2415d9f599c921c2dcc5b5c8120aef7b5acc9148ee763dc1393a47fc1f0fc95a/rcpt_0235f1fa1d2f7dca87ec383f1cedc123b40e416317ea8e1905cdff82b06b9c2e.json",
+      "present": true
+    },
+    "path": "/path/to/repo/.sykli/receipts/rcpt_0235f1fa1d2f7dca87ec383f1cedc123b40e416317ea8e1905cdff82b06b9c2e.json",
+    "present": true
+  },
+  "requested_at_ms": 1798496350286,
+  "run": "2415d9f599c921c2dcc5b5c8120aef7b5acc9148ee763dc1393a47fc1f0fc95a",
+  "schema": "sykli-run-status.v1",
+  "state": "completed",
+  "stopped": null,
+  "subject": {
+    "commit": "b343632d5429648c75df2aafb0c9df3235161e31",
+    "dirty": false,
+    "head_commit": "b343632d5429648c75df2aafb0c9df3235161e31",
+    "head_tree": "4eb8951cb207ae1be6f30725dd523f297b2138d7",
+    "inputs_digest": "91aee5c15f8c22a4a76f5f7fbf3416768a39f234d5bcb6b3d2cc6615eb9c1080",
+    "repository": "/path/to/repo",
+    "tree": "4eb8951cb207ae1be6f30725dd523f297b2138d7"
+  },
+  "tasks": [
+    {
+      "attempts": [
+        {
+          "exit": 0,
+          "finished": 1798496350577,
+          "generation": 1,
+          "id": "58753367467033c77ddc13de93094d2c95fabcff7fbea8fdf2015f6833dbe330",
+          "outcome": "passed",
+          "process_group": 87925,
+          "reason": null,
+          "recorded": true,
+          "signal": null,
+          "started": 1798496350571,
+          "stopped_by": null,
+          "supersedes": null,
+          "withdrawn": false
+        }
+      ],
+      "name": "lint",
+      "state": "passed"
+    },
+    {
+      "attempts": [
+        {
+          "exit": 0,
+          "finished": 1798496350583,
+          "generation": 1,
+          "id": "3e2c5c359398cf1569aa24392676de1bc8fcd365a0ed08733d5ba52e516f995c",
+          "outcome": "passed",
+          "process_group": 87926,
+          "reason": null,
+          "recorded": true,
+          "signal": null,
+          "started": 1798496350578,
+          "stopped_by": null,
+          "supersedes": null,
+          "withdrawn": false
+        }
+      ],
+      "name": "test",
+      "state": "passed"
+    }
+  ],
+  "through_sequence": 8,
+  "trust": "trusted-local-coordinator-and-journal; no authenticity claim"
+}
