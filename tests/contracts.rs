@@ -646,18 +646,19 @@ fn the_emitters_still_emit_the_fixture_shape() {
     let branch = sykli(&["status"]);
     check_branch_status(&branch);
     // Git before 2.41 cannot count ahead/behind, and the contract then emits
-    // null distances, null land.needs and approval "unknown" for every
+    // both distances null, null land.needs and approval "unknown" for every
     // branch, saying so in warnings. Exclude exactly those documented paths
     // from both sides — everything else is still compared, so unrelated
-    // drift fails on old git too. The exclusion activates only on the global
-    // counting-failure signature (every branch null, with the warning that
-    // says why): partial or silent null distances on a modern git fail loud.
+    // drift fails on old git too. The exclusion activates only on that exact
+    // signature (both distances null for every branch, with the warning that
+    // says why): a branch with only one distance null is malformed and fails
+    // loud, on old and modern git alike.
     let mut emitted_shape = shape_of(&branch);
     let mut fixture_shape = shape_of(&fixture("sykli-branch-status.v1.fixture.json"));
     let branches = branch["branches"].as_array().unwrap();
     let null_distances = branches
         .iter()
-        .filter(|branch| branch["ahead"].is_null() || branch["behind"].is_null())
+        .filter(|branch| branch["ahead"].is_null() && branch["behind"].is_null())
         .count();
     if null_distances > 0 {
         assert_eq!(
