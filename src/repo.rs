@@ -120,6 +120,18 @@ pub(crate) fn repository() -> Result<&'static Repository, String> {
         .map_err(Clone::clone)
 }
 
+/// Strict UTF-8 decode for identity-bearing output (WP-11 slice 2; D-08
+/// principle ratified 2026-12-26, WI-6b policy): a value that is not UTF-8
+/// cannot be represented in this architecture's `String` identities, so it
+/// is a said gap naming what could not be named — never a lossy U+FFFD
+/// string passed back to git as an argument, used as a map key, compared
+/// for equality, or turned into a path. Display-only text stays lossy.
+pub(crate) fn strict(bytes: &[u8], what: &str) -> Result<String, String> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| {
+        format!("{what} is not UTF-8, so it cannot be named; said as a gap, never guessed")
+    })
+}
+
 fn discover() -> Result<Repository, String> {
     let output = crate::child::output_bounded(
         Command::new("git").args([
@@ -133,7 +145,9 @@ fn discover() -> Result<Repository, String> {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    // The root and common dir are identity: they become the repository's
+    // paths, passed back to git and used as map keys (WP-11 slice 2).
+    let text = strict(&output.stdout, "git rev-parse's answer")?;
     let mut lines = text.lines();
     match (lines.next(), lines.next()) {
         (Some(root), Some(common_dir)) => Ok(Repository::at(
@@ -369,7 +383,10 @@ fn read_answers(
             return Err("git cat-file ended early".into());
         }
         line.pop();
-        let header = String::from_utf8_lossy(&line).into_owned();
+        // The header echoes the name asked for and carries the type and
+        // size the answer is parsed by: identity, decoded strictly
+        // (WP-11 slice 2).
+        let header = strict(&line, "a git cat-file header")?;
         if header == format!("{name} missing") || header == format!("{name} ambiguous") {
             answers.push(None);
             continue;
@@ -540,8 +557,25 @@ fn ref_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Repository, branch_name, remote_name};
+    use super::{Repository, branch_name, remote_name, strict};
     use sha2::{Digest, Sha256};
+
+    /// WP-11 slice 2 (D-08 / WI-6b policy): identity-bearing output
+    /// decodes strictly — valid UTF-8 whole, anything else a said gap
+    /// naming what could not be named. The strict decode replaced by a
+    /// lossy one, the gap test goes red by returning Ok with U+FFFD.
+    #[test]
+    fn identity_output_decodes_strictly_and_a_non_utf8_name_is_a_said_gap() {
+        assert_eq!(strict(b"main", "a ref").unwrap(), "main");
+        assert_eq!(
+            strict(b"refs/heads/feature", "a ref").unwrap(),
+            "refs/heads/feature"
+        );
+        let error = strict(&[b'm', b'a', b'i', b'n', 0xff, 0xfe], "a ref").unwrap_err();
+        assert!(error.contains("not UTF-8"), "{error}");
+        assert!(error.contains("said as a gap"), "{error}");
+        assert!(!error.contains('\u{FFFD}'), "no lossy stand-in: {error}");
+    }
 
     /// `verify --commit` hashes every declared input's blob. A blob larger
     /// than the bound is hashed as it is read and never held whole, so a

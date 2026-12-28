@@ -1576,7 +1576,12 @@ fn git_with_input(root: &Path, args: &[&str], input: &[u8]) -> Result<String, St
         ));
     }
     written.map_err(|error| format!("git {}: {error}", args.join(" ")))?;
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    // git's answer is identity — refs, object ids and paths callers pass
+    // back to git or compare — so it decodes strictly and a name that is
+    // not UTF-8 is a said gap, never a lossy string (WP-11 slice 2).
+    Ok(crate::repo::strict(&output.stdout, "git's answer")?
+        .trim()
+        .to_string())
 }
 
 pub(crate) fn now() -> u64 {
@@ -1602,7 +1607,9 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(crate::repo::strict(&output.stdout, "git's answer")?
+        .trim()
+        .to_string())
 }
 
 /// Whether anything at `root` is uncommitted or untracked, sykli's own
@@ -1779,8 +1786,13 @@ fn interpreter_of(script: &Path, search: &std::ffi::OsStr) -> Result<Option<Path
     let Some(line) = head[..read].strip_prefix(b"#!") else {
         return Ok(None);
     };
-    let line = String::from_utf8_lossy(line.split(|byte| *byte == b'\n').next().unwrap_or(&[]))
-        .into_owned();
+    // The interpreter path is identity — it is resolved and executed — so
+    // the line decodes strictly and a name that is not UTF-8 is a said
+    // gap, never a lossy path (WP-11 slice 2).
+    let line = crate::repo::strict(
+        line.split(|byte| *byte == b'\n').next().unwrap_or(&[]),
+        "a script's `#!` line",
+    )?;
     let mut words = line.split_whitespace();
     let named = words
         .next()
@@ -3903,6 +3915,29 @@ pub(crate) mod tests {
         let error = converse(flooding, "sh", "prompt", Duration::from_secs(30)).unwrap_err();
         assert!(error.contains("wrote more than"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// WP-11 slice 2: a script whose `#!` line is not UTF-8 names an
+    /// interpreter that cannot be represented, so it is a said gap —
+    /// never a lossy U+FFFD path resolved and executed. The strict decode
+    /// replaced by a lossy one, this test goes red with a different error.
+    #[test]
+    fn a_script_whose_shebang_is_not_utf8_is_a_said_gap() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("sykli-shebang-{nonce}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = root.join("tool.sh");
+        let mut bytes = b"#!/usr/bin/".to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe]);
+        bytes.extend_from_slice(b"\necho hi\n");
+        std::fs::write(&script, bytes).unwrap();
+        let error = interpreter_of(&script, std::ffi::OsStr::new("/usr/bin")).unwrap_err();
+        assert!(error.contains("not UTF-8"), "{error}");
+        assert!(error.contains("said as a gap"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
