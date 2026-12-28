@@ -645,32 +645,37 @@ fn the_emitters_still_emit_the_fixture_shape() {
     };
     let branch = sykli(&["status"]);
     check_branch_status(&branch);
-    // Git before 2.41 cannot count ahead/behind, and the contract then
-    // emits null distances and null land.needs — a legitimate shape that
-    // differs from the fixture's counted one. The spec checks above still
-    // run; skip only the shape comparison, and say so.
-    let distances_counted = Command::new("git")
-        .args([
-            "for-each-ref",
-            "--format=%(ahead-behind:refs/remotes/origin/main)",
-            "refs/heads/",
-        ])
-        .current_dir(&root)
-        .output()
-        .map(|out| out.status.success())
-        .unwrap_or(false);
-    if distances_counted {
-        assert_eq!(
-            shape_of(&branch),
-            shape_of(&fixture("sykli-branch-status.v1.fixture.json")),
-            "branch status drift"
+    // Git before 2.41 cannot count ahead/behind, and the contract then emits
+    // null distances, null land.needs and approval "unknown", saying so in
+    // warnings. Exclude exactly those documented paths from both sides —
+    // everything else is still compared, so unrelated drift fails on old git
+    // too — and require the said gap, so a silent null never weakens the
+    // comparison.
+    let mut emitted_shape = shape_of(&branch);
+    let mut fixture_shape = shape_of(&fixture("sykli-branch-status.v1.fixture.json"));
+    let null_distances = branch["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|branch| branch["ahead"].is_null() || branch["behind"].is_null());
+    if null_distances {
+        assert!(
+            !branch["warnings"].as_array().unwrap().is_empty(),
+            "null branch distances without a warning saying why"
         );
-    } else {
         eprintln!(
-            "git cannot count ahead-behind (pre-2.41): branch distances are null by \
-             contract, so the branch-status shape comparison is skipped"
+            "null branch distances (git cannot count ahead-behind): excluding the \
+             distance-dependent paths from the branch-status shape comparison"
         );
+        for shape in [&mut emitted_shape, &mut fixture_shape] {
+            shape.retain(|path| {
+                !path.starts_with("$.branches[].ahead")
+                    && !path.starts_with("$.branches[].behind")
+                    && !path.starts_with("$.branches[].land.needs")
+            });
+        }
     }
+    assert_eq!(emitted_shape, fixture_shape, "branch status drift");
     let run = sykli(&["status", "--run", &first_run]);
     check_run_status(&run);
     assert_eq!(
