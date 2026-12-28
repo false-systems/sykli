@@ -5,7 +5,7 @@
 > the content, not the commit id). Emitter: `sykli review` (`sykli review --overrule` updates
 > `overruled` on the kept note). Consumers: `toimija` (graph) and sykli itself (land, pre-push
 > hook). The prompt in force is recorded in `prompt` (`sykli-review-prompt.v3`). Both sides
-> should test against [the fixture](../fixtures/sykli-review.v1.fixture.json); sykli's own gate
+> should test against [the fixture](../../fixtures/sykli-review.v1.fixture.json); sykli's own gate
 > runs the check in `tests/contracts.rs` and `src/review.rs`.
 
 The fixture is a byte-identical copy of the note kept at `refs/notes/sykli/review` in the sykli

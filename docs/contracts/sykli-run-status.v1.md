@@ -4,7 +4,7 @@
 > --run ID --json` (Linux and macOS). Consumer: `leon` (live view) — the only cross-tool consumer
 > found; leon **rejects** `sykli-run-status.v2`, and no v2 exists, so any v2 needs a coordinated
 > consumer change. Both sides should test against
-> [the fixture](../fixtures/sykli-run-status.v1.fixture.json); sykli's own gate runs the check in
+> [the fixture](../../fixtures/sykli-run-status.v1.fixture.json); sykli's own gate runs the check in
 > `tests/contracts.rs`.
 
 The fixture captures `sykli status --run 2415d9f5… --json` from sykli 0.9.0 (`6de7edc`) in a

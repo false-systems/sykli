@@ -216,6 +216,43 @@ fn check_commit_status(doc: &serde_json::Value) {
         }
         for task in run["tasks"].as_array().unwrap() {
             assert_keys(task, &["name", "state", "attempts"], "runs task");
+            let task_state = task["state"].as_str().unwrap();
+            assert!(
+                [
+                    "pending",
+                    "running",
+                    "passed",
+                    "failed",
+                    "errored",
+                    "cached",
+                    "blocked",
+                    "partial",
+                    "interrupted",
+                    "lost",
+                ]
+                .contains(&task_state),
+                "runs task state: {task_state}"
+            );
+            // Attempts here are outcome strings, not objects; an unfinished
+            // attempt projects as "running".
+            for attempt in task["attempts"].as_array().unwrap() {
+                let outcome = attempt.as_str().unwrap();
+                assert!(
+                    [
+                        "passed",
+                        "failed",
+                        "errored",
+                        "cached",
+                        "blocked",
+                        "partial",
+                        "interrupted",
+                        "lost",
+                        "running",
+                    ]
+                    .contains(&outcome),
+                    "runs task attempt: {outcome}"
+                );
+            }
         }
     }
     assert!(doc["unreadable_runs"].is_array());
@@ -608,11 +645,32 @@ fn the_emitters_still_emit_the_fixture_shape() {
     };
     let branch = sykli(&["status"]);
     check_branch_status(&branch);
-    assert_eq!(
-        shape_of(&branch),
-        shape_of(&fixture("sykli-branch-status.v1.fixture.json")),
-        "branch status drift"
-    );
+    // Git before 2.41 cannot count ahead/behind, and the contract then
+    // emits null distances and null land.needs — a legitimate shape that
+    // differs from the fixture's counted one. The spec checks above still
+    // run; skip only the shape comparison, and say so.
+    let distances_counted = Command::new("git")
+        .args([
+            "for-each-ref",
+            "--format=%(ahead-behind:refs/remotes/origin/main)",
+            "refs/heads/",
+        ])
+        .current_dir(&root)
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    if distances_counted {
+        assert_eq!(
+            shape_of(&branch),
+            shape_of(&fixture("sykli-branch-status.v1.fixture.json")),
+            "branch status drift"
+        );
+    } else {
+        eprintln!(
+            "git cannot count ahead-behind (pre-2.41): branch distances are null by \
+             contract, so the branch-status shape comparison is skipped"
+        );
+    }
     let run = sykli(&["status", "--run", &first_run]);
     check_run_status(&run);
     assert_eq!(

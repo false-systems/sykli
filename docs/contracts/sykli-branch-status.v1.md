@@ -3,7 +3,7 @@
 > **Status:** spec + golden fixture, 28 December 2026 (WP-12-S companion). Emitter: `sykli status --json`
 > (Linux and macOS; `sykli status --branch NAME --json` compares against another fetched branch of
 > origin). Consumers: `toimija` (pending, graph), `vessa` (digest, cockpit), `leon` (brief). Both
-> sides should test against [the fixture](../fixtures/sykli-branch-status.v1.fixture.json); sykli's
+> sides should test against [the fixture](../../fixtures/sykli-branch-status.v1.fixture.json); sykli's
 > own gate runs the check in `tests/contracts.rs`. **No v2 exists** (ratified D-05): the branch
 > surface stays v1, and the shadow commit-status v2 projector never feeds it.
 
