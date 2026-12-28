@@ -415,7 +415,7 @@ impl Session {
         if status.success() {
             Ok(())
         } else {
-            Err(stderr_of(&mut child))
+            Err(stderr_of(&mut child, started + waits))
         }
     }
 }
@@ -426,22 +426,37 @@ impl Session {
 fn failure_of(mut child: Child, error: String) -> String {
     let _ = child.kill();
     let _ = child.wait();
-    let reason = stderr_of(&mut child);
+    let reason = stderr_of(
+        &mut child,
+        std::time::Instant::now() + crate::child::GIT_WAITS,
+    );
     if reason.is_empty() { error } else { reason }
 }
 
-fn stderr_of(child: &mut Child) -> String {
-    let mut reason = Vec::new();
-    if let Some(mut stderr) = child.stderr.take() {
-        // Capped like every other stream (WP-11 review round 2, look):
-        // past the cap the read stops and the truncation is said, never
-        // taken as the whole.
+fn stderr_of(child: &mut Child, deadline: std::time::Instant) -> String {
+    let Some(stderr) = child.stderr.take() else {
+        return String::new();
+    };
+    // Read on a thread of its own within the deadline, capped like every
+    // other stream: a descendant holding the pipe open after the child
+    // ended must not hang the read, and past the cap or the deadline the
+    // truncation is said, never taken as the whole (WP-11 review round 3,
+    // look).
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut reason = Vec::new();
         let _ = stderr
             .by_ref()
             .take(crate::child::OUTPUT_CAP as u64 + 1)
             .read_to_end(&mut reason);
+        let _ = tx.send(reason);
+    });
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(reason) => capped_reason(reason),
+        Err(_) => "git's stderr did not finish within the bound; said as a gap".to_string(),
     }
-    capped_reason(reason)
 }
 
 /// Git's reason, capped: past the cap the truncation is said, never taken
@@ -645,7 +660,7 @@ fn ref_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Repository, Session, branch_name, capped_reason, remote_name, strict};
+    use super::{Repository, Session, branch_name, capped_reason, remote_name, stderr_of, strict};
     use sha2::{Digest, Sha256};
     use std::io::BufReader;
     use std::process::{Command, Stdio};
@@ -823,6 +838,34 @@ mod tests {
         assert_eq!(
             capped_reason(b"fatal: small reason".to_vec()),
             "fatal: small reason"
+        );
+    }
+
+    /// WP-11 review round 3 (look): a descendant holding stderr open
+    /// after the child ended does not hang the read; the gap is said at
+    /// the deadline.
+    #[test]
+    fn a_descendant_holding_stderr_open_is_bounded_and_said() {
+        // `sh` starts a sleep that inherits stderr, then exits at once:
+        // the pipe stays open until the sleep ends.
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 5 & exec true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        let started = std::time::Instant::now();
+        let reason = stderr_of(&mut child, started + std::time::Duration::from_secs(1));
+        assert!(
+            reason.contains("did not finish within the bound"),
+            "{reason:?}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the bound held, in {:?}",
+            started.elapsed()
         );
     }
 
