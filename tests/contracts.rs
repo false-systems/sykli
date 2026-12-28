@@ -646,22 +646,37 @@ fn the_emitters_still_emit_the_fixture_shape() {
     let branch = sykli(&["status"]);
     check_branch_status(&branch);
     // Git before 2.41 cannot count ahead/behind, and the contract then emits
-    // null distances, null land.needs and approval "unknown", saying so in
-    // warnings. Exclude exactly those documented paths from both sides —
-    // everything else is still compared, so unrelated drift fails on old git
-    // too — and require the said gap, so a silent null never weakens the
-    // comparison.
+    // null distances, null land.needs and approval "unknown" for every
+    // branch, saying so in warnings. Exclude exactly those documented paths
+    // from both sides — everything else is still compared, so unrelated
+    // drift fails on old git too. The exclusion activates only on the global
+    // counting-failure signature (every branch null, with the warning that
+    // says why): partial or silent null distances on a modern git fail loud.
     let mut emitted_shape = shape_of(&branch);
     let mut fixture_shape = shape_of(&fixture("sykli-branch-status.v1.fixture.json"));
-    let null_distances = branch["branches"]
-        .as_array()
-        .unwrap()
+    let branches = branch["branches"].as_array().unwrap();
+    let null_distances = branches
         .iter()
-        .any(|branch| branch["ahead"].is_null() || branch["behind"].is_null());
-    if null_distances {
+        .filter(|branch| branch["ahead"].is_null() || branch["behind"].is_null())
+        .count();
+    if null_distances > 0 {
+        assert_eq!(
+            null_distances,
+            branches.len(),
+            "some but not all branch distances are null: git counts them or none do"
+        );
+        let distance_warning = branch["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| {
+                warning
+                    .as_str()
+                    .is_some_and(|text| text.contains("git 2.41 or later counts it"))
+            });
         assert!(
-            !branch["warnings"].as_array().unwrap().is_empty(),
-            "null branch distances without a warning saying why"
+            distance_warning,
+            "null branch distances without the warning that says why"
         );
         eprintln!(
             "null branch distances (git cannot count ahead-behind): excluding the \
