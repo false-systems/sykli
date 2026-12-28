@@ -57,15 +57,32 @@ fn assert_fields(value: &serde_json::Value, required: &[&str], optional: &[&str]
     }
 }
 
-/// Every key path of a document: objects contribute their keys, arrays
-/// recurse into every element, so array length and null values never matter.
+/// The JSON type of a value, tagged on each object key so a field changing
+/// type (string to number, null to object) fails the comparison. Array
+/// elements are not tagged: their types follow the values, which differ
+/// between captures.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn type_name(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "bool",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+}
+
+/// Every key path of a document with its value's type: objects contribute
+/// their keys, arrays recurse into every element, so array length never
+/// matters.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn shape(value: &serde_json::Value, at: &str, into: &mut BTreeSet<String>) {
     match value {
         serde_json::Value::Object(map) => {
             for (key, child) in map {
                 let path = format!("{at}.{key}");
-                into.insert(path.clone());
+                into.insert(format!("{path}:{}", type_name(child)));
                 shape(child, &path, into);
             }
         }
@@ -120,28 +137,54 @@ fn check_commit_status(doc: &serde_json::Value) {
             "conflict without a conflict verdict"
         );
     }
-    for entry in doc["current"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .chain(doc["historical"].as_array().unwrap())
-    {
-        assert_keys(
-            entry,
+    // A current entry is one that verifies now (passed or failed, or a
+    // partial selection); every other judgement is historical.
+    for (entries, judgements, what) in [
+        (
+            doc["current"].as_array().unwrap(),
+            &["verified", "failed", "partial"][..],
+            "current entry",
+        ),
+        (
+            doc["historical"].as_array().unwrap(),
             &[
-                "receipt",
-                "digest",
-                "run",
-                "started_at_ms",
-                "outcome",
-                "judgement",
-                "stage",
-                "refusal",
-                "recorded",
-                "retried",
-            ],
-            "current/historical entry",
-        );
+                "not-applicable",
+                "unverifiable",
+                "unconcluded",
+                "unrecorded",
+            ][..],
+            "historical entry",
+        ),
+    ] {
+        for entry in entries {
+            assert_keys(
+                entry,
+                &[
+                    "receipt",
+                    "digest",
+                    "run",
+                    "started_at_ms",
+                    "outcome",
+                    "judgement",
+                    "stage",
+                    "refusal",
+                    "recorded",
+                    "retried",
+                ],
+                what,
+            );
+            let judgement = entry["judgement"].as_str().unwrap();
+            assert!(judgements.contains(&judgement), "{what}: {judgement}");
+            if let Some(outcome) = entry["outcome"].as_str() {
+                assert!(
+                    [
+                        "passed", "failed", "errored", "cached", "blocked", "partial"
+                    ]
+                    .contains(&outcome),
+                    "{what} outcome: {outcome}"
+                );
+            }
+        }
     }
     for run in doc["runs"].as_array().unwrap() {
         assert_keys(
@@ -149,6 +192,28 @@ fn check_commit_status(doc: &serde_json::Value) {
             &["run", "state", "outcome", "dirty", "receipt", "tasks"],
             "runs entry",
         );
+        let state = run["state"].as_str().unwrap();
+        assert!(
+            [
+                "requested",
+                "running",
+                "completed",
+                "interrupted",
+                "lost",
+                "unreadable"
+            ]
+            .contains(&state),
+            "runs entry state: {state}"
+        );
+        if let Some(outcome) = run["outcome"].as_str() {
+            assert!(
+                [
+                    "passed", "failed", "errored", "cached", "blocked", "partial"
+                ]
+                .contains(&outcome),
+                "runs entry outcome: {outcome}"
+            );
+        }
         for task in run["tasks"].as_array().unwrap() {
             assert_keys(task, &["name", "state", "attempts"], "runs task");
         }
@@ -186,12 +251,50 @@ fn check_branch_status(doc: &serde_json::Value) {
             .contains(&proof),
             "{proof}"
         );
+        if let Some(review) = branch["review"].as_str() {
+            assert!(
+                [
+                    "-",
+                    "none",
+                    "unreadable",
+                    "stale",
+                    "no-evidence",
+                    "overruled",
+                    "fine",
+                    "look",
+                    "blocking",
+                ]
+                .contains(&review),
+                "review: {review}"
+            );
+        }
         if !branch["land"].is_null() {
             assert_keys(
                 &branch["land"],
                 &["review", "person", "needs", "approval", "approved_by"],
                 "land",
             );
+            let land_review = branch["land"]["review"].as_str().unwrap();
+            assert!(
+                ["required", "off"].contains(&land_review),
+                "land.review: {land_review}"
+            );
+            if let Some(approval) = branch["land"]["approval"].as_str() {
+                assert!(
+                    [
+                        "-",
+                        "behind",
+                        "not-needed",
+                        "needed",
+                        "approved",
+                        "stale",
+                        "unreadable",
+                        "unknown",
+                    ]
+                    .contains(&approval),
+                    "land.approval: {approval}"
+                );
+            }
             if !branch["land"]["needs"].is_null() {
                 assert_keys(
                     &branch["land"]["needs"],
@@ -249,6 +352,23 @@ fn check_run_status(doc: &serde_json::Value) {
     );
     for task in doc["tasks"].as_array().unwrap() {
         assert_fields(task, &["name", "state", "attempts"], &["reused"], "task");
+        let task_state = task["state"].as_str().unwrap();
+        assert!(
+            [
+                "pending",
+                "running",
+                "passed",
+                "failed",
+                "errored",
+                "cached",
+                "blocked",
+                "partial",
+                "interrupted",
+                "lost",
+            ]
+            .contains(&task_state),
+            "task state: {task_state}"
+        );
         for attempt in task["attempts"].as_array().unwrap() {
             assert_keys(
                 attempt,
@@ -269,7 +389,32 @@ fn check_run_status(doc: &serde_json::Value) {
                 ],
                 "attempt",
             );
+            if let Some(outcome) = attempt["outcome"].as_str() {
+                assert!(
+                    [
+                        "passed",
+                        "failed",
+                        "errored",
+                        "cached",
+                        "blocked",
+                        "partial",
+                        "interrupted",
+                        "lost",
+                    ]
+                    .contains(&outcome),
+                    "attempt outcome: {outcome}"
+                );
+            }
         }
+    }
+    if let Some(outcome) = doc["outcome"].as_str() {
+        assert!(
+            [
+                "passed", "failed", "errored", "cached", "blocked", "partial"
+            ]
+            .contains(&outcome),
+            "run outcome: {outcome}"
+        );
     }
     if !doc["receipt"].is_null() {
         assert_keys(
