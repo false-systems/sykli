@@ -1,0 +1,70 @@
+{
+  "commit": "5580615db415269a29e4be64614af49cec8d96f8",
+  "conflict": null,
+  "contract": {
+    "hash": "e5ce559ee79adfd4af06a24797bcafaadf0c50760513d460098698cb6386054a",
+    "path": "sykli.json"
+  },
+  "current": [
+    {
+      "digest": "2ab604d8ac827c6c39cf1badc8600fb47082dc29325e0c7ff44825f06b86cacf",
+      "judgement": "verified",
+      "outcome": "passed",
+      "receipt": ".sykli/receipts/rcpt_2ab604d8ac827c6c39cf1badc8600fb47082dc29325e0c7ff44825f06b86cacf.json",
+      "recorded": true,
+      "refusal": null,
+      "retried": [
+        "markdown"
+      ],
+      "run": "d2b5d7e5f0b84f2bf33f018bdea35c8d668829cf6d1b984d1d1c1a0166dcf6f8",
+      "stage": null,
+      "started_at_ms": 1797603265617
+    }
+  ],
+  "historical": [
+    {
+      "digest": "4330df4bc74f9089206383bf31b20e6b30b53722f7b25bddfd70212a82f50208",
+      "judgement": "unrecorded",
+      "outcome": "passed",
+      "receipt": ".sykli/receipt.json",
+      "recorded": false,
+      "refusal": "its run d2b5d7e5f0b84f2bf33f018bdea35c8d668829cf6d1b984d1d1c1a0166dcf6f8 concluded with another receipt (2ab604d8ac827c6c39cf1badc8600fb47082dc29325e0c7ff44825f06b86cacf)",
+      "retried": [],
+      "run": "d2b5d7e5f0b84f2bf33f018bdea35c8d668829cf6d1b984d1d1c1a0166dcf6f8",
+      "stage": null,
+      "started_at_ms": 1797603265617
+    }
+  ],
+  "runs": [
+    {
+      "dirty": false,
+      "outcome": "passed",
+      "receipt": {
+        "digest": "2ab604d8ac827c6c39cf1badc8600fb47082dc29325e0c7ff44825f06b86cacf",
+        "kept": {
+          "path": ".git/sykli/runs/d2b5d7e5f0b84f2bf33f018bdea35c8d668829cf6d1b984d1d1c1a0166dcf6f8/rcpt_2ab604d8ac827c6c39cf1badc8600fb47082dc29325e0c7ff44825f06b86cacf.json",
+          "present": true
+        },
+        "path": ".sykli/receipts/rcpt_2ab604d8ac827c6c39cf1badc8600fb47082dc29325e0c7ff44825f06b86cacf.json",
+        "present": true
+      },
+      "run": "d2b5d7e5f0b84f2bf33f018bdea35c8d668829cf6d1b984d1d1c1a0166dcf6f8",
+      "state": "completed",
+      "tasks": [
+        {
+          "attempts": [
+            "interrupted",
+            "passed"
+          ],
+          "name": "markdown",
+          "state": "passed"
+        }
+      ]
+    }
+  ],
+  "schema": "sykli-commit-status.v1",
+  "tree": "082049031ef7229d96fc5b9fcd9baccf6a7af9a7",
+  "trust": "established: a valid receipt schema; records consistent with each other and the contract; the contract's identity; the tree, and every declared input's bytes and execute bit, read from the checkout, or with --commit from the commit (save an input the run itself generates), never from the receipt (an input a checkout converts, as a checkout of the commit converts it); every contract input's, read from beside a contract outside the repository, with or without --commit\nnot established: where the receipt came from, who produced it, that its tasks ran, or anything they read that is not a declared input. Receipts are unsigned: an outcome rewritten to passed, or a receipt recomputed in full for a commit with consistent digests, verifies; with --commit, the bytes of an input a task outputs are the receipt's claim (only that task's own inputs are established); and a converted input is bound only as the commit's attributes and this repository's configuration convert it",
+  "unreadable_runs": [],
+  "verdict": "passed"
+}

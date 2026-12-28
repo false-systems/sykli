@@ -1,0 +1,52 @@
+{
+  "base": {
+    "branch": "main",
+    "commit": "b343632d5429648c75df2aafb0c9df3235161e31"
+  },
+  "branches": [
+    {
+      "ahead": 1,
+      "behind": 0,
+      "branch": "feature",
+      "commit": "7dfae9857d8d57709b69eefeb904a4f3af210dd3",
+      "current": true,
+      "land": {
+        "approval": "not-needed",
+        "approved_by": null,
+        "needs": {
+          "changes_land": false,
+          "person": false,
+          "review": true,
+          "touched": []
+        },
+        "person": [],
+        "review": "required"
+      },
+      "proof": "proven",
+      "review": "none",
+      "reviewer": null,
+      "tree": "508fc61081a73d265475d2c7b8c93f8f4b222500"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "main",
+      "commit": "b343632d5429648c75df2aafb0c9df3235161e31",
+      "current": false,
+      "land": {
+        "approval": "-",
+        "approved_by": null,
+        "needs": null,
+        "person": [],
+        "review": "required"
+      },
+      "proof": "proven",
+      "review": "-",
+      "reviewer": null,
+      "tree": "4eb8951cb207ae1be6f30725dd523f297b2138d7"
+    }
+  ],
+  "remote": "origin",
+  "schema": "sykli-branch-status.v1",
+  "warnings": []
+}

@@ -3018,6 +3018,50 @@ pub(crate) mod tests {
         );
     }
 
+    /// The golden fixture of the contract, kept byte-identical from this
+    /// clone's `refs/notes/sykli/review`: the note on tree `5fc1504f…`
+    /// (WP-11 review round 2, head `0e0ca98…`). The production reader must
+    /// accept it and read every field the spec in `docs/contracts/` names;
+    /// a note on another tree or with another schema is an error, never
+    /// "no review".
+    #[test]
+    fn the_golden_fixture_reads_through_record_of() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("sykli-review.v1.fixture.json");
+        let bytes = fs::read(&path).unwrap();
+        let tree = "5fc1504f7546255c320591b51c4599f110aa8cc5";
+        let record = record_of(&bytes, tree).unwrap();
+        assert_eq!(record.schema, "sykli-review.v1");
+        assert_eq!(record.tree, tree);
+        assert_eq!(record.head, "0e0ca98aa4ecd57b31ffe2f575f0738006f34ea5");
+        assert_eq!(record.base, "9eb4e3f25921b75afc3ab182b746c679ded04ca1");
+        assert_eq!(record.level, Level::Look);
+        assert_eq!(record.findings.len(), 1);
+        assert_eq!(record.findings[0].level, Level::Look);
+        assert!(!record.findings[0].text.is_empty());
+        assert_eq!(record.reviewer, "codex");
+        assert_eq!(record.independent, Independent::Unknown);
+        assert!(record.at > 0);
+        assert!(record.overruled.is_none());
+        assert_eq!(record.prompt.as_deref(), Some("sykli-review-prompt.v3"));
+        assert_eq!(record.addressed_reviewer, Some(false));
+        assert_eq!(record.verdict_like_lines, Some(0));
+        let program = record.reviewer_program.as_ref().unwrap();
+        assert_eq!(program.sha256.len(), 64);
+        assert!(program.interpreter.is_some());
+        assert_eq!(
+            record.follows.as_deref(),
+            Some("182d7b45a705f68af89a0fc0e60185d67cea9ef5")
+        );
+        // A note on another tree is an error, never "no review".
+        assert!(record_of(&bytes, "0000000000000000000000000000000000000000").is_err());
+        // Another schema is rejected, as the hook rejects it.
+        let mut forged: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        forged["schema"] = serde_json::json!("sykli-review.v2");
+        assert!(record_of(&serde_json::to_vec(&forged).unwrap(), tree).is_err());
+    }
+
     #[test]
     fn a_review_says_which_file_reviewed_and_what_it_held() {
         let root = branch_repo("review-evidence");
