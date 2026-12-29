@@ -1,0 +1,30 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "248aa5bc38a118117b9408110520d6cb5c8d1a06",
+  "head": "bba610a1ae80743672186828d6064c4a83ef52fa",
+  "base": "2817c9439075b701affc057bd8c2f41ccf5810ed",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:529 The earlier publication race remains because `status_document` reads the note again after the byte comparison, so a concurrent review can replace it during `gh pr view` and cause this run to comment another verdict while returning its own exit code."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798544695,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "f1bb1580f88b320be0fcf3104cf7af055797ed74"
+}
