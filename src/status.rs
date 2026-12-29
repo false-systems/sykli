@@ -711,7 +711,7 @@ fn emit_proof(
     at: &CommitAt,
     document: &serde_json::Value,
 ) -> Result<String, String> {
-    let facts = proof_facts(judged, at, document);
+    let facts = proof_facts(repository, judged, at, document);
     let (value, bytes) = crate::proof::proof_envelope(&facts)?;
     let id = value["id"].as_str().unwrap_or("?").to_owned();
     crate::proof::publish_proof(&repository.common_dir, &id, &bytes)?;
@@ -722,15 +722,21 @@ fn emit_proof(
 /// evaluation and the facts the evaluation read. The snapshot (S-1) names
 /// the contract (repo-relative path, hash, lock file digest), the tree, each
 /// task's declared inputs as the commit stores them, the semantic evaluator
-/// identity (S-4) and the evidence references — the digests of the receipts
-/// the evaluation judged. Status probes no runtime, so the snapshot carries
-/// none.
+/// identity (S-4) and the evidence references — every piece of evidence the
+/// evaluation read: the judged receipts' digests, the runs with their state
+/// and start time, and the gaps. Status probes no runtime, so the snapshot
+/// carries none. Every string copied from raw evidence — a contract's task
+/// names above all — is sanitized like the v2 projector sanitizes it (X-6):
+/// a contract whose task name is a path must not smuggle an absolute path
+/// into the proof.
 #[cfg(unix)]
 fn proof_facts(
+    repository: &repo::Repository,
     judged: &Judged,
     at: &CommitAt,
     document: &serde_json::Value,
 ) -> crate::proof::ProofFacts {
+    let roots = sanitized_roots(repository);
     let tasks = judged
         .contract
         .tasks
@@ -741,26 +747,53 @@ fn proof_facts(
                 if let Some(declared) = read.tasks.get(&task.name) {
                     for (name, path) in declared {
                         if let Some(digest) = read.stored.get(path) {
-                            inputs.insert(name.clone(), digest.clone());
+                            inputs.insert(safe_with(&roots, name), digest.clone());
                         }
                     }
                 }
             }
             crate::proof::SnapshotTask {
-                name: task.name.clone(),
+                name: safe_with(&roots, &task.name),
                 inputs,
                 inherited: std::collections::BTreeMap::new(),
                 contract_inputs: std::collections::BTreeMap::new(),
             }
         })
         .collect();
-    let mut evidence = document["current"]
+    // The evidence references name everything the evaluation read, so two
+    // evaluations that produced different verdicts never share a snapshot
+    // identity: the judged receipts by digest, the runs by id, state and
+    // start time (a running task or an unreadable receipt changes the
+    // verdict without changing any receipt), and the gaps by code, scope,
+    // run and record. Every component comes from the sanitized projection.
+    let mut evidence = Vec::new();
+    for entry in document["current"]
         .as_array()
         .into_iter()
         .flatten()
         .chain(document["historical"].as_array().into_iter().flatten())
-        .filter_map(|entry| entry["digest"].as_str().map(str::to_owned))
-        .collect::<Vec<_>>();
+    {
+        if let Some(digest) = entry["digest"].as_str() {
+            evidence.push(format!("receipt:{digest}"));
+        }
+    }
+    for run in document["runs"].as_array().into_iter().flatten() {
+        evidence.push(format!(
+            "run:{}:{}:{}",
+            run["run"].as_str().unwrap_or("?"),
+            run["state"].as_str().unwrap_or("?"),
+            run["started_at_ms"].as_u64().unwrap_or(0)
+        ));
+    }
+    for gap in document["evidence_gaps"].as_array().into_iter().flatten() {
+        evidence.push(format!(
+            "gap:{}:{}:{}:{}",
+            gap["code"].as_str().unwrap_or("?"),
+            gap["scope"].as_str().unwrap_or("?"),
+            gap["run"].as_str().unwrap_or("-"),
+            gap["record"].as_str().unwrap_or("-")
+        ));
+    }
     evidence.sort();
     evidence.dedup();
     let contract_path = document["contract"]["path"].as_str().map(str::to_owned);
@@ -826,6 +859,42 @@ struct ShadowV2<'a> {
 }
 
 #[cfg(unix)]
+/// The private roots every emitted string is sanitized against, shared by
+/// the projectors and the proof snapshot.
+#[cfg(unix)]
+fn sanitized_roots(repository: &repo::Repository) -> Vec<String> {
+    crate::evaluate::private_roots(repository)
+}
+
+/// `sanitize` over given roots.
+#[cfg(unix)]
+fn sanitize_with(roots: &[String], text: &str) -> String {
+    crate::evaluate::sanitize(text, roots)
+}
+
+/// The v2 projector's `safe` (review fix, second adversarial review L1):
+/// sanitize, then reduce anything still reading as an absolute path to its
+/// basename — a spelling of a root sanitize does not know (macOS /var
+/// versus /private/var), or a path outside every root. Sentence messages
+/// keep `sanitize`; the residual limitation there is recorded for the owner
+/// register. Shared by the projectors and the proof snapshot, so no
+/// identifier copied from raw evidence carries an absolute path into any
+/// emitted document (X-6).
+#[cfg(unix)]
+fn safe_with(roots: &[String], text: &str) -> String {
+    let sanitized = sanitize_with(roots, text);
+    if sanitized.starts_with('/') {
+        let trimmed = sanitized.trim_end_matches('/');
+        if trimmed.is_empty() {
+            "?".to_string()
+        } else {
+            trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
+        }
+    } else {
+        sanitized
+    }
+}
+
 fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
     let ShadowV2 {
         judged,
@@ -840,29 +909,9 @@ fn project_v2(shadow: ShadowV2<'_>) -> serde_json::Value {
         listing,
     } = shadow;
     use serde_json::json;
-    let roots = crate::evaluate::private_roots(repository);
-    let sanitize = |text: &str| crate::evaluate::sanitize(text, &roots);
-    // Review fix (second adversarial review, L1): no identifier copied from
-    // raw evidence may carry an absolute path into the path-free v2
-    // document. sanitize strips the private roots; anything that still
-    // reads as an absolute path afterwards — a spelling of a root sanitize
-    // does not know (macOS /var versus /private/var), or a path outside
-    // every root — is reduced to its basename, the same spelling sanitize
-    // itself uses for a matched root. Sentence messages keep sanitize; the
-    // residual limitation there is recorded for the owner register.
-    let safe = |text: &str| {
-        let sanitized = sanitize(text);
-        if sanitized.starts_with('/') {
-            let trimmed = sanitized.trim_end_matches('/');
-            if trimmed.is_empty() {
-                "?".to_string()
-            } else {
-                trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
-            }
-        } else {
-            sanitized
-        }
-    };
+    let roots = sanitized_roots(repository);
+    let sanitize = |text: &str| sanitize_with(&roots, text);
+    let safe = |text: &str| safe_with(&roots, text);
 
     // The contract path, repo-relative or null; a relative CLI path is
     // resolved against the working directory first.

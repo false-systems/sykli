@@ -482,34 +482,59 @@ fn proof_budget() -> usize {
         .unwrap_or(PROOF_BUDGET)
 }
 
-/// Publish a proof envelope under `<common>/sykli/proofs/` (S-2): the
-/// directory is verified component by component, never through a symbolic
-/// link (as the occurrence store verifies its own), and the bytes go through
-/// `canonical::publish` — a synced temporary, an exclusive hard link, a
-/// synced directory; an identical file already there is accepted, a
-/// differing one is a conflict. Retention (S-3) runs on every publish, as
-/// the occurrence store's does.
-pub(crate) fn publish_proof(common: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
-    if !valid_id(id) {
-        return Err(format!("invalid proof id {id:?}"));
-    }
-    let mut directory = common.to_owned();
-    for component in ["sykli", "proofs"] {
-        directory.push(component);
-        match fs::create_dir(&directory) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(err(error)),
+/// `<common>/<components…>`, verified component by component, never through
+/// a symbolic link (as the occurrence store verifies its own directory):
+/// each component must be a real directory, created when `create` and
+/// absent. Err when a component is a link or not a directory, or is absent
+/// without `create`.
+fn verified_directory(common: &Path, components: &[&str], create: bool) -> Result<PathBuf, String> {
+    let mut path = common.to_owned();
+    for component in components {
+        path.push(component);
+        if create {
+            match fs::create_dir(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(err(error)),
+            }
         }
-        if !fs::symlink_metadata(&directory).map_err(err)?.is_dir() {
+        let meta = fs::symlink_metadata(&path).map_err(err)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
             return Err(format!(
                 "{} is not a real directory; not writing through it",
-                directory.display()
+                path.display()
             ));
         }
     }
-    crate::canonical::publish(&directory.join(proof_file_name(id)), bytes)?;
-    prune_proofs(common, proof_budget())
+    Ok(path)
+}
+
+/// Publish a proof envelope under `<common>/sykli/proofs/` (S-2), with the
+/// retention budget given (S-3): the directory is verified component by
+/// component, never through a symbolic link, and the bytes go through
+/// `canonical::publish` — a synced temporary, an exclusive hard link, a
+/// synced directory; an identical file already there is accepted, a
+/// differing one is a conflict. Retention runs on every publish, as the
+/// occurrence store's does.
+pub(crate) fn publish_proof(common: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
+    publish_proof_with_budget(common, id, bytes, proof_budget())
+}
+
+/// `publish_proof` with an explicit retention budget, so a test pins the
+/// policy without reading the process environment.
+fn publish_proof_with_budget(
+    common: &Path,
+    id: &str,
+    bytes: &[u8],
+    budget: usize,
+) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err(format!("invalid proof id {id:?}"));
+    }
+    // Verified component by component, never through a symbolic link.
+    verified_directory(common, &["sykli", "proofs"], true)?;
+    crate::canonical::publish(&proofs_directory(common).join(proof_file_name(id)), bytes)?;
+    prune_proofs(common, budget)
 }
 
 /// Whether a path is a well-named proof file: `<64 lowercase hex>.json`.
@@ -538,12 +563,18 @@ fn prune_proofs(common: &Path, budget: usize) -> Result<(), String> {
     if budget == 0 {
         return Ok(());
     }
-    let directory = proofs_directory(common);
+    // Read-only verification: a link or a non-directory means retention
+    // stops here, never reads or removes through it. Retention is
+    // best-effort and must never destroy evidence it cannot verify.
+    let Ok(directory) = verified_directory(common, &["sykli", "proofs"], false) else {
+        return Ok(());
+    };
     let Ok(entries) = fs::read_dir(&directory) else {
         return Ok(());
     };
     let proofs = entries
         .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.path())
         .filter(|path| is_proof_file(path))
         .collect::<Vec<_>>();
@@ -569,17 +600,20 @@ fn prune_proofs(common: &Path, budget: usize) -> Result<(), String> {
     keyed.sort();
     let over = keyed.len() - budget;
     for (_, _, path) in keyed.into_iter().take(over) {
-        // The tombstone is written before the file goes, as a run's is:
-        // what a consumer needs to know (what the proof said) never goes
-        // with it silently.
-        let _ = note_pruned_proof(common, &path);
-        let _ = fs::remove_file(&path);
+        // The tombstone is written before the file goes, as a run's is, and
+        // the file goes only when the tombstone was written: an unwritable
+        // tombstone directory keeps the proof rather than destroying the
+        // evidence silently (mirroring remove_run for runs).
+        if note_pruned_proof(common, &path).is_ok() {
+            let _ = fs::remove_file(&path);
+        }
     }
     bound_proof_tombstones(common)
 }
 
 /// `<common>/sykli/proofs/pruned`: a note of each evicted proof, at most
 /// `PROOF_TOMBSTONE_BUDGET`, the oldest removed first.
+#[cfg(test)]
 fn proof_tombstones(common: &Path) -> PathBuf {
     proofs_directory(common).join("pruned")
 }
@@ -592,7 +626,7 @@ fn note_pruned_proof(common: &Path, path: &Path) -> Result<(), String> {
     let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
         return Ok(());
     };
-    let directory = proof_tombstones(common);
+    let directory = verified_directory(common, &["sykli", "proofs", "pruned"], true)?;
     let tombstone = directory.join(format!("{stem}.json"));
     if tombstone.exists() {
         return Ok(());
@@ -619,18 +653,23 @@ fn note_pruned_proof(common: &Path, path: &Path) -> Result<(), String> {
             "recorded_at": Value::Null,
         }),
     };
-    crate::hook::ensure_directory(&directory, |path| fs::create_dir_all(path))?;
     crate::canonical::publish(&tombstone, &serde_json::to_vec(&note).map_err(err)?)
 }
 
 /// Keep at most `PROOF_TOMBSTONE_BUDGET` tombstones, the oldest removed
-/// first, mirroring `bound_tombstones` for runs.
+/// first, mirroring `bound_tombstones` for runs. The directory is verified
+/// read-only, never followed through a link, and only real files count — a
+/// link named like a tombstone is left alone, never removed through.
 fn bound_proof_tombstones(common: &Path) -> Result<(), String> {
-    let Ok(entries) = fs::read_dir(proof_tombstones(common)) else {
+    let Ok(directory) = verified_directory(common, &["sykli", "proofs", "pruned"], false) else {
+        return Ok(());
+    };
+    let Ok(entries) = fs::read_dir(&directory) else {
         return Ok(());
     };
     let mut notes = entries
         .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect::<Vec<_>>();
     if notes.len() <= PROOF_TOMBSTONE_BUDGET {
@@ -1107,14 +1146,16 @@ mod tests {
     }
 
     /// Publish one proof with a distinct commit and recording second, so
-    /// every proof has a distinct id and a distinct eviction order key.
+    /// every proof has a distinct id and a distinct eviction order key. The
+    /// budget is explicit, so the process environment cannot change what
+    /// the test publishes.
     fn publish(common: &Common, marker: u8) -> String {
         let mut facts = facts();
         facts.commit = format!("{marker:040x}");
         facts.recorded_at = format!("2026-12-28T12:00:{:02}Z", marker);
         let (value, bytes) = proof_envelope(&facts).unwrap();
         let id = value["id"].as_str().unwrap().to_owned();
-        publish_proof(&common.0, &id, &bytes).unwrap();
+        publish_proof_with_budget(&common.0, &id, &bytes, PROOF_BUDGET).unwrap();
         id
     }
 
@@ -1122,6 +1163,7 @@ mod tests {
         let mut kept = fs::read_dir(proofs_directory(&common.0))
             .unwrap()
             .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
             .map(|entry| entry.path())
             .filter(|path| is_proof_file(path))
             .filter_map(|path| {
@@ -1144,13 +1186,13 @@ mod tests {
         assert_eq!(envelope_identity(PROOF_SCHEMA, &value).unwrap(), id);
         // Re-publishing the identical bytes is accepted; differing bytes at
         // the same name are a conflict, never an overwrite (ARC-004).
-        publish_proof(&common.0, &id, &bytes).unwrap();
+        publish_proof_with_budget(&common.0, &id, &bytes, PROOF_BUDGET).unwrap();
         let mut tampered = value.clone();
         tampered["payload"]["verdict"] = Value::String("failed".to_owned());
         let tampered = canonical_value(&tampered).unwrap();
-        assert!(publish_proof(&common.0, &id, &tampered).is_err());
+        assert!(publish_proof_with_budget(&common.0, &id, &tampered, PROOF_BUDGET).is_err());
         // An invalid id is refused before anything is written.
-        assert!(publish_proof(&common.0, "sha256:short", b"{}").is_err());
+        assert!(publish_proof_with_budget(&common.0, "sha256:short", b"{}", PROOF_BUDGET).is_err());
     }
 
     #[test]
@@ -1202,5 +1244,82 @@ mod tests {
         bound_proof_tombstones(&common.0).unwrap();
         let kept = fs::read_dir(&directory).unwrap().flatten().count();
         assert_eq!(kept, PROOF_TOMBSTONE_BUDGET, "the oldest are removed first");
+    }
+
+    #[test]
+    fn an_unwritable_tombstone_directory_keeps_the_proof() {
+        // Review fix: the proof is removed only when its tombstone was
+        // written. A `pruned` path that is not a directory makes the
+        // tombstone write fail, so retention must keep the evidence rather
+        // than destroy it silently.
+        let common = Common::new("tombstone-fails");
+        let ids = (1..=2u8)
+            .map(|marker| publish(&common, marker))
+            .collect::<Vec<_>>();
+        fs::write(proof_tombstones(&common.0), b"not a directory").unwrap();
+        prune_proofs(&common.0, 1).unwrap();
+        assert_eq!(
+            kept_proofs(&common).len(),
+            2,
+            "the proof is kept when its tombstone cannot be written: {ids:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounding_tombstones_never_follows_a_symbolic_link() {
+        // Review fix: a `pruned` path that is a symbolic link is never read
+        // or removed through; the link's target keeps every file. The target
+        // holds more files than the budget, so following the link would
+        // remove some — the test fails if it ever does.
+        use std::os::unix::fs::symlink;
+        let common = Common::new("symlink-bound");
+        let victim = Common::new("symlink-victim");
+        for index in 0..(PROOF_TOMBSTONE_BUDGET + 5) {
+            fs::write(victim.0.join(format!("{index:064x}.json")), b"{}").unwrap();
+        }
+        fs::create_dir_all(proofs_directory(&common.0)).unwrap();
+        symlink(&victim.0, proof_tombstones(&common.0)).unwrap();
+        bound_proof_tombstones(&common.0).unwrap();
+        assert_eq!(
+            fs::read_dir(&victim.0).unwrap().flatten().count(),
+            PROOF_TOMBSTONE_BUDGET + 5,
+            "the link's target keeps every file"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pruning_never_counts_or_removes_a_symbolic_link() {
+        // Review fix: a link named like a proof inside the store is neither
+        // counted toward the budget nor removed, and pruning never reads
+        // through it.
+        use std::os::unix::fs::symlink;
+        let common = Common::new("symlink-prune");
+        let first = publish(&common, 1);
+        let second = publish(&common, 2);
+        let proofs = proofs_directory(&common.0);
+        let link = proofs.join(proof_file_name(&format!("sha256:{}", "f".repeat(64))));
+        symlink(proofs.join(proof_file_name(&first)), &link).unwrap();
+        // Two real proofs against a budget of one: the oldest real proof is
+        // evicted (its tombstone written to the real pruned/ directory),
+        // and the link is neither counted nor removed.
+        prune_proofs(&common.0, 1).unwrap();
+        assert!(
+            link.symlink_metadata().is_ok(),
+            "the link itself is left alone"
+        );
+        let bare = |id: &str| id.trim_start_matches("sha256:").to_owned();
+        assert_eq!(
+            kept_proofs(&common),
+            vec![bare(&second)],
+            "the oldest real proof is evicted and the link is not counted"
+        );
+        assert!(
+            proof_tombstones(&common.0)
+                .join(proof_file_name(&first))
+                .exists(),
+            "the evicted proof left a tombstone"
+        );
     }
 }

@@ -2615,8 +2615,12 @@ fn cl02_s_shadow_proof_envelope_is_opt_in_and_content_addressed() {
         "--json",
     ];
     // Default off: unset, and any value but `1`, publish nothing and keep
-    // the v1 document byte-identical.
-    let baseline = f.output(&args);
+    // the v1 document byte-identical. The variable is cleared explicitly,
+    // so a suite run with the feature enabled in the environment still
+    // exercises the default-off case.
+    let mut baseline_command = f.sykli(&args);
+    baseline_command.env_remove("SYKLI_PROOF_ENVELOPES");
+    let baseline = baseline_command.output().unwrap();
     assert_eq!(
         baseline.status.code(),
         Some(0),
@@ -2625,6 +2629,7 @@ fn cl02_s_shadow_proof_envelope_is_opt_in_and_content_addressed() {
     );
     for value in [None, Some("0")] {
         let mut command = f.sykli(&args);
+        command.env_remove("SYKLI_PROOF_ENVELOPES");
         if let Some(value) = value {
             command.env("SYKLI_PROOF_ENVELOPES", value);
         }
@@ -2713,7 +2718,22 @@ fn cl02_s_shadow_proof_envelope_is_opt_in_and_content_addressed() {
         Some(64),
         "{proof}"
     );
-    assert_eq!(snapshot["evidence"].as_array().unwrap().len(), 1, "{proof}");
+    // The evidence references name the receipt and the run (review fix:
+    // every piece of evidence the evaluation read, not only receipts).
+    let evidence = snapshot["evidence"].as_array().unwrap();
+    assert_eq!(evidence.len(), 2, "{proof}");
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("receipt:")),
+        "{proof}"
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("run:")),
+        "{proof}"
+    );
     // Content-addressed: the file name is the id's bare digest.
     let id = proof["id"].as_str().unwrap();
     assert!(id.starts_with("sha256:"), "{id}");
@@ -2728,6 +2748,70 @@ fn cl02_s_shadow_proof_envelope_is_opt_in_and_content_addressed() {
     assert!(
         !said.contains(private),
         "the proof envelope leaked an absolute private path: {said}"
+    );
+}
+
+/// CL-02-S review fix: the proof snapshot sanitizes task names like the v2
+/// projector does — a contract whose task name is an absolute path must not
+/// smuggle it into the proof envelope (X-6) — and the evidence references
+/// name the runs as well as the receipts, so two evaluations that produced
+/// different verdicts never share a snapshot identity.
+#[test]
+fn cl02_s_proof_snapshot_sanitizes_task_names_and_names_all_evidence() {
+    let f = Fixture::new("cl02sproofnames", "one\n", |base| {
+        vec![(
+            format!("{}/secret-task", base.join("repo").display()),
+            "cat file.txt > /dev/null".into(),
+            vec![],
+        )]
+    });
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    let out = f
+        .sykli(&args)
+        .env("SYKLI_PROOF_ENVELOPES", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let proofs = f.repo.join(".git/sykli/proofs");
+    let published = fs::read_dir(&proofs)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    assert_eq!(published.len(), 1, "{published:?}");
+    let bytes = fs::read(&published[0]).unwrap();
+    let said = text(&bytes);
+    let private = f.base.to_str().unwrap();
+    assert!(
+        !said.contains(private),
+        "the proof envelope leaked an absolute private path: {said}"
+    );
+    let proof: Value = serde_json::from_slice(&bytes).unwrap();
+    let tasks = proof["input_snapshot"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1, "{proof}");
+    assert_eq!(tasks[0]["name"], "secret-task", "{proof}");
+    let evidence = proof["input_snapshot"]["evidence"].as_array().unwrap();
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("receipt:")),
+        "{proof}"
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("run:")),
+        "{proof}"
     );
 }
 
