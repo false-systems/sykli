@@ -1,0 +1,45 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "bc789b5402e7bcfde7a99a27f01bb69ce52696b5",
+  "head": "039a41eec23990736c95882178d37f6301761054",
+  "base": "15e1700a09d5925320f50bb535cf147cb133c159",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/status.rs:750 The snapshot copies raw task names, leaking absolute private paths into proof envelopes for the valid contracts already exercised by `wp02_d_v2_task_names_are_sanitized_not_copied`."
+    },
+    {
+      "level": "blocking",
+      "text": "src/proof.rs:575 Ignoring tombstone publication errors and deleting the proof anyway silently destroys evidence when the tombstone directory is unwritable or the disk is full."
+    },
+    {
+      "level": "blocking",
+      "text": "src/proof.rs:629 Retention follows a symlink at `proofs/pruned` and removes arbitrary files from its target when it contains more than 1000 entries, even after `ensure_directory` rejected that symlink."
+    },
+    {
+      "level": "look",
+      "text": "src/status.rs:757 The snapshot identifies evidence only by receipt digests, so an evaluation with no evidence and one with a running task or an unreadable receipt can share an identity despite producing different verdicts."
+    },
+    {
+      "level": "look",
+      "text": "tests/runs.rs:2621 The default-off test inherits `SYKLI_PROOF_ENVELOPES` from the environment, so running the suite with the new feature enabled fails before exercising the explicit opt-in case."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798506341,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
