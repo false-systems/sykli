@@ -271,9 +271,17 @@ jobs:
       # existing installation on this Mac, on the explicit PATH above, and
       # authenticated through the runner user's existing `codex login`. The
       # auth check is the lightest honest one that burns no review: the auth
-      # file exists, is non-empty, and parses as JSON (node is on PATH
-      # because codex itself needs it). No credential value is read into
-      # the log, and no API is called.
+      # file exists, is non-empty, and holds a tokens object (the
+      # subscription-login shape) — so `{}`, `null`, or a tokenless file do
+      # not pass as authenticated. No credential value is read into the log
+      # and no API is called. node performs the parse because codex itself
+      # is a node script, so node is guaranteed on PATH wherever codex runs.
+      # The command selects the first installed reviewer whose profile allows
+      # review and who is not the change's author; on this Mac that is codex
+      # (claude is not installed, and the gemini/opencode/pi/vibe profiles
+      # cannot review), so this check covers the credential the command can
+      # use — a codex-authored change leaves no independent reviewer and
+      # fails closed, exactly as a local review does.
       - name: "Preflight: codex is installed and authenticated"
         run: |
           set -e
@@ -294,8 +302,8 @@ jobs:
             echo "review-pr: the codex auth file at $auth is empty (the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
             exit 2
           fi
-          if ! node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$auth" 2>/dev/null; then
-            echo "review-pr: the codex auth file at $auth is not readable JSON: failing closed (W-5)" >&2
+          if ! node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const t=d&&typeof d==="object"?d.tokens:null;if(!t||typeof t!=="object"||!Object.keys(t).length)process.exit(1)' "$auth" 2>/dev/null; then
+            echo "review-pr: the codex auth file at $auth holds no readable login tokens (valid JSON with a non-empty tokens object; the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
             exit 2
           fi
           echo "review-pr: codex present and authenticated via the runner user's existing login"
