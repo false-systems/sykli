@@ -1,0 +1,38 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "aa77ed6139a2fe1963143c63cabf80abb49a8dc2",
+  "head": "6b34010ac35c5d4e24f1729bf9c4f43022b85929",
+  "base": "a9320ce708fe9929e5fb0e5a53c45c7090affdfd",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:145 The earlier runner-security blocker remains because a pull request can modify the workflow itself and execute arbitrary steps under the Mac owner’s account, exposing local credentials despite the base-only build, as [GitHub’s security guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) warns."
+    },
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:305 The earlier language-policy blocker remains because the expanded inline Node program violates the supplied global AGENTS.md prohibition on JavaScript CI helpers."
+    },
+    {
+      "level": "look",
+      "text": ".github/workflows/ci.yml:305 The revised preflight still reports authentication for unusable credentials such as `{\"tokens\":{\"access_token\":\"\"}}` because it checks only whether the object has keys."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798549587,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "afd0b9e0d31d8ddbc98edc156b57853d8aa28e59"
+}
