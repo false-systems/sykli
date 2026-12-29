@@ -280,6 +280,37 @@ impl Capture {
     }
 }
 
+#[cfg(test)]
+impl Capture {
+    /// A frozen capture for the purity pins (CL-02-S S-5): every read
+    /// `evaluate` may rely on is pre-filled, and any cache MISS answers Err
+    /// (or, for `spelled`, the path unchanged) instead of reading the file
+    /// system — so a test that gets a judgement or verdict it did not pin
+    /// fails loudly, which is what makes this a pin on the read set and not
+    /// just on the output.
+    fn frozen(
+        listing: runs::RunsOfTree,
+        kept: Vec<Kept>,
+        read_ok: HashSet<String>,
+        read_gaps: Vec<Gap>,
+        known: HashMap<String, Result<runs::Known, String>>,
+        judge: HashMap<PathBuf, Result<Vec<Check>, String>>,
+    ) -> Self {
+        Self {
+            roots: Vec::new(),
+            root_spellings: vec!["/repo".to_owned()],
+            listing,
+            kept,
+            read_ok,
+            read_gaps,
+            known: RefCell::new(known),
+            judge: RefCell::new(judge),
+            spelled: RefCell::new(HashMap::new()),
+            frozen: true,
+        }
+    }
+}
+
 /// Capture the world reads of one evaluation (CL-02-S S-5): the private
 /// roots, the repository root's spellings, the runs of the evaluated tree,
 /// and every kept receipt (both read loops), recording unreadable ones as
@@ -1808,4 +1839,533 @@ pub(super) fn describe_branches(status: &serde_json::Value) -> String {
         text.push_str("no local branch\n");
     }
     text
+}
+
+/// The purity pins for the S-5 split (CL-02-S, sykli#168): `evaluate` runs
+/// over a frozen `Capture` — every read pre-filled, any cache miss answered
+/// with Err instead of a file-system read — so these tests pin not just the
+/// output but the exact read set the pure core relies on. A receipt the
+/// tree filter or the digest dedup excludes is never judged (no judge entry
+/// is provided for it, so judging it would surface as `unverifiable`); a run
+/// a receipt names must be in the `known` cache or the evaluation aborts.
+#[cfg(test)]
+mod purity_tests {
+    use super::{Capture, Kept, Shadow, evaluate};
+    use crate::evaluate::{Gap, GapCode, Scope};
+    use crate::{Check, CommitAt, Judged, NOT_VERIFIABLE, repo, runs};
+    use serde_json::{Value, json};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::path::{Path, PathBuf};
+    use sykli::{CONTRACT_SCHEMA, Contract, Task, sha256};
+
+    const TREE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OTHER_TREE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const CONTRACT_HASH: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const OTHER_CONTRACT: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+    fn task(name: &str) -> Task {
+        Task {
+            name: name.to_owned(),
+            run: "true".to_owned(),
+            workdir: None,
+            env: BTreeMap::new(),
+            after: Vec::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            runtime: None,
+            inherit: Vec::new(),
+            contract_inputs: Vec::new(),
+            reuse: true,
+        }
+    }
+
+    fn judged() -> Judged {
+        Judged {
+            contract: Contract {
+                schema: CONTRACT_SCHEMA.to_owned(),
+                tasks: vec![task("build")],
+                land: None,
+            },
+            hash: CONTRACT_HASH.to_owned(),
+            lock: None,
+            lock_digest: None,
+            outside: None,
+            contract_inputs: None,
+        }
+    }
+
+    fn at() -> CommitAt {
+        CommitAt {
+            id: "e".repeat(40),
+            tree: TREE.to_owned(),
+            inputs: None,
+        }
+    }
+
+    fn repository() -> repo::Repository {
+        repo::Repository::at(PathBuf::from("/repo"), PathBuf::from("/repo/.git"))
+    }
+
+    /// A kept receipt naming `tree`, with `run` and its claim time. `name`
+    /// is also recorded inside the receipt so two differently-named receipts
+    /// have distinct digests. The path is synthetic and does not exist: a
+    /// frozen `spelled` answers it unchanged, which is also what the real
+    /// `spelled` does for a path that does not resolve.
+    fn kept(name: &str, tree: &str, run: Option<&str>, started_at_ms: u64, outcome: &str) -> Kept {
+        let receipt = json!({
+            "subject": {"tree_oid": tree},
+            "run": run,
+            "started_at_ms": started_at_ms,
+            "outcome": outcome,
+            "marker": name,
+        });
+        let bytes = serde_json::to_vec(&receipt).unwrap();
+        Kept {
+            path: PathBuf::from(format!("/repo/.sykli/receipts/{name}.json")),
+            bytes,
+            receipt,
+        }
+    }
+
+    fn digest(k: &Kept) -> String {
+        sha256(&k.bytes)
+    }
+
+    fn check(name: &'static str, ok: bool, failure_code: u8) -> Check {
+        Check {
+            name,
+            expected: "expected".to_owned(),
+            actual: "actual".to_owned(),
+            ok,
+            failure_code,
+        }
+    }
+
+    /// A run's status as the walk and the not_judged classification read it.
+    fn run_state(
+        run: &str,
+        started_at_ms: u64,
+        state: &str,
+        receipt_digest: &str,
+        journal_readable: bool,
+        contract_hash: &str,
+    ) -> runs::RunState {
+        runs::RunState {
+            status: json!({
+                "run": run,
+                "state": state,
+                "outcome": "passed",
+                "receipt": {
+                    "digest": receipt_digest,
+                    "path": format!("/repo/.sykli/receipts/{run}.json"),
+                    "kept": {"path": Value::Null},
+                },
+                "tasks": [],
+                "subject": {"dirty": false},
+            }),
+            journal_readable,
+            started_at_ms,
+            contract_hash: contract_hash.to_owned(),
+        }
+    }
+
+    /// A kept run's journal that concluded with the receipt digest `digest`.
+    fn known_completed(digest: &str) -> runs::Known {
+        runs::Known::Kept(Ok(json!({
+            "state": "completed",
+            "receipt": {"digest": digest},
+            "tasks": [],
+        })))
+    }
+
+    /// Run the pure `evaluate` over a frozen capture of the given reads.
+    /// `judge` is keyed by the receipt's (synthetic, unresolvable) path.
+    fn eval(
+        kept: Vec<Kept>,
+        runs: Vec<runs::RunState>,
+        read_ok: HashSet<String>,
+        known: HashMap<String, Result<runs::Known, String>>,
+        judge: HashMap<PathBuf, Result<Vec<Check>, String>>,
+    ) -> Result<Value, String> {
+        let judged = judged();
+        let at = at();
+        let repository = repository();
+        let capture = Capture::frozen(
+            runs::RunsOfTree {
+                runs,
+                gaps: Vec::new(),
+            },
+            kept,
+            read_ok,
+            Vec::new(),
+            known,
+            judge,
+        );
+        evaluate(
+            &judged,
+            &at,
+            Path::new("sykli.json"),
+            &repository,
+            Shadow::default(),
+            Vec::new(),
+            &capture,
+        )
+    }
+
+    #[test]
+    fn the_tree_filter_excludes_another_trees_receipt_before_judging() {
+        // No judge entry is provided for the other tree's receipt: were it
+        // judged, the frozen miss would surface it as `unverifiable`.
+        let mine = kept("mine", TREE, None, 1, "passed");
+        let other = kept("other", OTHER_TREE, None, 2, "passed");
+        let judge = HashMap::from([(mine.path.clone(), Ok(vec![]))]);
+        let doc = eval(
+            vec![mine, other],
+            vec![],
+            HashSet::new(),
+            HashMap::new(),
+            judge,
+        )
+        .unwrap();
+        let current = doc["current"].as_array().unwrap();
+        assert_eq!(current.len(), 1, "{doc}");
+        assert_eq!(current[0]["receipt"], "/repo/.sykli/receipts/mine.json");
+        assert_eq!(current[0]["judgement"], "verified");
+        assert!(
+            doc["historical"].as_array().unwrap().is_empty(),
+            "the other tree's receipt is filtered before judging: {doc}"
+        );
+    }
+
+    #[test]
+    fn the_digest_dedup_judges_a_repeated_receipt_only_once() {
+        // Same content, two paths: one digest, so the second is skipped
+        // before judging (no judge entry is provided for it).
+        let receipt = json!({
+            "subject": {"tree_oid": TREE},
+            "run": Value::Null,
+            "started_at_ms": 1,
+            "outcome": "passed",
+            "marker": "same",
+        });
+        let bytes = serde_json::to_vec(&receipt).unwrap();
+        let a = Kept {
+            path: PathBuf::from("/repo/.sykli/receipts/a.json"),
+            bytes: bytes.clone(),
+            receipt: receipt.clone(),
+        };
+        let b = Kept {
+            path: PathBuf::from("/repo/.sykli/receipts/b.json"),
+            bytes,
+            receipt,
+        };
+        assert_eq!(digest(&a), digest(&b), "same content, same digest");
+        let judge = HashMap::from([(a.path.clone(), Ok(vec![]))]);
+        let doc = eval(vec![a, b], vec![], HashSet::new(), HashMap::new(), judge).unwrap();
+        assert_eq!(doc["current"].as_array().unwrap().len(), 1, "{doc}");
+        assert_eq!(doc["current"][0]["receipt"], "/repo/.sykli/receipts/a.json");
+        assert!(doc["historical"].as_array().unwrap().is_empty(), "{doc}");
+    }
+
+    #[test]
+    fn the_first_failing_check_maps_to_its_judgement() {
+        // verified: no failing check. partial: "selection". failed:
+        // "outcome". unverifiable: the NOT_VERIFIABLE failure code, or a
+        // judge Err. not-applicable: any other failing check. verified,
+        // partial and failed are current; the rest historical.
+        type Case = (&'static str, Result<Vec<Check>, String>, &'static str, bool);
+        let cases: Vec<Case> = vec![
+            (
+                "verified",
+                Ok(vec![check("outcome", true, 0)]),
+                "verified",
+                true,
+            ),
+            (
+                "partial",
+                Ok(vec![check("selection", false, 1)]),
+                "partial",
+                true,
+            ),
+            (
+                "failed",
+                Ok(vec![check("outcome", false, 1)]),
+                "failed",
+                true,
+            ),
+            (
+                "unverifiable-code",
+                Ok(vec![check("inputs", false, NOT_VERIFIABLE)]),
+                "unverifiable",
+                false,
+            ),
+            (
+                "not-applicable",
+                Ok(vec![check("inputs", false, 3)]),
+                "not-applicable",
+                false,
+            ),
+            (
+                "unverifiable-err",
+                Err("receipt unreadable".to_owned()),
+                "unverifiable",
+                false,
+            ),
+        ];
+        let mut kept_all = Vec::new();
+        let mut judge_all = HashMap::new();
+        for (name, checks, _, _) in &cases {
+            let k = kept(name, TREE, None, 1, "passed");
+            judge_all.insert(k.path.clone(), checks.clone());
+            kept_all.push(k);
+        }
+        let doc = eval(kept_all, vec![], HashSet::new(), HashMap::new(), judge_all).unwrap();
+        for (name, _, judgement, is_current) in &cases {
+            let wanted = format!("/repo/.sykli/receipts/{name}.json");
+            let entry = doc["current"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .chain(doc["historical"].as_array().unwrap().iter())
+                .find(|entry| entry["receipt"] == wanted)
+                .unwrap_or_else(|| panic!("no entry for {name}: {doc}"));
+            assert_eq!(
+                entry["judgement"].as_str().unwrap(),
+                *judgement,
+                "{name}: {doc}"
+            );
+            let in_current = doc["current"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["receipt"] == wanted);
+            assert_eq!(in_current, *is_current, "{name} current/historical: {doc}");
+        }
+    }
+
+    #[test]
+    fn an_unconcluded_run_is_not_judged_and_not_recorded() {
+        // The run has not concluded with the receipt: `unconcluded`,
+        // historical, not recorded — and judge is never called (no judge
+        // entry is provided, so calling it would surface as `unverifiable`).
+        let k = kept("rcpt", TREE, Some("run1"), 1, "passed");
+        let known = HashMap::from([(
+            "run1".to_owned(),
+            Ok(runs::Known::Kept(Ok(json!({
+                "state": "running",
+                "receipt": {"digest": digest(&k)},
+                "tasks": [],
+            })))),
+        )]);
+        let doc = eval(vec![k], vec![], HashSet::new(), known, HashMap::new()).unwrap();
+        let historical = doc["historical"].as_array().unwrap();
+        assert_eq!(historical.len(), 1, "{doc}");
+        assert_eq!(historical[0]["judgement"], "unconcluded");
+        assert_eq!(historical[0]["recorded"], false);
+        assert!(doc["current"].as_array().unwrap().is_empty(), "{doc}");
+    }
+
+    #[test]
+    fn a_run_that_concluded_with_another_receipt_is_unrecorded() {
+        let k = kept("rcpt", TREE, Some("run1"), 1, "passed");
+        let known = HashMap::from([("run1".to_owned(), Ok(known_completed(&"f".repeat(64))))]);
+        let doc = eval(vec![k], vec![], HashSet::new(), known, HashMap::new()).unwrap();
+        let historical = doc["historical"].as_array().unwrap();
+        assert_eq!(historical.len(), 1, "{doc}");
+        assert_eq!(historical[0]["judgement"], "unrecorded");
+        assert_eq!(historical[0]["recorded"], false);
+    }
+
+    #[test]
+    fn a_run_that_concluded_with_the_receipt_is_recorded_and_judged() {
+        let k = kept("rcpt", TREE, Some("run1"), 1, "passed");
+        let known = HashMap::from([("run1".to_owned(), Ok(known_completed(&digest(&k))))]);
+        let judge = HashMap::from([(k.path.clone(), Ok(vec![]))]);
+        let doc = eval(vec![k], vec![], HashSet::new(), known, judge).unwrap();
+        let current = doc["current"].as_array().unwrap();
+        assert_eq!(current.len(), 1, "{doc}");
+        assert_eq!(current[0]["judgement"], "verified");
+        assert_eq!(current[0]["recorded"], true);
+    }
+
+    #[test]
+    fn a_pruned_run_is_recorded_only_when_its_tombstone_names_the_receipt() {
+        // Pruned, tombstone names this receipt: recorded, judged.
+        let k = kept("rcpt", TREE, Some("run1"), 1, "passed");
+        let note = json!({"state": "completed", "receipt": {"digest": digest(&k)}});
+        let known = HashMap::from([("run1".to_owned(), Ok(runs::Known::Pruned(note)))]);
+        let judge = HashMap::from([(k.path.clone(), Ok(vec![]))]);
+        let doc = eval(vec![k], vec![], HashSet::new(), known, judge).unwrap();
+        assert_eq!(doc["current"][0]["recorded"], true, "{doc}");
+        assert_eq!(doc["current"][0]["judgement"], "verified", "{doc}");
+
+        // Pruned without concluding with it: unconcluded, not recorded.
+        let k2 = kept("rcpt2", TREE, Some("run2"), 1, "passed");
+        let note2 = json!({"state": "failed", "receipt": {"digest": "f".repeat(64)}});
+        let known2 = HashMap::from([("run2".to_owned(), Ok(runs::Known::Pruned(note2)))]);
+        let doc2 = eval(vec![k2], vec![], HashSet::new(), known2, HashMap::new()).unwrap();
+        assert_eq!(doc2["historical"][0]["judgement"], "unconcluded", "{doc2}");
+        assert_eq!(doc2["historical"][0]["recorded"], false, "{doc2}");
+    }
+
+    #[test]
+    fn a_receipt_naming_an_unknown_run_is_judged_but_not_recorded() {
+        let k = kept("rcpt", TREE, Some("run1"), 1, "passed");
+        let known = HashMap::from([("run1".to_owned(), Ok(runs::Known::Unknown))]);
+        let judge = HashMap::from([(k.path.clone(), Ok(vec![]))]);
+        let doc = eval(vec![k], vec![], HashSet::new(), known, judge).unwrap();
+        assert_eq!(doc["current"][0]["judgement"], "verified", "{doc}");
+        assert_eq!(doc["current"][0]["recorded"], false, "{doc}");
+    }
+
+    #[test]
+    fn a_newer_complete_run_supersedes_an_older_runs_gap() {
+        // A complete readable run (concluded, journal read, its receipt
+        // digest read and judged full-coverage) supersedes the gaps of every
+        // run it is strictly newer than: the older run's unreadable journal
+        // is historical, so the v1 document is emitted, not refused.
+        let complete = kept("complete", TREE, None, 10, "passed");
+        let complete_digest = digest(&complete);
+        let judge = HashMap::from([(complete.path.clone(), Ok(vec![]))]); // verified -> full_proof
+        let runs = vec![
+            run_state(
+                "newcomplete",
+                10,
+                "completed",
+                &complete_digest,
+                true,
+                CONTRACT_HASH,
+            ),
+            run_state(
+                "oldgapped",
+                5,
+                "completed",
+                &"f".repeat(64),
+                false,
+                CONTRACT_HASH,
+            ),
+        ];
+        let read_ok = HashSet::from([complete_digest.clone()]);
+        let doc = eval(vec![complete], runs, read_ok, HashMap::new(), judge).unwrap();
+        assert_eq!(doc["verdict"], "passed", "{doc}");
+    }
+
+    #[test]
+    fn a_gap_wins_a_started_at_ms_tie_against_a_complete_run() {
+        // Same start time: the gap is current-affecting (a gap wins a tie),
+        // so the v1 document refuses.
+        let complete = kept("complete", TREE, None, 5, "passed");
+        let complete_digest = digest(&complete);
+        let judge = HashMap::from([(complete.path.clone(), Ok(vec![]))]);
+        let runs = vec![
+            run_state(
+                "complete",
+                5,
+                "completed",
+                &complete_digest,
+                true,
+                CONTRACT_HASH,
+            ),
+            run_state(
+                "gapped",
+                5,
+                "completed",
+                &"f".repeat(64),
+                false,
+                CONTRACT_HASH,
+            ),
+        ];
+        let read_ok = HashSet::from([complete_digest.clone()]);
+        let result = eval(vec![complete], runs, read_ok, HashMap::new(), judge);
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("current proof is unknown"),
+            "a current-affecting gap refuses the v1 document: {error}"
+        );
+    }
+
+    #[test]
+    fn the_walk_is_scoped_to_the_evaluated_contract() {
+        // A run under another contract neither creates nor clears this
+        // contract's gaps: its unreadable journal is not this evaluation's
+        // gap, so nothing refuses the document.
+        let mine = kept("mine", TREE, None, 1, "passed");
+        let judge = HashMap::from([(mine.path.clone(), Ok(vec![]))]);
+        let runs = vec![run_state(
+            "othercontract",
+            1,
+            "completed",
+            &"f".repeat(64),
+            false,
+            OTHER_CONTRACT,
+        )];
+        let doc = eval(vec![mine], runs, HashSet::new(), HashMap::new(), judge).unwrap();
+        assert_eq!(doc["verdict"], "passed", "{doc}");
+    }
+
+    #[test]
+    fn select_integration_the_newest_recorded_result_decides() {
+        // A recorded pass and a newer recorded failure: the failure decides.
+        let pass = kept("pass", TREE, Some("runp"), 5, "passed");
+        let fail = kept("fail", TREE, Some("runf"), 9, "failed");
+        let known = HashMap::from([
+            ("runp".to_owned(), Ok(known_completed(&digest(&pass)))),
+            ("runf".to_owned(), Ok(known_completed(&digest(&fail)))),
+        ]);
+        let judge = HashMap::from([
+            (pass.path.clone(), Ok(vec![])),
+            (fail.path.clone(), Ok(vec![check("outcome", false, 1)])),
+        ]);
+        let doc = eval(vec![pass, fail], vec![], HashSet::new(), known, judge).unwrap();
+        assert_eq!(doc["verdict"], "failed", "{doc}");
+    }
+
+    #[test]
+    fn select_integration_a_current_affecting_gap_forces_unknown() {
+        // A clone-unknown gap from the read loop refuses the v1 document,
+        // even beside a verified receipt.
+        let mine = kept("mine", TREE, None, 1, "passed");
+        let judge = HashMap::from([(mine.path.clone(), Ok(vec![]))]);
+        let judged = judged();
+        let at = at();
+        let repository = repository();
+        let gap = Gap {
+            code: GapCode::UnreadableReceipt,
+            scope: Scope::CloneUnknown,
+            affects_current: true,
+            run: None,
+            record: Some("rcpt_x.json".to_owned()),
+            path: None,
+            message: "unreadable".to_owned(),
+        };
+        let capture = Capture::frozen(
+            runs::RunsOfTree {
+                runs: Vec::new(),
+                gaps: Vec::new(),
+            },
+            vec![mine],
+            HashSet::new(),
+            vec![gap],
+            HashMap::new(),
+            judge,
+        );
+        let result = evaluate(
+            &judged,
+            &at,
+            Path::new("sykli.json"),
+            &repository,
+            Shadow::default(),
+            Vec::new(),
+            &capture,
+        );
+        let error = result.unwrap_err();
+        assert!(error.contains("current proof is unknown"), "{error}");
+    }
+
+    #[test]
+    fn select_integration_a_running_run_with_no_evidence_is_pending() {
+        let runs = vec![run_state("running", 1, "running", "", true, CONTRACT_HASH)];
+        let doc = eval(vec![], runs, HashSet::new(), HashMap::new(), HashMap::new()).unwrap();
+        assert_eq!(doc["verdict"], "pending", "{doc}");
+    }
 }
