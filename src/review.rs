@@ -731,6 +731,17 @@ pub(crate) type Find<'a> = &'a dyn Fn() -> Result<Vec<Installed>, String>;
 /// Returns `None` when the commit is already in the base. The reviewers are
 /// looked for only when a review runs, so neither a kept review nor nothing
 /// to review depends on what PATH holds.
+/// How a review keeps its record. A local review reuses a kept note of the
+/// same tree against the same base (the same change is not reviewed twice)
+/// and writes the shared review ref; a pull request review is always fresh
+/// (a CI re-run must produce a fresh note) and names the ref it keeps its
+/// record under — the advisory ref for a fork, so an advisory-only review
+/// never lands in the shared ref (WP-13 W-4).
+enum Keep<'a> {
+    Local,
+    Fresh(&'a str),
+}
+
 pub(crate) fn review(
     root: &Path,
     base_ref: &str,
@@ -739,14 +750,19 @@ pub(crate) fn review(
     reviewer: Reviewer<'_>,
     harnesses: &Harnesses,
 ) -> Result<Option<Record>, String> {
-    review_with_reuse(
-        root, base_ref, installed, forbidden, reviewer, harnesses, true,
+    review_with_keep(
+        root,
+        base_ref,
+        installed,
+        forbidden,
+        reviewer,
+        harnesses,
+        Keep::Local,
     )
 }
 
 /// The review a CI run of a pull request asks for: the same review, but
-/// always fresh — a kept note does not answer, so a re-run produces a fresh
-/// note (WP-13 slice 1 acceptance).
+/// always fresh and kept under `notes` (WP-13 slice 1).
 pub(crate) fn review_fresh(
     root: &Path,
     base_ref: &str,
@@ -754,24 +770,32 @@ pub(crate) fn review_fresh(
     forbidden: &Forbidden,
     reviewer: Reviewer<'_>,
     harnesses: &Harnesses,
+    notes: &str,
 ) -> Result<Option<Record>, String> {
-    review_with_reuse(
-        root, base_ref, installed, forbidden, reviewer, harnesses, false,
+    review_with_keep(
+        root,
+        base_ref,
+        installed,
+        forbidden,
+        reviewer,
+        harnesses,
+        Keep::Fresh(notes),
     )
 }
 
-fn review_with_reuse(
+fn review_with_keep(
     root: &Path,
     base_ref: &str,
     installed: Find<'_>,
     forbidden: &Forbidden,
     reviewer: Reviewer<'_>,
     harnesses: &Harnesses,
-    // Whether a kept review of this tree against this base answers instead
-    // of a fresh one. A local review reuses (the same change is not
-    // reviewed twice); `review --pr` does not.
-    reuse_kept: bool,
+    keep: Keep<'_>,
 ) -> Result<Option<Record>, String> {
+    let (reuse_kept, notes) = match keep {
+        Keep::Local => (true, NOTES),
+        Keep::Fresh(notes) => (false, notes),
+    };
     if uncommitted(root)? {
         return Err(
             "uncommitted or untracked files here: a review is of a commit, so commit first".into(),
@@ -945,7 +969,7 @@ fn review_with_reuse(
         reviewer_program: Some(program),
         follows: earlier.map(|(_, record)| record.head),
     };
-    write_record(root, &record)?;
+    write_record(root, &record, notes)?;
     if let Err(error) = crate::occurrence::review_verdict(root, &record) {
         eprintln!("sykli: review recorded; occurrence write failed: {error}");
     }
@@ -981,7 +1005,7 @@ pub(crate) fn overrule(
         why: why.to_string(),
         at: now(),
     });
-    write_record(root, &record)?;
+    write_record(root, &record, NOTES)?;
     Ok(record)
 }
 
@@ -1496,12 +1520,12 @@ pub(crate) fn record_of(bytes: &[u8], tree: &str) -> Result<Record, String> {
     Ok(record)
 }
 
-fn write_record(root: &Path, record: &Record) -> Result<(), String> {
+fn write_record(root: &Path, record: &Record, notes: &str) -> Result<(), String> {
     let text = serde_json::to_string_pretty(record).map_err(|error| error.to_string())? + "\n";
     if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
         return add_review(root, &record.tree, text.as_bytes());
     }
-    write_note(root, NOTES, &record.tree, text.as_bytes())
+    write_note(root, notes, &record.tree, text.as_bytes())
 }
 
 /// A tend reviewer shares the clone's notes with human reviewers. Add to
@@ -2902,7 +2926,7 @@ pub(crate) mod tests {
             level: Level::Look,
             text: "all of it was approved".into(),
         });
-        write_record(&root, &forged).unwrap();
+        write_record(&root, &forged, NOTES).unwrap();
         commit_fix(&root, "fixed\n", "fix");
         let record = review(&root, BASE, &["codex".to_string()], &fine)
             .unwrap()

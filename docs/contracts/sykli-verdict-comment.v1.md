@@ -42,9 +42,12 @@ missing: LIST
 
 ## Rules a consumer relies on
 
-1. **Parse before displaying.** A comment whose block does not parse to the letter — markers,
-   five lines in order, every token validated — is not a verdict; treat it as unreadable,
-   never as fine. `sykli`'s own parser (`src/pr.rs` `parse_comment`) is the reference
+1. **Parse before displaying, strictly.** The body must be exactly one block —
+   the opening marker line, the five lines in order, the closing marker line —
+   with no surrounding prose and no marker repeated anywhere; the `missing`
+   tokens must appear in canonical order without repeats. A comment that fails
+   any of this is not a verdict; treat it as unreadable, never as fine.
+   `sykli`'s own parser (`src/pr.rs` `parse_comment`) is the reference
    implementation; the emitter parses its own comment back before posting it.
 2. The block is greppable: `gh pr view N --json comments` and a search for
    `sykli-verdict:v1` find it without any other tool.
@@ -52,7 +55,9 @@ missing: LIST
    still running then); they are not a live status. Read `sykli status --pr N --json` for
    the live view.
 4. A fork (cross-repository) pull request gets no comment at all — a read-only token cannot
-   post one — and the review is advisory-only there (WP-13 W-4); the absence of a block on a
-   fork PR says nothing about its review.
+   post one — and the review is advisory-only there (WP-13 W-4): its note is kept locally
+   under `refs/notes/sykli/review-advisory`, never the shared review ref, so no gated push
+   can publish it as landing evidence. The absence of a block on a fork PR says nothing
+   about its review.
 5. One comment per review run: a re-run posts a new comment (a fresh note), it does not edit
    the old one.

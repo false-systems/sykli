@@ -588,13 +588,17 @@ fn check_status_pr(doc: &serde_json::Value) {
             "review.level: {level}"
         );
     }
-    assert_keys(
-        &doc["review"]["findings"],
-        &["blocking", "look"],
-        "review.findings",
-    );
-    assert!(doc["review"]["findings"]["blocking"].is_number());
-    assert!(doc["review"]["findings"]["look"].is_number());
+    // findings is the note's counts, or null when no note reads — never zero
+    // for a missing piece.
+    if !doc["review"]["findings"].is_null() {
+        assert_keys(
+            &doc["review"]["findings"],
+            &["blocking", "look"],
+            "review.findings",
+        );
+        assert!(doc["review"]["findings"]["blocking"].is_number());
+        assert!(doc["review"]["findings"]["look"].is_number());
+    }
     if !doc["review"]["note_tree"].is_null() {
         assert!(doc["review"]["note_tree"].is_string());
     }

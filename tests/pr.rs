@@ -8,7 +8,7 @@
 #[path = "support/prworld.rs"]
 mod prworld;
 
-use prworld::{REVIEWS, World, exit, text};
+use prworld::{ADVISORY, REVIEWS, World, exit, text};
 use std::fs;
 
 fn note_level(note: &str) -> String {
@@ -115,9 +115,12 @@ fn a_fork_pr_is_advisory_only() {
     // No comment, no publication.
     assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
     assert_eq!(world.remote_notes(), "");
+    // The note is kept locally, but under the advisory ref — never the
+    // shared review ref a gated push could publish as landing evidence.
+    assert!(world.local_note(&world.head_tree()).is_none());
     assert!(
-        world.local_note(&world.head_tree()).is_some(),
-        "the note is kept locally"
+        world.local_note_in(ADVISORY, &world.head_tree()).is_some(),
+        "the advisory note is kept locally"
     );
 
     // A blocking verdict on a fork still fails the workflow check.
@@ -164,7 +167,7 @@ fn a_pr_that_moved_during_resolution_is_refused() {
     let world = World::new("moved");
     // gh reports a head that is not what refs/pull/332/head resolves to.
     let view = serde_json::json!({
-        "number": 332, "state": "open", "baseRefName": "main",
+        "number": 332, "state": "OPEN", "baseRefName": "main",
         "baseRefOid": world.base(), "headRefOid": world.base(),
         "isCrossRepository": false,
         "url": "https://github.com/false-systems/sykli/pull/332",
@@ -326,6 +329,7 @@ fn status_pr_reads_unknown_unreviewed_and_unreadable() {
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["review"]["state"], "unknown", "{doc}");
     assert!(doc["review"]["level"].is_null());
+    assert!(doc["review"]["findings"].is_null(), "{doc}");
     assert!(
         doc["warnings"]
             .as_array()
@@ -345,6 +349,7 @@ fn status_pr_reads_unknown_unreviewed_and_unreadable() {
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["review"]["state"], "unreviewed", "{doc}");
     assert!(doc["review"]["level"].is_null());
+    assert!(doc["review"]["findings"].is_null(), "{doc}");
 
     // A note that is not a review: unreadable, never fine.
     prworld::git(
@@ -365,6 +370,7 @@ fn status_pr_reads_unknown_unreviewed_and_unreadable() {
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["review"]["state"], "unreadable", "{doc}");
     assert!(doc["review"]["level"].is_null());
+    assert!(doc["review"]["findings"].is_null(), "{doc}");
     assert!(
         doc["missing"]
             .as_array()
@@ -455,6 +461,47 @@ fn status_pr_outside_a_repository_exits_2() {
     let world = World::new("status-norepo");
     let out = world.sykli_in(Path::new("/"), &["status", "--pr", "332", "--json"], &[]);
     exit(&out, 2);
+    world.done();
+}
+
+#[test]
+fn gh_is_pinned_to_the_repository_the_remote_names() {
+    let world = World::new("repo-pin");
+    // The world's origin names the GitHub repository (rewritten to the local
+    // bare repo for git), and every gh call of both commands must carry
+    // --repo so gh cannot pick another repository's PR in a multi-remote
+    // clone.
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 0);
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let log = world.gh_log();
+    assert!(log.contains("repo: false-systems/sykli"), "{log}");
+    // review --pr calls gh at least three times (view, view for the comment,
+    // comment), status --pr at least twice (view, check-runs): every call
+    // pinned.
+    assert_eq!(
+        log.matches("repo: false-systems/sykli").count(),
+        log.matches("call ").count(),
+        "{log}"
+    );
+    world.done();
+}
+
+#[test]
+fn a_pr_that_moves_during_the_review_gets_no_comment() {
+    let world = World::new("moved-mid-review");
+    // The second gh pr view (the one the comment is rendered from) answers a
+    // different head: the review completed for the first head, and no comment
+    // may be posted over it.
+    let out = world.sykli(
+        &["review", "--pr", "332"],
+        &[("FAKE_GH_SECOND_HEAD", &world.base())],
+    );
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("moved during the review"), "{said}");
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
     world.done();
 }
 

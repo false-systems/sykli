@@ -51,8 +51,15 @@ maps to `unknown` with a `warnings` entry, never to a guessed value.
 | `missing` | array of strings | what still blocks landing, in the canonical order `owner-word`, `re-review`, `gate`, `ci`; empty when nothing listed blocks |
 | `warnings` | array of strings | every said gap; a readable item is never dropped silently |
 
-A missing piece is `null`, never guessed and never zero. Optional-looking fields are present
-with `null` where nothing is recorded.
+A missing piece is `null`, never guessed and never zero — `findings` included:
+when no note reads, `findings` is `null`, not `{"blocking": 0, "look": 0}`.
+Optional-looking fields are present with `null` where nothing is recorded.
+
+Every `gh` call is pinned to the repository the `--remote` names
+(`--repo owner/name`, parsed from that remote's URL), so a multi-remote clone
+cannot report or comment on another repository's pull request; a remote whose
+URL is not a GitHub one leaves the resolution to `gh` and says so in
+`warnings`.
 
 ## `review`
 
@@ -60,7 +67,7 @@ with `null` where nothing is recorded.
 | --- | --- | --- |
 | `state` | string | `fresh`, `stale`, `unreviewed`, `unreadable`, `no-evidence` or `unknown` |
 | `level` | string \| null | `fine`, `look` or `blocking` as the note records it; `null` when no note reads |
-| `findings` | object | `{"blocking": N, "look": M}` — the note's findings by severity; `0`/`0` when no note reads |
+| `findings` | object \| null | `{"blocking": N, "look": M}` — the note's findings by severity; `null` when no note reads (a missing piece is never zero) |
 | `note_tree` | string \| null | the tree the note is kept on; `null` when no note reads |
 | `at` | number \| null | when the review was recorded, Unix seconds; `null` when no note reads |
 | `overruled` | bool \| null | whether a person let the blocking review cross; `null` when no note reads |

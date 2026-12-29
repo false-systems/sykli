@@ -57,13 +57,26 @@ pub(crate) const COMMENT_MARK: &str = "sykli-verdict:v1";
 /// them.
 pub(crate) const MISSING_ORDER: [&str; 4] = ["owner-word", "re-review", "gate", "ci"];
 
+/// Where an advisory-only review of a fork pull request is kept: never the
+/// shared review ref, so a gated push can never share it as landing
+/// evidence (WP-13 W-4; review finding 2026-12-29).
+pub(crate) const ADVISORY_NOTES: &str = "refs/notes/sykli/review-advisory";
+
 /// One bounded `gh` call at `root`: no stdin, output capped, killed and
 /// reaped on timeout or over-cap. A non-zero exit is an error saying what
 /// `gh` said; the answer is decoded strictly — it is JSON or a verdict
-/// line a consumer parses, never a lossy string.
-fn gh(root: &Path, args: &[&str]) -> Result<String, String> {
+/// line a consumer parses, never a lossy string. `slug` pins the repository
+/// (`--repo owner/name`, from the URL of the remote the command works
+/// against), so a multi-remote clone never lets `gh` pick another
+/// repository's pull request; None lets `gh` resolve it itself, and the
+/// caller says so.
+fn gh(root: &Path, slug: Option<&str>, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("gh");
-    command.current_dir(root).args(args);
+    command.current_dir(root);
+    if let Some(slug) = slug {
+        command.args(["--repo", slug]);
+    }
+    command.args(args);
     let output = child::output_bounded_within(&mut command, "gh", GH_WAITS)?;
     if !output.status.success() {
         return Err(format!(
@@ -75,6 +88,44 @@ fn gh(root: &Path, args: &[&str]) -> Result<String, String> {
     Ok(repo::strict(&output.stdout, "gh's answer")?
         .trim()
         .to_string())
+}
+
+/// The GitHub repository a remote's URL names (`owner/name`), parsed as
+/// `tend` parses it; None when the URL is not a GitHub one (a local path,
+/// another host).
+fn github_slug(root: &Path, remote: &str) -> Result<Option<String>, String> {
+    let url = review::git_identity(root, &["config", "--get", &format!("remote.{remote}.url")])
+        .map_err(|error| format!("remote {remote:?} has no URL: {error}"))?;
+    let path = [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find_map(|prefix| url.strip_prefix(prefix));
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let path = path.trim_end_matches('/');
+    let (owner, name) = path
+        .strip_suffix(".git")
+        .unwrap_or(path)
+        .split_once('/')
+        .ok_or_else(|| format!("remote {remote:?} names no GitHub repository: {url:?}"))?;
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    };
+    if !valid(owner) || !valid(name) {
+        return Err(format!(
+            "remote {remote:?} names no GitHub repository: {url:?}"
+        ));
+    }
+    Ok(Some(format!("{owner}/{name}")))
 }
 
 /// A bounded git call at `root` with its own deadline (a fetch, a worktree
@@ -117,11 +168,14 @@ struct PrView {
 
 /// The pull request as one bounded `gh` read reports it, validated:
 /// the number asked for, an open PR, object ids for head and base, a base
-/// branch name git accepts. Any failure is said, never guessed.
-fn pr_view(root: &Path, number: u64) -> Result<PrView, String> {
+/// branch name git accepts. Any failure is said, never guessed. `state` is
+/// compared case-insensitively: `gh pr view --json state` answers the
+/// GraphQL enum (`OPEN`), not a lowercase word.
+fn pr_view(root: &Path, slug: Option<&str>, number: u64) -> Result<PrView, String> {
     let asked = number.to_string();
     let raw = gh(
         root,
+        slug,
         &[
             "pr",
             "view",
@@ -138,7 +192,7 @@ fn pr_view(root: &Path, number: u64) -> Result<PrView, String> {
             view.number
         ));
     }
-    if view.state != "open" {
+    if !view.state.eq_ignore_ascii_case("open") {
         return Err(format!("PR #{asked} is {}, not open", view.state));
     }
     for (what, oid) in [("base", &view.base_oid), ("head", &view.head_oid)] {
@@ -236,19 +290,33 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
     if !repo::remote_name(remote) {
         return Err(format!("{remote:?} is not a remote name"));
     }
-    let view = pr_view(root, number)?;
+    let slug = github_slug(root, remote)?;
+    if slug.is_none() {
+        eprintln!(
+            "review: remote {remote:?} is not a GitHub URL: gh resolves the repository itself"
+        );
+    }
+    let view = pr_view(root, slug.as_deref(), number)?;
     // W-4: a cross-repository (fork) PR is advisory-only — a read-only
     // token can neither comment nor publish — and fork-ness that cannot be
     // determined counts as fork.
     let fork = view.cross_repository.unwrap_or(true);
     if fork {
         eprintln!(
-            "review: PR #{number} is a cross-repository (fork) PR, or its fork-ness could not be \\n             determined: advisory only — no verdict comment, no note publication (WP-13 W-4)"
+            "review: PR #{number} is a cross-repository (fork) PR, or its fork-ness could not be determined: advisory only — no verdict comment, no note publication (WP-13 W-4)"
         );
     }
     let fetched = fetch_pr(root, remote, &view)?;
+    // The reviewer profiles come from the BASE commit, not the head under
+    // review: an untrusted fork head must not shape which executable
+    // receives the review prompt on the maintainer's machine (review
+    // finding 2026-12-29). The head is still what is reviewed.
+    let profiles = base_profiles(root, &view.base_oid)?;
+    let harnesses = crate::harness::Harnesses::load(Some(&profiles))?;
     // The review runs with the PR head checked out, as a local review runs
     // with HEAD checked out: a detached worktree of its own, removed after.
+    // A fork review is kept under the advisory ref, never the shared one.
+    let notes = if fork { ADVISORY_NOTES } else { review::NOTES };
     let worktree =
         std::env::temp_dir().join(format!("sykli-pr-{}-{}", number, crate::private_name()));
     let worktree_text = worktree.to_str().ok_or_else(|| {
@@ -263,7 +331,7 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         WORKTREE_WAITS,
         "git worktree add",
     )?;
-    let reviewed = review_in(&worktree, repository, &fetched.base_ref);
+    let reviewed = review_in(&worktree, repository, &fetched.base_ref, &harnesses, notes);
     let cleanup = git_within(
         root,
         &["worktree", "remove", "--force", worktree_text],
@@ -276,6 +344,7 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
             worktree.display()
         );
     }
+    let _ = std::fs::remove_dir_all(&profiles);
     let Some(record) = reviewed? else {
         return Err(format!(
             "PR #{number} head is already contained in its base: nothing to review"
@@ -299,6 +368,14 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         }
         eprintln!("review: note published to {remote} (refs/notes/sykli/review)");
         let status = status_document(repository, remote, number)?;
+        // The PR must still be the head that was reviewed: a head that moved
+        // to other content during the review gets no comment over this one.
+        if status.head_tree != record.tree {
+            return Err(format!(
+                "PR #{number} moved during the review (head tree {} now, {} reviewed): no comment posted; re-run",
+                status.head_tree, record.tree
+            ));
+        }
         let body = verdict_comment(&status);
         // Fail closed on delivery: a comment that does not parse back to the
         // verdict it claims is not posted.
@@ -306,6 +383,7 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
             .map_err(|error| format!("the verdict comment does not parse back: {error}"))?;
         gh(
             root,
+            slug.as_deref(),
             &["pr", "comment", &number.to_string(), "--body", &body],
         )
         .map_err(|error| {
@@ -313,30 +391,66 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         })?;
         eprintln!("review: verdict comment posted on PR #{number}");
     } else {
-        eprintln!("review: fork PR: verdict comment and note publication skipped (advisory only)");
+        eprintln!(
+            "review: fork PR: verdict comment and note publication skipped (advisory only); the note is kept locally under {ADVISORY_NOTES}"
+        );
     }
     Ok(review::exit_code(&record))
 }
 
+/// The reviewer profiles of the base commit, materialized in a directory of
+/// their own: `.toimija/harnesses` as the base carries it, so the head under
+/// review cannot shape reviewer selection. Bounded git reads only.
+fn base_profiles(root: &Path, base_oid: &str) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("sykli-pr-profiles-{}", crate::private_name()));
+    let listed = review::git(
+        root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            base_oid,
+            "--",
+            ".toimija/harnesses",
+        ],
+    )?;
+    for name in listed.lines() {
+        // git names no `..` component in a tree, so the path stays inside.
+        let text = review::git(root, &["show", &format!("{base_oid}:{name}")])?;
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        }
+        std::fs::write(&path, text)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
+    Ok(dir)
+}
+
 /// The review itself, run in the detached worktree at the PR head, against
 /// the fetched base branch — the same harness, prompt and note as a local
-/// review, but always fresh: a CI re-run must produce a fresh note.
+/// review, but always fresh: a CI re-run must produce a fresh note. The
+/// profiles and the notes ref are the caller's (base profiles; the advisory
+/// ref for a fork).
 fn review_in(
     worktree: &Path,
     repository: &repo::Repository,
     base_ref: &str,
+    harnesses: &crate::harness::Harnesses,
+    notes: &str,
 ) -> Result<Option<Record>, String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let forbidden = review::Forbidden::of(repository);
-    let harnesses = crate::harness::Harnesses::load(Some(worktree))?;
-    let find = || review::installed(&path, &forbidden, &harnesses).and_then(review::reviewers);
+    let find = || review::installed(&path, &forbidden, harnesses).and_then(review::reviewers);
     review::review_fresh(
         worktree,
         base_ref,
         &find,
         &forbidden,
         &review::run_agent,
-        &harnesses,
+        harnesses,
+        notes,
     )
 }
 
@@ -349,8 +463,10 @@ pub(crate) struct StatusPr {
     head_tree: String,
     review_state: &'static str,
     level: Option<Level>,
-    blocking: usize,
-    look: usize,
+    // The note's findings by severity; None when no note reads — a missing
+    // piece is null, never zero.
+    blocking: Option<usize>,
+    look: Option<usize>,
     note_tree: Option<String>,
     at: Option<u64>,
     overruled: Option<bool>,
@@ -374,7 +490,12 @@ impl StatusPr {
             "review": {
                 "state": self.review_state,
                 "level": self.level.map(|level| level.to_string()),
-                "findings": { "blocking": self.blocking, "look": self.look },
+                "findings": match (self.blocking, self.look) {
+                    (Some(blocking), Some(look)) => {
+                        serde_json::json!({ "blocking": blocking, "look": look })
+                    }
+                    _ => serde_json::Value::Null,
+                },
                 "note_tree": self.note_tree,
                 "at": self.at,
                 "overruled": self.overruled,
@@ -421,8 +542,15 @@ fn status_document(
         return Err(format!("{remote:?} is not a remote name"));
     }
     let mut warnings = Vec::new();
-    let view = pr_view(root, number)?;
-    let head_tree = head_tree(root, &view)?;
+    let slug = github_slug(root, remote)?;
+    if slug.is_none() {
+        warnings.push(format!(
+            "remote {remote:?} is not a GitHub URL: gh resolves the repository itself"
+        ));
+    }
+    let slug = slug.as_deref();
+    let view = pr_view(root, slug, number)?;
+    let head_tree = head_tree(root, slug, &view)?;
     let forbidden = review::Forbidden::of(repository);
 
     // The review kept on the head tree, from this clone's notes ref and
@@ -430,8 +558,8 @@ fn status_document(
     // unknown — a note may exist on the remote that this clone cannot see.
     let mut review_state = "unknown";
     let mut level = None;
-    let mut blocking = 0;
-    let mut look = 0;
+    let mut blocking = None;
+    let mut look = None;
     let mut note_tree = None;
     let mut at = None;
     let mut overruled = None;
@@ -459,16 +587,20 @@ fn status_document(
                 }
                 Ok(record) => {
                     level = Some(record.level);
-                    blocking = record
-                        .findings
-                        .iter()
-                        .filter(|finding| finding.level == Level::Blocking)
-                        .count();
-                    look = record
-                        .findings
-                        .iter()
-                        .filter(|finding| finding.level == Level::Look)
-                        .count();
+                    blocking = Some(
+                        record
+                            .findings
+                            .iter()
+                            .filter(|finding| finding.level == Level::Blocking)
+                            .count(),
+                    );
+                    look = Some(
+                        record
+                            .findings
+                            .iter()
+                            .filter(|finding| finding.level == Level::Look)
+                            .count(),
+                    );
                     note_tree = Some(record.tree.clone());
                     at = Some(record.at);
                     overruled = Some(record.overruled.is_some());
@@ -494,7 +626,7 @@ fn status_document(
     // judges them, when the head commit is here at all.
     let (gate_state, receipt) = gate(root, &view, &mut warnings);
     // CI, read through one bounded `gh` call.
-    let ci_state = ci(root, &view, &mut warnings);
+    let ci_state = ci(root, slug, &view, &mut warnings);
     // What still blocks landing, fail-closed: what cannot be judged is
     // listed, with a warning saying why.
     let mut missing = Vec::new();
@@ -537,7 +669,7 @@ fn status_document(
 /// The head commit's tree: read git-natively when the commit is in this
 /// clone, else through one bounded `gh api` read. Unresolvable both ways is
 /// an error — without the tree no note can be looked up.
-fn head_tree(root: &Path, view: &PrView) -> Result<String, String> {
+fn head_tree(root: &Path, slug: Option<&str>, view: &PrView) -> Result<String, String> {
     if review::commit_exists(root, &view.head_oid)? {
         return review::git_identity(root, &["rev-parse", &format!("{}^{{tree}}", view.head_oid)]);
     }
@@ -549,6 +681,7 @@ fn head_tree(root: &Path, view: &PrView) -> Result<String, String> {
     })?;
     let raw = gh(
         root,
+        slug,
         &[
             "api",
             &format!("repos/{owner}/{repo}/git/commits/{}", view.head_oid),
@@ -628,7 +761,7 @@ fn gate(root: &Path, view: &PrView, warnings: &mut Vec<String>) -> (&'static str
 /// The CI checks state of the head commit, from one bounded `gh api` read of
 /// its check runs. No runs, an unread answer or a read that fails reads
 /// unknown with a warning — never green by default.
-fn ci(root: &Path, view: &PrView, warnings: &mut Vec<String>) -> &'static str {
+fn ci(root: &Path, slug: Option<&str>, view: &PrView, warnings: &mut Vec<String>) -> &'static str {
     let Some((owner, repo)) = github_owner_repo(&view.url) else {
         warnings.push(format!(
             "the PR url is not a github.com pull url: {}",
@@ -638,6 +771,7 @@ fn ci(root: &Path, view: &PrView, warnings: &mut Vec<String>) -> &'static str {
     };
     let raw = match gh(
         root,
+        slug,
         &[
             "api",
             &format!(
@@ -815,8 +949,8 @@ pub(crate) fn verdict_comment(status: &StatusPr) -> String {
          <!-- /{COMMENT_MARK} -->\n",
         land::short(&status.head),
         land::short(&status.base),
-        status.blocking,
-        status.look,
+        status.blocking.unwrap_or(0),
+        status.look.unwrap_or(0),
         status.gate_state,
         status.ci_state,
     )
@@ -843,33 +977,15 @@ pub(crate) fn parse_comment(body: &str) -> Result<ParsedComment, String> {
     let open = format!("<!-- {COMMENT_MARK} -->");
     let close = format!("<!-- /{COMMENT_MARK} -->");
     let lines: Vec<&str> = body.lines().collect();
-    let starts: Vec<usize> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| **line == open)
-        .map(|(at, _)| at)
-        .collect();
-    if starts.len() != 1 {
-        return Err(format!(
-            "expected exactly one {open} marker line, found {}",
-            starts.len()
-        ));
+    // The body is exactly one block — marker, five lines, marker — and
+    // nothing else: no surrounding prose, no second marker anywhere.
+    if lines.len() != 7 || lines[0] != open || lines[6] != close {
+        return Err("the comment is not exactly one verdict block".to_string());
     }
-    let start = starts[0];
-    let Some(end) = lines[start + 1..]
-        .iter()
-        .position(|line| *line == close)
-        .map(|at| start + 1 + at)
-    else {
-        return Err(format!("no {close} marker line after {open}"));
-    };
-    let block = &lines[start + 1..end];
-    if block.len() != 5 {
-        return Err(format!(
-            "the verdict block holds {} lines, not 5",
-            block.len()
-        ));
+    if body.matches(&open).count() != 1 || body.matches(&close).count() != 1 {
+        return Err("the comment carries a marker more than once".to_string());
     }
+    let block = &lines[1..6];
     let level = block[0]
         .strip_prefix("## sykli review: ")
         .ok_or_else(|| format!("line 1 is not a level line: {:?}", block[0]))?;
@@ -925,14 +1041,22 @@ pub(crate) fn parse_comment(body: &str) -> Result<ParsedComment, String> {
     let missing = if missing == "none" {
         Vec::new()
     } else {
+        // Canonical order, no duplicates: each token strictly after the last.
+        let mut at = None;
         missing
             .split(", ")
             .map(|token| {
-                if MISSING_ORDER.contains(&token) {
-                    Ok(token.to_string())
-                } else {
-                    Err(format!("unknown missing token {token:?}"))
+                let position = MISSING_ORDER
+                    .iter()
+                    .position(|known| *known == token)
+                    .ok_or_else(|| format!("unknown missing token {token:?}"))?;
+                if at.is_some_and(|last| position <= last) {
+                    return Err(format!(
+                        "missing tokens out of canonical order or repeated: {missing:?}"
+                    ));
                 }
+                at = Some(position);
+                Ok(token.to_string())
             })
             .collect::<Result<Vec<_>, String>>()?
     };
@@ -961,8 +1085,8 @@ mod tests {
             head_tree: "5fc1504f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d".to_string(),
             review_state: "fresh",
             level: Some(Level::Blocking),
-            blocking: 2,
-            look: 1,
+            blocking: Some(2),
+            look: Some(1),
             note_tree: Some("5fc1504f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d".to_string()),
             at: Some(1760000000),
             overruled: Some(false),
@@ -1027,6 +1151,31 @@ mod tests {
     }
 
     #[test]
+    fn surrounding_prose_is_no_verdict() {
+        let body = verdict_comment(&status());
+        assert!(parse_comment(&format!("looking at this PR\n{body}")).is_err());
+        assert!(parse_comment(&format!("{body}that is all\n")).is_err());
+        // A second closing marker anywhere is no verdict either.
+        let extra = body.replace(
+            "<!-- /sykli-verdict:v1 -->",
+            "<!-- /sykli-verdict:v1 -->\n<!-- /sykli-verdict:v1 -->",
+        );
+        assert!(parse_comment(&extra).is_err());
+    }
+
+    #[test]
+    fn unordered_or_repeated_missing_tokens_are_no_verdict() {
+        let body = verdict_comment(&status());
+        let out_of_order = body.replace(
+            "missing: owner-word, gate, ci",
+            "missing: gate, owner-word, ci",
+        );
+        assert!(parse_comment(&out_of_order).is_err());
+        let repeated = body.replace("missing: owner-word, gate, ci", "missing: gate, gate, ci");
+        assert!(parse_comment(&repeated).is_err());
+    }
+
+    #[test]
     fn an_unknown_token_is_no_verdict() {
         let body = verdict_comment(&status())
             .replace("## sykli review: blocking", "## sykli review: green");
@@ -1069,8 +1218,8 @@ mod tests {
         let mut status = status();
         status.review_state = "unreviewed";
         status.level = None;
-        status.blocking = 0;
-        status.look = 0;
+        status.blocking = None;
+        status.look = None;
         status.note_tree = None;
         status.at = None;
         status.overruled = None;
@@ -1078,10 +1227,10 @@ mod tests {
         assert_eq!(document["schema"], "sykli-status-pr.v1");
         assert_eq!(document["pr"], 332);
         assert!(document["review"]["level"].is_null());
+        assert!(document["review"]["findings"].is_null());
         assert!(document["review"]["note_tree"].is_null());
         assert!(document["review"]["at"].is_null());
         assert!(document["review"]["overruled"].is_null());
-        assert_eq!(document["review"]["findings"]["blocking"], 0);
         assert_eq!(document["review"]["state"], "unreviewed");
         assert!(document["gate"]["receipt"].is_null());
         assert_eq!(

@@ -52,13 +52,24 @@ echo "$n" > "$FAKE_GH_DIR/count"
 {
   echo "call $n: gh $*"
 } >> "$FAKE_GH_LOG"
+if [ "$1" = "--repo" ]; then
+  echo "repo: $2" >> "$FAKE_GH_LOG"
+  shift 2
+fi
 if [ -n "${FAKE_GH_FAIL_ON_CALL:-}" ] && [ "$n" -eq "$FAKE_GH_FAIL_ON_CALL" ]; then
   echo "fake gh: failing call $n as told" >&2
   exit 1
 fi
 case "$1 $2" in
   "pr view")
-    cat "$FAKE_GH_DIR/pr-view.json"
+    views=$(cat "$FAKE_GH_DIR/views" 2>/dev/null || echo 0)
+    views=$((views+1))
+    echo "$views" > "$FAKE_GH_DIR/views"
+    if [ -n "${FAKE_GH_SECOND_HEAD:-}" ] && [ "$views" -ge 2 ]; then
+      sed "s/\"headRefOid\":\"[0-9a-f]*\"/\"headRefOid\":\"$FAKE_GH_SECOND_HEAD\"/; s/\"headRefOid\": \"[0-9a-f]*\"/\"headRefOid\": \"$FAKE_GH_SECOND_HEAD\"/" "$FAKE_GH_DIR/pr-view.json"
+    else
+      cat "$FAKE_GH_DIR/pr-view.json"
+    fi
     exit "${FAKE_GH_VIEW_EXIT:-0}"
     ;;
   "pr comment")
@@ -87,6 +98,7 @@ exit 3
 "#;
 
 pub const REVIEWS: &str = "refs/notes/sykli/review";
+pub const ADVISORY: &str = "refs/notes/sykli/review-advisory";
 pub const APPROVALS: &str = "refs/notes/sykli/approval";
 
 pub fn text(bytes: &[u8]) -> String {
@@ -221,6 +233,27 @@ impl World {
         git(&work, &["init", "--quiet", "-b", "main"]);
         identify(&work);
         git(&work, &["remote", "add", "origin", "../origin.git"]);
+        // origin names the GitHub repository (so `gh --repo` is pinned from
+        // it, as in a real clone), rewritten to the local bare repository so
+        // no test ever touches the network.
+        git(
+            &work,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/false-systems/sykli",
+            ],
+        );
+        let origin = dir.join("origin.git");
+        git(
+            &work,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin.display()),
+                "https://github.com/false-systems/sykli",
+            ],
+        );
         fs::write(work.join("sykli.json"), contract).unwrap();
         fs::write(work.join("file.txt"), "ok one\n").unwrap();
         let world = World {
@@ -260,7 +293,7 @@ impl World {
     fn write_pr_view(&self, cross: bool) {
         let view = serde_json::json!({
             "number": self.number,
-            "state": "open",
+            "state": "OPEN",
             "baseRefName": "main",
             "baseRefOid": self.base(),
             "headRefOid": self.head(),
@@ -350,8 +383,12 @@ impl World {
     }
 
     pub fn local_note(&self, tree: &str) -> Option<String> {
+        self.local_note_in(REVIEWS, tree)
+    }
+
+    pub fn local_note_in(&self, notes: &str, tree: &str) -> Option<String> {
         let out = Command::new("git")
-            .args(["notes", "--ref", REVIEWS, "show", tree])
+            .args(["notes", "--ref", notes, "show", tree])
             .current_dir(&self.work)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")

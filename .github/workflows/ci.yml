@@ -73,12 +73,23 @@ jobs:
   # are scoped to this job only; the gate and windows jobs keep the
   # workflow's contents: read.
   #
+  # Trust model (review finding 2026-12-29, flagged for the owner): the job
+  # builds this checkout's sykli and runs it with the token above. A
+  # same-repository PR author already holds write access to this repository,
+  # so the token grants no new privilege; a fork pull request gets a
+  # read-only token from GitHub, so its code can neither comment nor push.
+  # The review note carries the reviewer's evidence, and per W-5 the CI note
+  # alone does not stop a landing — the local worktree review remains the
+  # gate until the landing automation of W-6 exists.
+  #
   # The runner needs a reviewer agent on PATH (`codex` or `claude`, as
-  # `sykli review` finds them): without one the command fails closed —
-  # exit 2, a failed check, said on the log — rather than passing silently.
-  # Fork pull requests are advisory-only by design (W-4): the command skips
-  # the comment and the note publication with log lines, and a blocking
-  # verdict still exits 1 so the check fails visibly.
+  # `sykli review` finds them) with its own authentication: without one the
+  # command fails closed — exit 2, a failed check, said on the log — rather
+  # than passing silently. Fork pull requests are advisory-only by design
+  # (W-4): the command skips the comment and the note publication with log
+  # lines and keeps the note under refs/notes/sykli/review-advisory, never
+  # the shared ref; a blocking verdict still exits 1 so the check fails
+  # visibly.
   review-pr:
     name: Review (pull request)
     # Only pull request events carry a PR number. A re-run of a pull request
@@ -100,6 +111,12 @@ jobs:
         with:
           toolchain: "1.85"
       - run: cargo build --locked
+      # git notes add commits, and a commit needs an identity (review finding
+      # 2026-12-29: the hosted runner provisions none).
+      - name: Git identity for the review note
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: sykli review --pr
         run: ./target/debug/sykli review --pr ${{ github.event.pull_request.number }}
         env:

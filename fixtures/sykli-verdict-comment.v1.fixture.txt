@@ -1,6 +1,6 @@
 <!-- sykli-verdict:v1 -->
 ## sykli review: fine
-head: 33f4f8c1009a base: 6d1c3464b70a (fresh)
+head: e54aa2c1e6bd base: 103c5c6d0c31 (fresh)
 findings: 0 blocking · 0 look
 gate: unproven · CI: pending
 missing: gate, ci
