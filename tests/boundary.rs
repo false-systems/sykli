@@ -891,87 +891,35 @@ fn ci_build_step_survives_reused_checkout_and_redirected_target_dir() {
     // so this test executes the step's actual run script against a stubbed
     // world modeling both: a stub cargo with cargo's real precedence
     // (CARGO_TARGET_DIR env beats the config redirect; without it the
-    // binary goes to the shared cache), and a stub git that keeps
-    // worktree-registration state (markers under $STUB_GIT_STATE), logs
-    // its argv to $STUB_LOG, and answers `worktree add` at an
-    // already-registered missing path with exit 128 and the exact
-    // production fatal message. The reused checkout is pre-seeded with a
-    // stale registration (marker present, directory missing) at the
-    // script's worktree path, modeling run #178.
+    // binary goes to the shared cache) that LOGS ITS WORKING DIRECTORY,
+    // and a stub git that keeps worktree-registration state (markers
+    // under $STUB_GIT_STATE), logs its argv to $STUB_LOG, and answers
+    // `worktree add` at an already-registered missing path with exit 128
+    // and the exact production fatal message. The reused checkout is
+    // pre-seeded with stale registrations (marker present, directory
+    // missing) at the old fixed path and at the per-run path, modeling
+    // run #178. Three scenarios run the script: success (review [look]:
+    // the stub now proves the build's cwd is the base worktree, never
+    // the PR checkout), build failure (review [look]: the EXIT trap still
+    // cleans up and the exit code is preserved), and a build that
+    // produces no binary (the fail-closed exit 2 path also cleans up).
     use std::os::unix::fs::PermissionsExt;
-    let ci =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
-            .unwrap();
-    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
-    let steps = document["jobs"]["review-pr"]["steps"]
-        .as_sequence()
-        .expect("review-pr has steps");
-    let build = steps
-        .iter()
-        .find(|step| {
-            step["name"]
-                .as_str()
-                .is_some_and(|name| name.contains("Build the reviewing sykli"))
-        })
-        .expect("the build step exists");
-    let script = build["run"]
-        .as_str()
-        .expect("the build step has a run script");
-    assert!(
-        !script.contains("${{"),
-        "the build run script carries no unevaluated expressions, so executing it hermetically is faithful"
-    );
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("sykli-boundary-buildcopy-{nonce}"));
-    let checkout = root.join("checkout");
-    let runner_temp = root.join("runner-temp");
-    let bin = root.join("bin");
-    let shared = root.join("shared-target");
-    let home = root.join("home");
-    for dir in [&checkout, &runner_temp, &bin, &shared, &home] {
-        fs::create_dir_all(dir).unwrap();
+    struct World {
+        checkout: PathBuf,
+        runner_temp: PathBuf,
+        state: PathBuf,
+        log: PathBuf,
+        per_run: PathBuf,
+        shared: PathBuf,
     }
-    // A decoy config in the checkout: if the build ever ran there, the head
-    // would steer it — the trust boundary the base-only build exists for.
-    fs::create_dir_all(checkout.join(".cargo")).unwrap();
-    fs::write(
-        checkout.join(".cargo/config.toml"),
-        "[build]\ntarget-dir = \"/nonexistent/head-steered\"\n",
-    )
-    .unwrap();
 
-    // The reused checkout's worktree-registration state (models
-    // .git/worktrees): a marker file per registered worktree, containing
-    // its path. Pre-seed a STALE registration — marker present, directory
-    // missing, exactly what temp cleanup leaves behind — at both the old
-    // fixed path and the per-run path the fixed script computes from the
-    // run env below.
-    let run_id = "52620109472";
-    let run_attempt = "2";
-    let state = checkout.join(".git").join("wtstate");
-    fs::create_dir_all(&state).unwrap();
-    let old_fixed = runner_temp.join("base-sykli");
-    let per_run = runner_temp.join(format!("base-sykli-{run_id}-{run_attempt}"));
-    fs::write(state.join("base-sykli"), old_fixed.to_str().unwrap()).unwrap();
-    fs::write(
-        state.join(format!("base-sykli-{run_id}-{run_attempt}")),
-        per_run.to_str().unwrap(),
-    )
-    .unwrap();
+    const RUN_ID: &str = "52620109472";
+    const RUN_ATTEMPT: &str = "2";
+    const BASE_SHA: &str = "0000000000000000000000000000000000000000";
 
-    let write_stub = |name: &str, body: &str| {
-        let path = bin.join(name);
-        fs::write(&path, body).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    };
-    write_stub(
-        "git",
-        r#"#!/bin/sh
-echo "git $*" >> "$STUB_LOG"
+    const GIT_STUB: &str = r#"#!/bin/sh
+echo "git $* (cwd $(pwd))" >> "$STUB_LOG"
 state="$STUB_GIT_STATE"
 case "$1" in
   cat-file)
@@ -1024,92 +972,254 @@ case "$1" in
     exit 0
     ;;
 esac
-"#,
-    );
-    write_stub(
-        "cargo",
-        "#!/bin/sh\necho \"cargo $*\" >> \"$STUB_LOG\"\n# Models cargo's precedence: CARGO_TARGET_DIR env beats the config\n# redirect; without it the binary goes to the shared cache.\nif [ -n \"$CARGO_TARGET_DIR\" ]; then\n  out=\"$CARGO_TARGET_DIR\"\nelse\n  out=\"$STUB_SHARED_TARGET\"\nfi\nmkdir -p \"$out/debug\"\nprintf 'stub-sykli-binary\\n' > \"$out/debug/sykli\"\necho '    Finished dev profile [unoptimized] target(s) in 0.01s'\n",
-    );
-    write_stub(
-        "gh",
-        "#!/bin/sh\necho 0000000000000000000000000000000000000000\n",
+"#;
+
+    const CARGO_STUB: &str = r#"#!/bin/sh
+echo "cargo $* (cwd $(pwd))" >> "$STUB_LOG"
+if [ "${FAKE_CARGO_EXIT:-0}" != "0" ]; then
+  echo "error: could not compile sykli (stub failure)" >&2
+  exit "$FAKE_CARGO_EXIT"
+fi
+if [ -n "$CARGO_TARGET_DIR" ]; then
+  out="$CARGO_TARGET_DIR"
+else
+  out="$STUB_SHARED_TARGET"
+fi
+if [ "${FAKE_CARGO_NO_BIN:-0}" = "1" ]; then
+  echo '    Finished dev profile [unoptimized] target(s) in 0.01s'
+  exit 0
+fi
+mkdir -p "$out/debug"
+printf 'stub-sykli-binary\n' > "$out/debug/sykli"
+echo '    Finished dev profile [unoptimized] target(s) in 0.01s'
+"#;
+
+    const GH_STUB: &str = "#!/bin/sh\necho 0000000000000000000000000000000000000000\n";
+
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let steps = document["jobs"]["review-pr"]["steps"]
+        .as_sequence()
+        .expect("review-pr has steps");
+    let build = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Build the reviewing sykli"))
+        })
+        .expect("the build step exists");
+    let script = build["run"]
+        .as_str()
+        .expect("the build step has a run script");
+    assert!(
+        !script.contains("${{"),
+        "the build run script carries no unevaluated expressions, so executing it hermetically is faithful"
     );
 
-    let script_path = root.join("build-step.sh");
-    fs::write(&script_path, script).unwrap();
-    let log = root.join("stub.log");
-    let base_sha = "0000000000000000000000000000000000000000";
-    let out = Command::new("sh")
-        .arg(&script_path)
-        .current_dir(&checkout)
-        .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.to_str().unwrap()))
-        .env("HOME", &home)
-        .env("RUNNER_TEMP", &runner_temp)
-        .env("PR_BASE_SHA", base_sha)
-        .env("PR_NUMBER", "178")
-        .env("GH_TOKEN", "stub")
-        .env("GH_REPO", "false-systems/sykli")
-        .env("STUB_SHARED_TARGET", &shared)
-        .env("STUB_GIT_STATE", &state)
-        .env("STUB_LOG", &log)
-        .env("GITHUB_RUN_ID", run_id)
-        .env("GITHUB_RUN_ATTEMPT", run_attempt)
-        .output()
+    // Sets up a fresh world modeling the reused runner — checkout and temp
+    // reused across runs, stale worktree registrations pre-seeded (marker
+    // present, directory missing) at the old fixed path and at the per-run
+    // path — then runs the build step's actual script in it.
+    let run_scenario = |name: &str, extra_env: &[(&str, &str)]| -> (World, Output) {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("sykli-boundary-buildcopy-{name}-{nonce}"));
+        let checkout = root.join("checkout");
+        let runner_temp = root.join("runner-temp");
+        let bin = root.join("bin");
+        let shared = root.join("shared-target");
+        let home = root.join("home");
+        for dir in [&checkout, &runner_temp, &bin, &shared, &home] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        // A decoy config in the checkout: if the build ever ran there, the
+        // head would steer it — the trust boundary the base-only build
+        // exists for.
+        fs::create_dir_all(checkout.join(".cargo")).unwrap();
+        fs::write(
+            checkout.join(".cargo/config.toml"),
+            "[build]\ntarget-dir = \"/nonexistent/head-steered\"\n",
+        )
+        .unwrap();
+        let state = checkout.join(".git").join("wtstate");
+        fs::create_dir_all(&state).unwrap();
+        let old_fixed = runner_temp.join("base-sykli");
+        let per_run = runner_temp.join(format!("base-sykli-{RUN_ID}-{RUN_ATTEMPT}"));
+        fs::write(state.join("base-sykli"), old_fixed.to_str().unwrap()).unwrap();
+        fs::write(
+            state.join(format!("base-sykli-{RUN_ID}-{RUN_ATTEMPT}")),
+            per_run.to_str().unwrap(),
+        )
         .unwrap();
 
+        let write_stub = |name: &str, body: &str| {
+            let path = bin.join(name);
+            fs::write(&path, body).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write_stub("git", GIT_STUB);
+        write_stub("cargo", CARGO_STUB);
+        write_stub("gh", GH_STUB);
+
+        let script_path = root.join("build-step.sh");
+        fs::write(&script_path, script).unwrap();
+        let log = root.join("stub.log");
+        let mut cmd = Command::new("sh");
+        cmd.arg(&script_path)
+            .current_dir(&checkout)
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.to_str().unwrap()))
+            .env("HOME", &home)
+            .env("RUNNER_TEMP", &runner_temp)
+            .env("PR_BASE_SHA", BASE_SHA)
+            .env("PR_NUMBER", "178")
+            .env("GH_TOKEN", "stub")
+            .env("GH_REPO", "false-systems/sykli")
+            .env("STUB_SHARED_TARGET", &shared)
+            .env("STUB_GIT_STATE", &state)
+            .env("STUB_LOG", &log)
+            .env("GITHUB_RUN_ID", RUN_ID)
+            .env("GITHUB_RUN_ATTEMPT", RUN_ATTEMPT);
+        for &(key, value) in extra_env {
+            cmd.env(key, value);
+        }
+        let out = cmd.output().unwrap();
+        (
+            World {
+                checkout,
+                runner_temp,
+                state,
+                log,
+                per_run,
+                shared,
+            },
+            out,
+        )
+    };
+
+    // Scenario 1: success on the reused checkout with stale registrations.
+    let (w, out) = run_scenario("success", &[]);
     assert!(
         out.status.success(),
-        "the build step must succeed on a reused checkout with a stale worktree registration and a redirected target dir: status {:?}, stderr {}",
+        "the build step must succeed on a reused checkout with stale worktree registrations and a redirected target dir: status {:?}, stderr {}",
         out.status.code(),
         text(&out.stderr)
     );
     assert_eq!(
-        fs::read_to_string(runner_temp.join("sykli-review")).unwrap(),
+        fs::read_to_string(w.runner_temp.join("sykli-review")).unwrap(),
         "stub-sykli-binary\n",
         "the reviewing binary is copied to $RUNNER_TEMP/sykli-review from wherever cargo actually put it"
     );
-    let log_text = fs::read_to_string(&log).unwrap();
+    let log = fs::read_to_string(&w.log).unwrap();
     assert!(
-        log_text.contains("git worktree prune"),
-        "the script prunes stale registrations on the reused checkout before adding: log was {log_text:?}"
+        log.contains("git worktree prune"),
+        "the script prunes stale registrations on the reused checkout before adding: log was {log:?}"
     );
     assert!(
-        log_text.contains(&format!(
+        log.contains(&format!(
             "git worktree add --detach {} {}",
-            per_run.display(),
-            base_sha
+            w.per_run.display(),
+            BASE_SHA
         )),
-        "the worktree add uses the per-run unique dir, not the fixed path: log was {log_text:?}"
+        "the worktree add uses the per-run unique dir, not the fixed path: log was {log:?}"
     );
     assert!(
-        log_text.contains(&format!(
+        log.contains(&format!(
             "git worktree remove --force {}",
-            per_run.display()
+            w.per_run.display()
         )),
-        "the cleanup trap removes the per-run worktree registration: log was {log_text:?}"
+        "the cleanup trap removes the per-run worktree registration: log was {log:?}"
     );
     assert!(
-        !per_run.exists(),
+        log.contains(&format!("(cwd {})", w.per_run.display())),
+        "the build runs with the base worktree as its working directory, never the PR checkout (review [look]: the stub now proves cwd): log was {log:?}"
+    );
+    assert!(
+        !w.per_run.exists(),
         "the cleanup trap removed the per-run worktree directory"
     );
     assert!(
-        !state
-            .join(format!("base-sykli-{run_id}-{run_attempt}"))
+        !w.state
+            .join(format!("base-sykli-{RUN_ID}-{RUN_ATTEMPT}"))
             .exists(),
         "the cleanup trap removed the per-run registration marker"
     );
     assert!(
-        !state.join("base-sykli").exists(),
+        !w.state.join("base-sykli").exists(),
         "the prune dropped the stale registration at the old fixed path"
     );
     assert!(
-        !checkout.join("target/debug/sykli").exists(),
+        !w.checkout.join("target/debug/sykli").exists(),
         "the build never runs in the pull request checkout"
     );
     assert!(
-        !shared.join("debug/sykli").exists(),
+        !w.shared.join("debug/sykli").exists(),
         "with the target dir pinned by the step, CI does not write into the runner user's shared cache"
+    );
+
+    // Scenario 2: the build fails — the EXIT trap must still clean up and
+    // the failure's exit code must survive the trap (review [look]).
+    let (w, out) = run_scenario("build-failure", &[("FAKE_CARGO_EXIT", "1")]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a build failure keeps its exit code through the EXIT trap: stderr {}",
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("could not compile"),
+        "the stub build failure is what failed the step: stderr {}",
+        text(&out.stderr)
+    );
+    let log = fs::read_to_string(&w.log).unwrap();
+    assert!(
+        log.contains(&format!(
+            "git worktree remove --force {}",
+            w.per_run.display()
+        )),
+        "the EXIT trap cleaned up the registration even on build failure: log was {log:?}"
+    );
+    assert!(
+        !w.per_run.exists(),
+        "the trap removed the per-run worktree even on build failure"
+    );
+    assert!(
+        !w.state
+            .join(format!("base-sykli-{RUN_ID}-{RUN_ATTEMPT}"))
+            .exists(),
+        "the trap removed the registration marker even on build failure"
+    );
+    assert!(
+        !w.runner_temp.join("sykli-review").exists(),
+        "no reviewing binary is copied when the build fails"
+    );
+
+    // Scenario 3: the build succeeds but produces no binary — the step
+    // fails closed (exit 2, W-5) and the trap still cleans up.
+    let (w, out) = run_scenario("no-binary", &[("FAKE_CARGO_NO_BIN", "1")]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a build that produces no binary fails closed with exit 2 (W-5): stderr {}",
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("produced no sykli binary"),
+        "the fail-closed message names the missing binary: stderr {}",
+        text(&out.stderr)
+    );
+    assert!(
+        !w.per_run.exists(),
+        "the trap still cleaned up on the fail-closed path"
+    );
+    assert!(
+        !w.runner_temp.join("sykli-review").exists(),
+        "no reviewing binary is copied on the fail-closed path"
     );
 }
 
