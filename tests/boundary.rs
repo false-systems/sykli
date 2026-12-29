@@ -790,6 +790,202 @@ fn ci_checks_out_the_pull_request_head_not_the_merge_ref() {
     );
 }
 
+#[test]
+fn ci_workflow_is_valid_yaml_with_the_review_job() {
+    // A workflow that does not parse fails every run it belongs to; pin the
+    // parse and the job's presence (review finding 2026-12-29: an unquoted
+    // colon in a step name made the whole workflow invalid YAML).
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let jobs = document["jobs"]
+        .as_mapping()
+        .expect("ci.yml has a jobs mapping");
+    assert!(
+        jobs.get(serde_yaml::Value::String("review-pr".to_string()))
+            .is_some(),
+        "the review-pr job is declared"
+    );
+    for (name, job) in jobs.iter() {
+        assert!(
+            job["runs-on"].is_string() || job["runs-on"].is_sequence(),
+            "job {name:?} names a runner"
+        );
+        if let Some(steps) = job["steps"].as_sequence() {
+            for step in steps {
+                assert!(
+                    step["name"].is_string() || step["run"].is_string() || step["uses"].is_string(),
+                    "every step is well formed"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    // The base build must run with the base worktree as the working
+    // directory: Cargo reads its hierarchical configuration from the
+    // current directory upward, so building from the pull request checkout
+    // would let the head's own .cargo/config.toml steer the "trusted"
+    // build (review finding 2026-12-29).
+    assert!(
+        ci.contains("cd \"$RUNNER_TEMP/base-sykli\""),
+        "the base build does not cd into the base worktree"
+    );
+    assert!(
+        !ci.contains("--manifest-path \"$RUNNER_TEMP/base-sykli/Cargo.toml\""),
+        "the base build still runs from the pull request checkout"
+    );
+}
+
+#[test]
+fn ci_review_job_scopes_the_reviewer_credential_to_its_steps() {
+    // Owner decision 2026-12-29 (sykli#172): the codex reviewer
+    // authenticates with the CODEX_API_KEY repository secret, which the
+    // codex documentation names as the credential of a non-interactive
+    // `codex exec`. The same documentation warns against a job-wide key in
+    // a workflow that checks out or runs repository-controlled code — this
+    // job does both — so the credential is scoped to the steps that need
+    // it and its value is never echoed.
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let job = &document["jobs"]["review-pr"];
+    assert!(
+        job["env"].is_null(),
+        "the review-pr job sets no job-level env: the credential is step-scoped"
+    );
+    let steps = job["steps"].as_sequence().expect("review-pr has steps");
+    let carrying = steps
+        .iter()
+        .filter(|step| {
+            step["env"]["CODEX_API_KEY"].as_str() == Some("${{ secrets.CODEX_API_KEY }}")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        carrying.len(),
+        2,
+        "only the preflight and the review step carry the credential"
+    );
+    let named = |needle: &str| {
+        carrying.iter().any(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains(needle))
+        })
+    };
+    assert!(
+        named("Preflight"),
+        "the preflight carries the credential for its presence check"
+    );
+    assert!(
+        named("sykli review"),
+        "the review step carries the credential"
+    );
+    // The preflight fails closed, naming the missing secret (W-5: nothing
+    // silently passes), and never echoes the value it tests.
+    let preflight = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Preflight"))
+        })
+        .expect("the preflight step exists");
+    let run = preflight["run"]
+        .as_str()
+        .expect("the preflight has a run script");
+    assert!(
+        run.contains("CODEX_API_KEY"),
+        "the preflight names the missing secret"
+    );
+    assert!(
+        run.contains("exit 2"),
+        "the preflight fails closed with a non-zero exit"
+    );
+    assert!(
+        !run.contains("echo \"$CODEX_API_KEY\"") && !run.contains("printenv"),
+        "the preflight never echoes the credential value"
+    );
+}
+
+#[test]
+fn ci_review_job_runs_on_a_manual_dispatch_with_a_pr_number() {
+    // WP-13 slice 1 acceptance (sykli#172): a workflow_dispatch re-run
+    // produces a fresh note. A dispatch carries no pull request number, so
+    // the workflow takes one as an input and the job validates it before
+    // spending hosted minutes — a dispatch without a valid number fails
+    // visibly (W-5), never silently skips.
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    assert!(
+        ci.contains("pr_number:"),
+        "workflow_dispatch declares the pr_number input"
+    );
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let job = &document["jobs"]["review-pr"];
+    let condition = job["if"]
+        .as_str()
+        .expect("the review-pr job has an if condition");
+    assert!(
+        condition.contains("github.event_name == 'pull_request'"),
+        "the review-pr job runs on pull_request events"
+    );
+    assert!(
+        condition.contains("github.event_name == 'workflow_dispatch'"),
+        "the review-pr job runs on workflow_dispatch"
+    );
+    // The number reaches later steps through the environment, never
+    // interpolated into a script: a dispatch input is free text.
+    let steps = job["steps"].as_sequence().expect("review-pr has steps");
+    let resolve = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Resolve the pull request number"))
+        })
+        .expect("the resolve step exists");
+    assert_eq!(
+        resolve["id"].as_str(),
+        Some("pr"),
+        "the resolve step publishes the number as an output"
+    );
+    let run = resolve["run"]
+        .as_str()
+        .expect("the resolve step has a run script");
+    assert!(
+        run.contains("exit 2"),
+        "a dispatch without a valid number fails closed"
+    );
+    let review = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("sykli review"))
+        })
+        .expect("the review step exists");
+    let review_run = review["run"]
+        .as_str()
+        .expect("the review step has a run script");
+    assert!(
+        review_run.contains("\"$PR_NUMBER\""),
+        "the review step reads the number from the environment"
+    );
+    assert!(
+        !review_run.contains("${{"),
+        "no event value is interpolated into the review script"
+    );
+}
+
 /// The Action's verify step, run as the Action runs it, with this build.
 #[cfg(unix)]
 #[test]

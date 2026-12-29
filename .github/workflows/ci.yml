@@ -1,13 +1,22 @@
 name: CI
 
 # The repository is public, so standard hosted runners are free: the Linux
-# gate and the Windows tests run on every pull request and on main. Pull
-# requests are still validated locally first (`sykli run sykli.json`).
+# gate, the Windows tests and the pull-request review run on every pull
+# request, and the gate and tests on main. Pull requests are still
+# validated locally first (`sykli run sykli.json`).
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      # A manual dispatch carries no pull request number; this input names
+      # the pull request the review-pr job re-reviews, so a dispatch re-run
+      # produces a fresh note (WP-13 slice 1 acceptance, sykli#172).
+      pr_number:
+        description: "Pull request number for the review-pr job; a dispatch re-run reviews it fresh"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -63,3 +72,174 @@ jobs:
           components: clippy, rustfmt
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  # WP-13 (W-2…W-5, ratified 2026-12-29; owner decision 2026-12-29, recorded
+  # on sykli#172: hosted runners + an authenticated codex reviewer via a
+  # repo secret): review every pull request without manual action. The job
+  # runs `sykli review --pr N`, which fetches refs/pull/N/head, reviews
+  # base…head exactly like a local review in a detached worktree at the
+  # head, publishes the sykli-review.v1 note on the head tree to the shared
+  # refs/notes/sykli/review, and posts the verdict as one parseable comment
+  # (sykli-verdict-comment.v1). The write permissions are scoped to this job
+  # only; the gate and windows jobs keep the workflow's contents: read.
+  #
+  # Trust model (review finding 2026-12-29): the reviewing binary is built
+  # from the BASE commit when the base carries the command, so the pull
+  # request's own code never runs with the write token this job holds. A
+  # same-repository PR author already holds write access to this repository,
+  # so the token grants no new privilege. The review note carries the
+  # reviewer's evidence, and per W-5 the CI note alone does not stop a
+  # landing — the local worktree review remains the gate until the landing
+  # automation of W-6 exists.
+  #
+  # The reviewer is the codex CLI, installed on the hosted runner below and
+  # authenticated by the CODEX_API_KEY repository secret (owner decision
+  # 2026-12-29, sykli#172; the codex documentation names CODEX_API_KEY as
+  # the credential of a non-interactive `codex exec`). The credential is
+  # scoped to the two steps that need it — never job-wide: this job checks
+  # out and builds repository-controlled code, and the codex documentation
+  # (developers.openai.com/codex/noninteractive) warns that a job-wide key
+  # is readable by any build script, test or dependency lifecycle hook in
+  # the same job. The preflight fails closed — exit 2, a visible failed
+  # check, the missing secret named on the log — when the credential is
+  # absent (W-5: nothing silently passes); the value is never echoed and
+  # reaches no artifact.
+  #
+  # Fork pull requests (W-4): GitHub withholds repository secrets from fork
+  # runs and grants a read-only token, so no authenticated review can run
+  # there — the preflight says so and fails visibly, which is the W-4
+  # outcome (the failure surfaces as a failed workflow check). When a
+  # credential is present on a fork run (for example through an Actions
+  # Environment with required reviewers), the command itself keeps the
+  # review advisory-only: no verdict comment, no note publication, the note
+  # kept under refs/notes/sykli/review-advisory, and a blocking verdict
+  # still exits non-zero. Same-repository pull requests get the comment and
+  # the published note.
+  #
+  # Runs hosted, matching this repository's existing jobs: false-systems/
+  # sykli is public and has no self-hosted runner registered (verified
+  # 2026-12-29 through the read-only Actions API: total_count 0) — a
+  # self-hosted runs-on would queue forever and never fail, the one outcome
+  # W-5 forbids.
+  review-pr:
+    name: Review (pull request)
+    # pull_request events (opened, synchronize, reopened) carry the pull
+    # request number; workflow_dispatch takes it from the pr_number input,
+    # so a manual re-run reviews fresh and publishes a fresh note. Pushes to
+    # main carry no pull request and skip this job.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # publish the review note to refs/notes/sykli/review
+      pull-requests: write # post the single verdict comment
+    steps:
+      # The pull request number, from the event or the dispatch input,
+      # validated before anything spends hosted minutes on it. Later steps
+      # read it from GITHUB_OUTPUT through the environment, never
+      # interpolated into a script.
+      - name: Resolve the pull request number
+        id: pr
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          set -e
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*)
+              echo "review-pr: no valid pull request number (a pull_request event carries one; a manual dispatch needs the pr_number input): failing closed (W-5)" >&2
+              exit 2
+              ;;
+          esac
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          # The pull request's head, as every checkout in this workflow
+          # names it (tests/boundary.rs pins the expression). On a manual
+          # dispatch this is the dispatched ref; the review itself fetches
+          # the pull request's refs, so the checkout only provisions the
+          # build.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85"
+      # Provision the reviewer on the hosted runner (owner decision
+      # 2026-12-29, sykli#172): the codex CLI, pinned to the version this
+      # repository's local reviews are proven with. Authentication is
+      # deliberately NOT set up here — the credential reaches only the
+      # preflight and review steps below.
+      - name: Install the codex reviewer (pinned)
+        run: npm install -g @openai/codex@0.180.0
+      # Trust boundary (review finding 2026-12-29): the reviewing binary is
+      # built from the BASE commit when the base already carries the review
+      # command, so the pull request's own code never runs with the write
+      # token this job holds. The build runs with the base worktree as the
+      # working directory, never the pull request checkout: Cargo reads its
+      # hierarchical configuration from the current directory upward, so
+      # building from the pull request checkout would let the head's own
+      # .cargo/config.toml steer the "trusted" build. Only the bootstrap
+      # pull request that introduced the command builds the head — that one
+      # run is the flagged exception, kept here for history; the command is
+      # on main now, so every pull request takes the base build.
+      - name: Build the reviewing sykli (from the base when it carries the command)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -e
+          base="$PR_BASE_SHA"
+          if [ -z "$base" ]; then
+            # A manual dispatch carries no base sha: resolve it read-only so
+            # the trust boundary holds on that path too.
+            base=$(gh pr view "$PR_NUMBER" --json baseRefOid --jq .baseRefOid)
+          fi
+          if git cat-file -e "$base:src/pr.rs" 2>/dev/null; then
+            git worktree add --detach "$RUNNER_TEMP/base-sykli" "$base"
+            cd "$RUNNER_TEMP/base-sykli"
+            cargo build --locked
+            cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
+          else
+            # Bootstrap exception, kept for history: only the pull request
+            # that introduced src/pr.rs builds the head checkout.
+            cargo build --locked
+            cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
+          fi
+      # git notes add commits, and a commit needs an identity (review finding
+      # 2026-12-29: the hosted runner provisions none).
+      - name: Git identity for the review note
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      # Fail closed before any review work (W-5): the credential secret must
+      # be present and the reviewer on PATH. The secret is read here only to
+      # test presence — its value is never echoed — and it is scoped to this
+      # step and the review step, never job-wide.
+      - name: "Preflight: the reviewer credential is present"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+        run: |
+          set -e
+          if [ -z "$CODEX_API_KEY" ]; then
+            fork=$(gh pr view "$PR_NUMBER" --json isCrossRepository --jq .isCrossRepository 2>/dev/null || echo unknown)
+            if [ "$fork" = "true" ]; then
+              echo "review-pr: CODEX_API_KEY is absent and PR #$PR_NUMBER is a fork pull request: GitHub withholds repository secrets from fork runs, so no authenticated review can run here; failing closed with a visible failed check (W-4, W-5)" >&2
+            else
+              echo "review-pr: the CODEX_API_KEY secret is absent (fork: $fork): create it under Settings, Secrets and variables, Actions, then re-run; failing closed (W-5), nothing silently passes" >&2
+            fi
+            exit 2
+          fi
+          if ! command -v codex >/dev/null 2>&1; then
+            echo "review-pr: codex is not on PATH after the install step: failing closed (W-5)" >&2
+            exit 2
+          fi
+          echo "review-pr: reviewer credential present, codex on PATH"
+      - name: sykli review --pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: "\"$RUNNER_TEMP/sykli-review\" review --pr \"$PR_NUMBER\""
