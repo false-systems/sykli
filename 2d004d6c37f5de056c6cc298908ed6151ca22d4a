@@ -1,0 +1,34 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "2d004d6c37f5de056c6cc298908ed6151ca22d4a",
+  "head": "c148535ca4f4cd0a6d8c1e0c661f54b858ccbb9a",
+  "base": "a9320ce708fe9929e5fb0e5a53c45c7090affdfd",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:187 The earlier runner-security blocker remains because a same-repository PR can bypass [GitHub’s job-level environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idenvironment) and execute with the runner user's credentials on any matching machine, including the owner's Mac."
+    },
+    {
+      "level": "look",
+      "text": "tests/boundary.rs:886 The portable PATH test finds the step anywhere in the job, so moving it after a step that requires the configured PATH would still pass."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798575626,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "7cdbe32da15d5e933d2220075326d2f3131d3e9b"
+}
