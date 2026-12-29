@@ -1,0 +1,37 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "c461a66650dfe9b8064bd814d96ee0a4ef88b0b2",
+  "head": "90ca93a60b22b1003ca481fe36611fac88180028",
+  "base": "cfceb5abd02f3338c7b3f6c365ad1d86d0b2194f",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "tests/ci_review_pr.rs:304 The Unix test suite now requires a host-installed `jq`, but the contributor guide does not mention this new prerequisite, so an otherwise provisioned Linux checkout can fail the gate."
+    },
+    {
+      "level": "look",
+      "text": "tests/ci_review_pr.rs:739 Splitting the logged worktree path on whitespace makes the build test fail when `TMPDIR` contains spaces, even though the workflow correctly quotes the path."
+    },
+    {
+      "level": "look",
+      "text": "tests/ci_review_pr.rs:750 The PID fallback assertion accepts any two identical numeric strings, so replacing both `$$` defaults with a fixed number would pass despite reintroducing worktree collisions."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798587664,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
