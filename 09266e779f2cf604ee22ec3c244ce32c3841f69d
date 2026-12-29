@@ -1,0 +1,61 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "09266e779f2cf604ee22ec3c244ce32c3841f69d",
+  "head": "2afd19e16f0dce0305cdd8ea78031a72a6fe13d9",
+  "base": "15e1700a09d5925320f50bb535cf147cb133c159",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:141 — [GitHub CLI reports `OPEN`](https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/view/view_test.go#L260), so the lowercase comparison rejects every real open PR in both commands while the fake `gh` masks the failure."
+    },
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:102 — The job builds and executes the PR author's version of sykli with repository write access, allowing the change under review to fabricate its own review evidence or modify the repository."
+    },
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:104 — The hosted runner provisions neither an authenticated reviewer nor a Git identity for writing notes, so the automatic review job cannot reliably complete even after PR resolution is fixed."
+    },
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:331 — Loading reviewer profiles from the PR head lets an untrusted fork override reviewer selection and designate an arbitrary installed executable to receive the review prompt on the maintainer's machine."
+    },
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:333 — Fork reviews write ordinary landing evidence into the shared local review ref, so a subsequent non-fork review or gated push can publish an ostensibly advisory-only verdict."
+    },
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:301 — Re-resolving the PR and reading its current note without comparing either to the completed review can post another head's verdict while returning the original review's exit code."
+    },
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:424 — Both commands let `gh` select its default repository independently of `--remote`, so a multi-remote clone can report another repository's PR status or deliver a comment to the wrong PR."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:433 — Missing or unreadable review evidence is reported as zero findings, contradicting the repository's rule that missing data must never become zero."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:858 — The reference parser accepts surrounding text, extra closing markers and unordered or duplicate missing tokens despite the contract requiring exactly one canonical block."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798509251,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
