@@ -32,13 +32,17 @@ pub(super) fn commit_status(rev: &str, contract_path: &Path) -> Result<serde_jso
     // WP-02 D: the shadow v2 projector is opt-in and default off; the
     // branch surface never takes it (it stays v1).
     let v2 = std::env::var_os("SYKLI_COMMIT_STATUS_V2").is_some_and(|value| value == "1");
+    // CL-02-S S-7: the shadow proof envelope projector is opt-in and default
+    // off too; the branch surface never takes it (proofs are emitted from
+    // the --commit surface only).
+    let proof = std::env::var_os(crate::proof::PROOF_GATE).is_some_and(|value| value == "1");
     status_of(
         &judged,
         &at,
         contract_path,
         &kept_paths,
         repository,
-        v2,
+        Shadow { v2, proof },
         gaps,
     )
 }
@@ -133,6 +137,19 @@ fn kept_receipt_paths(repository: &repo::Repository) -> (Vec<(PathBuf, bool)>, V
     (paths, gaps)
 }
 
+/// Which shadow projectors of the one evaluation are enabled (X-2: every
+/// one default off, each opt-in by its own variable).
+#[cfg(unix)]
+#[derive(Clone, Copy, Default)]
+struct Shadow {
+    /// The `sykli-commit-status.v2` document (WP-02 D,
+    /// `SYKLI_COMMIT_STATUS_V2=1`).
+    v2: bool,
+    /// The `sykli-proof.v1` envelope (CL-02-S S-2/S-7,
+    /// `SYKLI_PROOF_ENVELOPES=1`).
+    proof: bool,
+}
+
 /// `status --commit` for a commit whose facts are read, judging the
 /// receipts `kept_paths` name and those of the runs of its tree.
 ///
@@ -149,7 +166,7 @@ fn status_of(
     contract_path: &Path,
     kept_paths: &[(PathBuf, bool)],
     repository: &repo::Repository,
-    v2: bool,
+    shadow: Shadow,
     mut gaps: Vec<Gap>,
 ) -> Result<serde_json::Value, String> {
     use serde_json::json;
@@ -581,10 +598,35 @@ fn status_of(
     let partial = current.iter().any(|entry| entry["judgement"] == "partial");
     let (verdict, conflict) = crate::evaluate::select(&evidence, &gaps, running, partial);
 
+    // CL-02-S S-2+S-7: the shadow proof envelope projector — opt-in via
+    // SYKLI_PROOF_ENVELOPES=1, default off (X-2). One evaluation feeds the
+    // v1, shadow-v2 and proof projectors: the proof reuses the v2
+    // projection, already sanitized (X-6), and publishes content-addressed
+    // under <common>/sykli/proofs/ (S-2). A publish failure never changes
+    // this command's document or exit code (X-7): the shadow says so on
+    // stderr and the surface answers exactly as without it.
+    if shadow.proof {
+        let document = project_v2(ShadowV2 {
+            judged,
+            at,
+            contract_path,
+            repository,
+            verdict,
+            conflict: conflict.clone(),
+            gaps: &gaps,
+            current: &current,
+            historical: &historical,
+            listing: &listing,
+        });
+        if let Err(error) = emit_proof(repository, judged, at, &document) {
+            eprintln!("sykli: the shadow proof envelope was not published: {error}");
+        }
+    }
+
     // WP-02 D: the shadow v2 projector emits this same evaluation with the
     // ratified envelope — verdict `unknown` and `evidence_gaps` included —
     // instead of refusing: v2 has a native unknown token, v1 does not.
-    if v2 {
+    if shadow.v2 {
         return Ok(project_v2(ShadowV2 {
             judged,
             at,
@@ -656,6 +698,105 @@ fn status_of(
         "unreadable_runs": unreadable_runs,
         "trust": TRUST,
     }))
+}
+
+/// CL-02-S S-2: publish the shadow proof envelope of one evaluation, and
+/// return its id. The facts come from the shadow v2 projection of the same
+/// evaluation (one evaluation, three projectors), so every string is already
+/// sanitized (X-6); the input snapshot (S-1) names what the evaluation read.
+#[cfg(unix)]
+fn emit_proof(
+    repository: &repo::Repository,
+    judged: &Judged,
+    at: &CommitAt,
+    document: &serde_json::Value,
+) -> Result<String, String> {
+    let facts = proof_facts(judged, at, document);
+    let (value, bytes) = crate::proof::proof_envelope(&facts)?;
+    let id = value["id"].as_str().unwrap_or("?").to_owned();
+    crate::proof::publish_proof(&repository.common_dir, &id, &bytes)?;
+    Ok(id)
+}
+
+/// The proof envelope's facts (S-2) from the shadow v2 projection of the
+/// evaluation and the facts the evaluation read. The snapshot (S-1) names
+/// the contract (repo-relative path, hash, lock file digest), the tree, each
+/// task's declared inputs as the commit stores them, the semantic evaluator
+/// identity (S-4) and the evidence references — the digests of the receipts
+/// the evaluation judged. Status probes no runtime, so the snapshot carries
+/// none.
+#[cfg(unix)]
+fn proof_facts(
+    judged: &Judged,
+    at: &CommitAt,
+    document: &serde_json::Value,
+) -> crate::proof::ProofFacts {
+    let tasks = judged
+        .contract
+        .tasks
+        .iter()
+        .map(|task| {
+            let mut inputs = std::collections::BTreeMap::new();
+            if let Some(read) = &at.inputs {
+                if let Some(declared) = read.tasks.get(&task.name) {
+                    for (name, path) in declared {
+                        if let Some(digest) = read.stored.get(path) {
+                            inputs.insert(name.clone(), digest.clone());
+                        }
+                    }
+                }
+            }
+            crate::proof::SnapshotTask {
+                name: task.name.clone(),
+                inputs,
+                inherited: std::collections::BTreeMap::new(),
+                contract_inputs: std::collections::BTreeMap::new(),
+            }
+        })
+        .collect();
+    let mut evidence = document["current"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(document["historical"].as_array().into_iter().flatten())
+        .filter_map(|entry| entry["digest"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    evidence.sort();
+    evidence.dedup();
+    let contract_path = document["contract"]["path"].as_str().map(str::to_owned);
+    crate::proof::ProofFacts {
+        commit: document["commit"].as_str().unwrap_or("?").to_owned(),
+        tree: at.tree.clone(),
+        contract_path: contract_path.clone(),
+        contract_hash: judged.hash.clone(),
+        lock_digest: judged.lock_digest.clone(),
+        verdict: document["verdict"].as_str().unwrap_or("unknown").to_owned(),
+        conflict: document["conflict"].as_str().map(str::to_owned),
+        trust: document["trust"].as_str().unwrap_or("").to_owned(),
+        gaps: document["evidence_gaps"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        current: document["current"].as_array().cloned().unwrap_or_default(),
+        historical: document["historical"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        runs: document["runs"].as_array().cloned().unwrap_or_default(),
+        snapshot: crate::proof::InputSnapshot::new(
+            crate::proof::SnapshotContract {
+                path: contract_path,
+                hash: judged.hash.clone(),
+                lock_digest: judged.lock_digest.clone(),
+            },
+            Some(at.tree.clone()),
+            tasks,
+            None,
+            evidence,
+        ),
+        observed_at: crate::proof::now_rfc3339(),
+        recorded_at: crate::proof::now_rfc3339(),
+    }
 }
 
 /// The shadow `sykli-commit-status.v2` projector (WP-02 D): opt-in via
@@ -1175,7 +1316,7 @@ pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, 
                         &contract,
                         &kept_paths,
                         repository,
-                        false,
+                        Shadow::default(),
                         gaps.clone(),
                     )
                     .map(|status| status["verdict"].as_str().unwrap_or("unknown").to_string())
