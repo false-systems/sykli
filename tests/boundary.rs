@@ -1087,6 +1087,23 @@ fn ci_review_job_reviews_the_head_its_check_names() {
         review_run.contains("headRefOid") && review_run.contains("EVENT_HEAD_SHA"),
         "the review step re-checks the head after the command: a pull request that moved while the run worked fails closed"
     );
+    // Position, not just presence (review finding, round 3): the re-check
+    // must come after the command runs, and the command's exit code must be
+    // what the step exits with.
+    let command = review_run
+        .find("review --pr")
+        .expect("the review step invokes the command");
+    let recheck = review_run
+        .find("headRefOid")
+        .expect("the review step re-reads the head");
+    assert!(
+        recheck > command,
+        "the head is re-checked after the command runs, not before it"
+    );
+    assert!(
+        review_run.contains("exit \"$code\""),
+        "the command's exit code is propagated unchanged"
+    );
     let fetch = steps
         .iter()
         .find(|step| {
@@ -1102,9 +1119,18 @@ fn ci_review_job_reviews_the_head_its_check_names() {
         fetch_run.contains("--exit-code"),
         "the fetch step distinguishes an absent notes ref from a failed lookup"
     );
+    // Position, not just presence (review finding, round 3): the fail-closed
+    // exit must sit in the failed-lookup branch, not somewhere the absent-ref
+    // branch could reach.
+    let error_branch = fetch_run
+        .find("*)")
+        .expect("the fetch step has a failed-lookup branch");
+    let fail_closed = fetch_run
+        .find("exit 2")
+        .expect("the fetch step fails closed");
     assert!(
-        fetch_run.contains("exit 2"),
-        "a failed lookup of the notes ref fails closed, never silently publishes a first round"
+        fail_closed > error_branch,
+        "the failed-lookup branch is the one that exits 2"
     );
 }
 
