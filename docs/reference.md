@@ -190,13 +190,18 @@ Environment values themselves never reach a key, a receipt or
 a message: inherited values are keyed digests, and the toolchain probe hashes
 only what the tools report.
 
-**The evaluator binding invalidates on every commit.** The evaluator version
-in the key is the full `sykli --version` string — the version number plus the
-build commit and a dirty marker (`build.rs`) — so every commit, and any
-transition between a clean and a dirty build of one commit, changes every key
-and invalidates all cache entries. That is safe over-invalidation (a miss
-recomputes), and edits within one dirty state do not change it beyond
-declared-input changes; measure the hit rate before optimizing it.
+**The evaluator binding invalidates on every commit — gate off.** The
+evaluator version in the key is the full `sykli --version` string — the
+version number plus the build commit and a dirty marker (`build.rs`) — so
+every commit, and any transition between a clean and a dirty build of one
+commit, changes every key and invalidates all cache entries. That is safe
+over-invalidation (a miss recomputes), and edits within one dirty state do
+not change it beyond declared-input changes; measure the hit rate before
+optimizing it. Under the `SYKLI_PROOF_ENVELOPES=1` shadow gate (default off)
+the S-6 key instead binds the semantic evaluator identity
+`sykli-proof-evaluator.v1` over a per-task snapshot that carries no tree OID,
+so a new build of the binary no longer invalidates those entries; gate-off
+entries miss under the gated key, with no dual-read and no migration.
 
 **A task can forbid reuse.** `"reuse": false` on a task makes it run on every
 run, whatever the cache holds: a deployment, a notification, anything whose

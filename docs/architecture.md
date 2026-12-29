@@ -90,9 +90,18 @@ probing so the expansion exists and `run`, `plan --explain` and resume agree
 (explain therefore prepares it too). Only what the tools report is hashed,
 never environment values; tool identity is bound by report, not by binary —
 two binaries with identical reports share a key (known limitation, owner
-review pending). The evaluator binding uses the full `VERSION` (version +
-build commit + dirty marker), so every commit invalidates all entries — safe
-over-invalidation; measure the hit rate before optimizing. A `CacheEntry`
+review pending). The evaluator binding follows the cache-key gate
+(`SYKLI_PROOF_ENVELOPES=1`, default off, S-6): gate off, it uses the full
+`VERSION` (version + build commit + dirty marker), so every commit
+invalidates all entries — safe over-invalidation; measure the hit rate
+before optimizing. Gate on, the S-6 key and the entry's recorded provenance
+bind the semantic evaluator identity `EVALUATOR` (`sykli-proof-evaluator.v1`,
+S-4) instead of `VERSION`, and the per-task snapshot carries no tree OID
+(owner-confirmed), so a new build of the binary no longer invalidates gated
+entries — only a semantic evaluator bump or a contract, lock, task, input or
+runtime-fingerprint change does; `cache_evaluator` keeps the recorded
+provenance equal to the key's evaluator (D-06), and legacy gate-off entries
+simply miss under the gated key (no dual-read, no migration). A `CacheEntry`
 records the key and evaluator it was stored under, and `LocalCache::inspect`
 refuses an entry whose key or evaluator is not the lookup's (D-06): a cache
 directory copied from another input's key misses and recomputes, and a legacy

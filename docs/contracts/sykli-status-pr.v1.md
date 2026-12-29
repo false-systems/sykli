@@ -89,7 +89,7 @@ itself, which could answer another repository's pull request.
 | `unreviewed` | this clone holds `refs/notes/sykli/review` and no note on the head tree |
 | `unreadable` | a note on the head tree does not parse as a `sykli-review.v1` review of that tree — **any parse failure maps to `unreadable`, never `fine`** |
 | `no-evidence` | a note reads and its base matches, but it lacks the reviewer evidence the pre-push hook refuses (no `reviewer_program`, a path in a temporary directory or in the repository, a sha256 that is not 64 hex digits) |
-| `unknown` | this clone cannot tell: the notes ref is not fetched here, the note read failed at the git level, or the head tree could not be resolved |
+| `unknown` | this clone cannot tell: the notes ref is not fetched here, or the note read failed at the git level — a head tree that cannot be resolved at all is not this state but exit 2 with no document (rule 4) |
 
 Freshness is tree-anchored, as the review contract keeps it: the note is looked up **on the
 head tree**, so a new commit with the same tree (a reworded message) keeps its review; the
@@ -141,6 +141,11 @@ What still blocks landing, in canonical order:
 4. Exit codes: `0` the document was emitted (work may be unfinished — read `missing`); `2`
    the pull request could not be resolved at all (not a git repository, `gh pr view` failed,
    the PR is not open, head, base or head tree unresolvable) — no document is emitted then.
+   Exit 2 is deliberately **outside the document vocabulary**: the `unknown` wire values of
+   the state tables describe only documents that are emitted (exit 0), never this path —
+   without a resolved head tree no note can be looked up, so there is no document to
+   describe. A consumer maps exit 2 to `unknown` itself, fail-closed as rule 1 asks (the
+   `toimija` consumer already does).
 5. `--json` is required with `--pr`; the document goes to stdout, warnings to stderr.
 
 ## Read scope (OQ-7)
