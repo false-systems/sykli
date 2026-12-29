@@ -66,6 +66,18 @@ case "$1 $2" in
     views=$(cat "$FAKE_GH_DIR/views" 2>/dev/null || echo 0)
     views=$((views+1))
     echo "$views" > "$FAKE_GH_DIR/views"
+    if [ -n "${FAKE_GH_REPLACE_NOTE:-}" ]; then
+      # Simulate a concurrent review replacing the note on the reviewed
+      # tree while this run builds its verdict comment: flip the kept
+      # record's level fine->blocking (review finding 2026-12-29). Before
+      # any note exists the list is empty and this is a no-op.
+      tree=$(/usr/bin/git notes --ref refs/notes/sykli/review list 2>/dev/null | awk 'NR==1 {print $2}')
+      if [ -n "$tree" ]; then
+        /usr/bin/git notes --ref refs/notes/sykli/review show "$tree" 2>/dev/null \
+          | sed 's/"level": "fine"/"level": "blocking"/' \
+          | /usr/bin/git notes --ref refs/notes/sykli/review add -f -F - "$tree" 2>/dev/null
+      fi
+    fi
     if [ -n "${FAKE_GH_SECOND_HEAD:-}" ] && [ "$views" -ge 2 ]; then
       sed "s/\"headRefOid\":\"[0-9a-f]*\"/\"headRefOid\":\"$FAKE_GH_SECOND_HEAD\"/; s/\"headRefOid\": \"[0-9a-f]*\"/\"headRefOid\": \"$FAKE_GH_SECOND_HEAD\"/" "$FAKE_GH_DIR/pr-view.json"
     else

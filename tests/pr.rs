@@ -645,7 +645,25 @@ fn a_note_replaced_during_publication_posts_no_comment() {
     let out = world.sykli(&["review", "--pr", "332"], &[]);
     exit(&out, 2);
     let said = text(&out.stderr);
-    assert!(said.contains("replaced during publication"), "{said}");
+    assert!(said.contains("replaced by another review"), "{said}");
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    world.done();
+}
+
+#[test]
+fn a_note_replaced_while_the_comment_is_built_posts_no_comment() {
+    let world = World::new("note-replaced-during-comment");
+    // A concurrent review replaces the note AFTER this run published and
+    // verified it, while the verdict comment is being built: the fake gh
+    // flips the kept record's level on its `pr view` answer, which is what
+    // status resolution reads. The comment must be judged from this run's
+    // own record in memory, and the replacement must be caught before
+    // delivery — no comment carrying another review's verdict with this
+    // run's exit code (review finding 2026-12-29).
+    let out = world.sykli(&["review", "--pr", "332"], &[("FAKE_GH_REPLACE_NOTE", "1")]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("replaced by another review"), "{said}");
     assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
     world.done();
 }

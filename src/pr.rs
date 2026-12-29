@@ -499,37 +499,14 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
             ));
         }
         eprintln!("review: note published to {remote} (refs/notes/sykli/review)");
-        // The note on the head tree must still be THIS review's: the write
-        // lease and the publication lease are separate holds, so a
-        // concurrent review of the same tree can replace the note in
-        // between (review finding 2026-12-29). Delivering another review's
-        // verdict with this run's exit code would be a silent lie, so the
-        // note is read back byte for byte and compared with what this run
-        // wrote; anything else fails said, and no comment is posted.
-        let expected =
-            serde_json::to_string_pretty(&record).map_err(|error| error.to_string())? + "\n";
-        match review::read_note(root, review::NOTES, &record.tree) {
-            Ok(Some(bytes)) if bytes == expected.as_bytes() => {}
-            Ok(Some(_)) => {
-                return Err(format!(
-                    "the review note on {} was replaced during publication by another review: no comment posted; re-run",
-                    record.tree
-                ));
-            }
-            Ok(None) => {
-                return Err(format!(
-                    "the review note on {} is gone after publication: no comment posted; re-run",
-                    record.tree
-                ));
-            }
-            Err(error) => {
-                return Err(format!(
-                    "the review note on {} cannot be read back after publication: {error}: no comment posted; re-run",
-                    record.tree
-                ));
-            }
-        }
-        let status = status_document(repository, remote, number)?;
+        // The note on the head tree must still be THIS review's before any
+        // verdict comment is posted over it (see `verify_note_unchanged`):
+        // checked once here, after publication, and once more immediately
+        // before the comment is posted.
+        verify_note_unchanged(root, &record)?;
+        // The comment is judged from the record in memory, never from a
+        // fresh read of the notes ref (see `judge_record`).
+        let status = status_document_with_record(repository, remote, number, &record)?;
         // The PR must still be the head that was reviewed: a head that moved
         // to other content during the review gets no comment over this one.
         if status.head_tree != record.tree {
@@ -538,6 +515,9 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
                 status.head_tree, record.tree
             ));
         }
+        // Last check before delivery: a concurrent review may have replaced
+        // the note while the status above was being resolved.
+        verify_note_unchanged(root, &record)?;
         let body = verdict_comment(&status);
         // Fail closed on delivery: a comment that does not parse back to the
         // verdict it claims is not posted.
@@ -558,6 +538,33 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         );
     }
     Ok(review::exit_code(&record))
+}
+
+/// The note on the reviewed tree must still be THIS review's before a
+/// verdict comment is posted over it. The write lease and the publication
+/// lease are separate, brief holds, so a concurrent review of the same
+/// tree can replace the note between them and while the comment is being
+/// built; delivering another review's verdict with this run's exit code
+/// would be a silent lie (review finding 2026-12-29). The note is read
+/// back byte for byte and compared with what this run wrote; anything
+/// else fails said, and no comment is posted.
+fn verify_note_unchanged(root: &Path, record: &review::Record) -> Result<(), String> {
+    let expected = serde_json::to_string_pretty(record).map_err(|error| error.to_string())? + "\n";
+    match review::read_note(root, review::NOTES, &record.tree) {
+        Ok(Some(bytes)) if bytes == expected.as_bytes() => Ok(()),
+        Ok(Some(_)) => Err(format!(
+            "the review note on {} was replaced by another review before the verdict comment was posted: no comment posted; re-run",
+            record.tree
+        )),
+        Ok(None) => Err(format!(
+            "the review note on {} is gone before the verdict comment was posted: no comment posted; re-run",
+            record.tree
+        )),
+        Err(error) => Err(format!(
+            "the review note on {} cannot be read back before the verdict comment was posted: {error}: no comment posted; re-run",
+            record.tree
+        )),
+    }
 }
 
 /// The reviewer profiles of the base commit, materialized in a directory of
@@ -694,12 +701,152 @@ pub(crate) fn status_command(remote: &str, number: u64) -> ExitCode {
     }
 }
 
+/// The review section of a status document: what the note on the head
+/// tree says, judged fail-closed. A field no note establishes is None,
+/// never a guessed value.
+struct ReviewJudgement {
+    state: &'static str,
+    level: Option<Level>,
+    blocking: Option<usize>,
+    look: Option<usize>,
+    note_tree: Option<String>,
+    at: Option<u64>,
+    overruled: Option<bool>,
+}
+
+/// Judge a record this run already holds in memory. `review --pr` builds
+/// its verdict comment from this, never from a fresh read of the notes
+/// ref: the write and publication leases are brief and separate, so a
+/// concurrent review of the same tree can replace the note while the
+/// comment is being built, and a comment built from a re-read would
+/// deliver another review's verdict with this run's exit code (review
+/// finding 2026-12-29).
+fn judge_record(
+    record: &review::Record,
+    head_tree: &str,
+    base_oid: &str,
+    forbidden: &review::Forbidden,
+    warnings: &mut Vec<String>,
+) -> ReviewJudgement {
+    // A review answers only for the tip it was read against, and only
+    // with its reviewer's evidence, as the pre-push hook judges it.
+    let state = if record.tree != head_tree || record.base != base_oid {
+        "stale"
+    } else if let Some(why) = review::unproven(record, forbidden) {
+        warnings.push(format!(
+            "the review kept on {head_tree} {why}: the pre-push hook refuses it"
+        ));
+        "no-evidence"
+    } else {
+        "fresh"
+    };
+    ReviewJudgement {
+        state,
+        level: Some(record.level),
+        blocking: Some(
+            record
+                .findings
+                .iter()
+                .filter(|finding| finding.level == Level::Blocking)
+                .count(),
+        ),
+        look: Some(
+            record
+                .findings
+                .iter()
+                .filter(|finding| finding.level == Level::Look)
+                .count(),
+        ),
+        note_tree: Some(record.tree.clone()),
+        at: Some(record.at),
+        overruled: Some(record.overruled.is_some()),
+    }
+}
+
+/// Read and judge the note the head tree carries in this clone, for the
+/// read-only `status --pr`: a snapshot of what this clone can see. A notes
+/// ref this clone has not fetched reads `unknown` — a note may exist on
+/// the remote that this clone cannot see.
+fn read_judgement(
+    root: &Path,
+    head_tree: &str,
+    base_oid: &str,
+    forbidden: &review::Forbidden,
+    warnings: &mut Vec<String>,
+) -> Result<ReviewJudgement, String> {
+    let none = ReviewJudgement {
+        state: "unknown",
+        level: None,
+        blocking: None,
+        look: None,
+        note_tree: None,
+        at: None,
+        overruled: None,
+    };
+    let listed = review::git_identity(
+        root,
+        &["for-each-ref", "--format=%(refname)", review::NOTES],
+    )?;
+    if listed.trim().is_empty() {
+        warnings.push(format!(
+            "{} is not fetched in this clone: a published review cannot be seen here; fetch notes first",
+            review::NOTES
+        ));
+        return Ok(none);
+    }
+    match review::read_note(root, review::NOTES, head_tree) {
+        Err(error) => {
+            warnings.push(format!(
+                "the review note on {head_tree} cannot be read: {error}"
+            ));
+            Ok(none)
+        }
+        Ok(None) => Ok(ReviewJudgement {
+            state: "unreviewed",
+            ..none
+        }),
+        Ok(Some(bytes)) => match review::record_of(&bytes, head_tree) {
+            Err(error) => {
+                warnings.push(error);
+                Ok(ReviewJudgement {
+                    state: "unreadable",
+                    ..none
+                })
+            }
+            Ok(record) => Ok(judge_record(
+                &record, head_tree, base_oid, forbidden, warnings,
+            )),
+        },
+    }
+}
+
 /// Resolve and judge one pull request. Only resolution failures are errors:
 /// everything else reads `unknown` with a warning, never a guessed value.
 fn status_document(
     repository: &repo::Repository,
     remote: &str,
     number: u64,
+) -> Result<StatusPr, String> {
+    status_document_by(repository, remote, number, None)
+}
+
+/// The status document of the review this run just recorded, judged from
+/// the record in memory rather than a fresh read of the notes ref (see
+/// `judge_record`).
+fn status_document_with_record(
+    repository: &repo::Repository,
+    remote: &str,
+    number: u64,
+    record: &review::Record,
+) -> Result<StatusPr, String> {
+    status_document_by(repository, remote, number, Some(record))
+}
+
+fn status_document_by(
+    repository: &repo::Repository,
+    remote: &str,
+    number: u64,
+    record: Option<&review::Record>,
 ) -> Result<StatusPr, String> {
     let root = repository.root.as_path();
     if !repo::remote_name(remote) {
@@ -711,74 +858,16 @@ fn status_document(
     let head_tree = head_tree(root, &slug, &view)?;
     let forbidden = review::Forbidden::of(repository);
 
-    // The review kept on the head tree, from this clone's notes ref and
-    // from no other ref. A notes ref this clone has not fetched reads
-    // unknown — a note may exist on the remote that this clone cannot see.
-    let mut review_state = "unknown";
-    let mut level = None;
-    let mut blocking = None;
-    let mut look = None;
-    let mut note_tree = None;
-    let mut at = None;
-    let mut overruled = None;
-    let listed = review::git_identity(
-        root,
-        &["for-each-ref", "--format=%(refname)", review::NOTES],
-    )?;
-    if listed.trim().is_empty() {
-        warnings.push(format!(
-            "{} is not fetched in this clone: a published review cannot be seen here; fetch notes first",
-            review::NOTES
-        ));
-    } else {
-        match review::read_note(root, review::NOTES, &head_tree) {
-            Err(error) => {
-                warnings.push(format!(
-                    "the review note on {head_tree} cannot be read: {error}"
-                ));
-            }
-            Ok(None) => review_state = "unreviewed",
-            Ok(Some(bytes)) => match review::record_of(&bytes, &head_tree) {
-                Err(error) => {
-                    review_state = "unreadable";
-                    warnings.push(error);
-                }
-                Ok(record) => {
-                    level = Some(record.level);
-                    blocking = Some(
-                        record
-                            .findings
-                            .iter()
-                            .filter(|finding| finding.level == Level::Blocking)
-                            .count(),
-                    );
-                    look = Some(
-                        record
-                            .findings
-                            .iter()
-                            .filter(|finding| finding.level == Level::Look)
-                            .count(),
-                    );
-                    note_tree = Some(record.tree.clone());
-                    at = Some(record.at);
-                    overruled = Some(record.overruled.is_some());
-                    // A review answers only for the tip it was read against,
-                    // and only with its reviewer's evidence, as the pre-push
-                    // hook judges it.
-                    if record.base != view.base_oid {
-                        review_state = "stale";
-                    } else if let Some(why) = review::unproven(&record, &forbidden) {
-                        review_state = "no-evidence";
-                        warnings.push(format!(
-                            "the review kept on {head_tree} {why}: the pre-push hook refuses it"
-                        ));
-                    } else {
-                        review_state = "fresh";
-                    }
-                }
-            },
-        }
-    }
+    let judgement = match record {
+        Some(record) => judge_record(
+            record,
+            &head_tree,
+            &view.base_oid,
+            &forbidden,
+            &mut warnings,
+        ),
+        None => read_judgement(root, &head_tree, &view.base_oid, &forbidden, &mut warnings)?,
+    };
 
     // The gate, judged from this clone's kept receipts as `status --commit`
     // judges them, when the head commit is here at all.
@@ -791,8 +880,8 @@ fn status_document(
     if owner_word_missing(root, &view, &head_tree, &mut warnings) {
         missing.push("owner-word");
     }
-    let re_review =
-        review_state != "fresh" || (level == Some(Level::Blocking) && overruled == Some(false));
+    let re_review = judgement.state != "fresh"
+        || (judgement.level == Some(Level::Blocking) && judgement.overruled == Some(false));
     if re_review {
         missing.push("re-review");
     }
@@ -809,13 +898,13 @@ fn status_document(
         head: view.head_oid.clone(),
         base: view.base_oid.clone(),
         head_tree,
-        review_state,
-        level,
-        blocking,
-        look,
-        note_tree,
-        at,
-        overruled,
+        review_state: judgement.state,
+        level: judgement.level,
+        blocking: judgement.blocking,
+        look: judgement.look,
+        note_tree: judgement.note_tree,
+        at: judgement.at,
+        overruled: judgement.overruled,
         gate_state,
         receipt,
         ci_state,
