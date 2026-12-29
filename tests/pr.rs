@@ -517,6 +517,68 @@ fn a_publication_that_would_clobber_a_remote_review_is_refused() {
 }
 
 #[test]
+fn a_rename_shaped_clobber_is_refused() {
+    let world = World::new("publish-rename");
+    // Shared history: a review note at the base tree, pushed to origin.
+    let base_tree = prworld::git(
+        &world.work,
+        &["rev-parse", &format!("{}^{{tree}}", world.base())],
+    );
+    let base_tree = base_tree.trim().to_string();
+    prworld::git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-m",
+            "remote review text",
+            &base_tree,
+        ],
+    );
+    prworld::git(&world.work, &["push", "--quiet", "origin", REVIEWS]);
+    // This clone deletes that note and keeps an identical note at another
+    // tree. With rename detection on, the diff of the fetched and local
+    // refs reports the deleted remote note as a rename to the similar
+    // local one (R100), which an M/D-only guard lets through — publishing
+    // would erase the remote's review (review finding 2026-12-29).
+    prworld::git(
+        &world.work,
+        &["notes", "--ref", REVIEWS, "remove", &base_tree],
+    );
+    let other = prworld::git(
+        &world.work,
+        &["hash-object", "-w", "-t", "tree", "/dev/null"],
+    );
+    let other = other.trim().to_string();
+    prworld::git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-m",
+            "remote review text",
+            &other,
+        ],
+    );
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("refusing to publish"), "{said}");
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    // The remote's review is untouched.
+    let remote = prworld::git(
+        &world.origin(),
+        &["notes", "--ref", REVIEWS, "show", &base_tree],
+    );
+    assert_eq!(remote.trim(), "remote review text");
+    world.done();
+}
+
+#[test]
 fn status_pr_reads_the_ci_states() {
     let world = World::new("status-ci");
     exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);

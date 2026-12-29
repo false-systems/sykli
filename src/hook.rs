@@ -963,13 +963,17 @@ pub(crate) fn share_notes_review(
 }
 
 /// Refuse when publishing would overwrite a remote review: after
-/// `take_in`'s `ours` merge, any note the remote holds that this clone's
-/// ref marks modified or deleted — for any tree but `head_tree` — would be
-/// clobbered by the push; an added note only shares. Read as a diff of the
-/// two refs, whose output scales with the notes that DIFFER, not with the
-/// whole shared history (review finding 2026-12-29: listing every note
-/// through the bounded helper would eventually refuse all publication as
-/// the shared ref grows).
+/// `take_in`'s `ours` merge, only an added note (sharing a local-only
+/// note) or a modified note of the tree just reviewed (its re-review) may
+/// publish; anything else — a modified or deleted note of another tree, a
+/// rename, a typechange — would overwrite or erase a remote review and
+/// refuses. Read as a diff of the two refs with rename detection OFF,
+/// whose output scales with the notes that DIFFER, not with the whole
+/// shared history (review finding 2026-12-29: listing every note through
+/// the bounded helper would eventually refuse all publication as the
+/// shared ref grows; and with rename detection on, a deleted remote note
+/// paired with a similar added local note reports as `R<score>` and
+/// bypasses an M/D-only check).
 #[cfg(unix)]
 fn refuse_clobber(root: &Path, refs: &[&'static str], head_tree: &str) -> Result<(), String> {
     use crate::review;
@@ -979,7 +983,7 @@ fn refuse_clobber(root: &Path, refs: &[&'static str], head_tree: &str) -> Result
         if review::git(root, &["rev-parse", "--verify", "--quiet", &fetched]).is_err() {
             continue;
         }
-        let diff = review::git_identity(root, &["diff", "--raw", &fetched, notes])?;
+        let diff = review::git_identity(root, &["diff", "--raw", "--no-renames", &fetched, notes])?;
         for line in diff.lines() {
             // ":100644 100644 <old> <new> M\t<path>"; the status letter is
             // the last field before the tab, the path the annotated object
@@ -989,9 +993,10 @@ fn refuse_clobber(root: &Path, refs: &[&'static str], head_tree: &str) -> Result
             };
             let status = meta.rsplit(' ').next().unwrap_or("");
             let object = path.replace('/', "");
-            if matches!(status, "M" | "D") && object != head_tree {
+            let allowed = status == "A" || (status == "M" && object == head_tree);
+            if !allowed {
                 return Err(format!(
-                    "refusing to publish {notes}: this clone's ref would overwrite the remote's review of tree {object}"
+                    "refusing to publish {notes}: this clone's ref would overwrite the remote's review of tree {object} (status {status})"
                 ));
             }
         }
