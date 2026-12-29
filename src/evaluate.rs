@@ -322,20 +322,24 @@ pub(crate) fn private_roots(repository: &crate::repo::Repository) -> Vec<String>
     roots
 }
 
-/// The repo-relative spelling of a path inside the worktree, or None:
-/// files under the git dir or outside the repository root have no
-/// repo-relative spelling (ratified v2 path rule, §9 decision 10). Tries
-/// the raw and the canonical spelling of the root (macOS /var versus
-/// /private/var).
-pub(crate) fn repo_relative(
-    path: &std::path::Path,
-    repository: &crate::repo::Repository,
-) -> Option<String> {
-    let text = path.to_string_lossy();
+/// The repository root's spellings — raw and canonical (macOS /var versus
+/// /private/var) — that `repo_relative` matches a path against. Captured
+/// once by the status capture adapter (CL-02-S S-5) so the pure
+/// `repo_relative_from` lookup needs no file system.
+pub(crate) fn repo_relative_roots(repository: &crate::repo::Repository) -> Vec<String> {
     let mut roots = vec![repository.root.to_string_lossy().into_owned()];
     if let Ok(canonical) = repository.root.canonicalize() {
         roots.push(canonical.to_string_lossy().into_owned());
     }
+    roots
+}
+
+/// The repo-relative spelling of a path inside the worktree, or None, over
+/// pre-captured root spellings. Pure: no file system, no git. Files under
+/// the git dir or outside the repository root have no repo-relative
+/// spelling (ratified v2 path rule, §9 decision 10).
+pub(crate) fn repo_relative_from(path: &std::path::Path, roots: &[String]) -> Option<String> {
+    let text = path.to_string_lossy();
     for root in roots {
         let Some(rest) = text.strip_prefix(root.as_str()) else {
             continue;
@@ -357,6 +361,18 @@ pub(crate) fn repo_relative(
         return Some(rest.to_string());
     }
     None
+}
+
+/// The repo-relative spelling of a path inside the worktree, or None:
+/// files under the git dir or outside the repository root have no
+/// repo-relative spelling (ratified v2 path rule, §9 decision 10). Tries
+/// the raw and the canonical spelling of the root (macOS /var versus
+/// /private/var).
+pub(crate) fn repo_relative(
+    path: &std::path::Path,
+    repository: &crate::repo::Repository,
+) -> Option<String> {
+    repo_relative_from(path, &repo_relative_roots(repository))
 }
 
 #[cfg(test)]

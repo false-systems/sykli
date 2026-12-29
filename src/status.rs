@@ -1,6 +1,7 @@
 //! Read evidence for commits and branches without running the gate.
 use super::*;
 use crate::evaluate::{Gap, GapCode, Scope};
+use std::cell::RefCell;
 
 /// `sykli status --commit REV`: every receipt of REV's tree this clone
 /// keeps, judged for REV by the code `verify --commit` uses, and the runs
@@ -167,21 +168,134 @@ fn status_of(
     kept_paths: &[(PathBuf, bool)],
     repository: &repo::Repository,
     shadow: Shadow,
-    mut gaps: Vec<Gap>,
+    gaps: Vec<Gap>,
 ) -> Result<serde_json::Value, String> {
-    use serde_json::json;
+    // CL-02-S S-5: the world reads are captured up front into the adapter,
+    // then the pure `evaluate` judges what it captured.
+    let capture = capture(at, kept_paths, repository)?;
+    evaluate(
+        judged,
+        at,
+        contract_path,
+        repository,
+        shadow,
+        gaps,
+        &capture,
+    )
+}
+
+/// The world reads of one `status --commit` evaluation, captured up front
+/// (CL-02-S S-5, sykli#168): the private roots every emitted string is
+/// sanitized against, the repository root's spellings for a pure
+/// repo-relative lookup, the runs of the evaluated tree, and every kept
+/// receipt read. `status_of` builds this adapter, then the pure `evaluate`
+/// judges what it captured. The two expensive per-receipt reads — a run's
+/// journal (`known`) and a receipt's judgement (`judge`) — stay lazy and
+/// memoized here, so the read SET is exactly the pre-split one: eager
+/// judging would judge every tree's receipts per commit, a measurable
+/// branch_status regression (the rejected alternative).
+#[cfg(unix)]
+struct Capture {
+    /// The private roots every emitted string is sanitized against.
+    roots: Vec<String>,
+    /// The repository root, raw and canonical, for a pure repo_relative.
+    root_spellings: Vec<String>,
+    /// The runs of the evaluated tree, with the listing's clone-unknown gaps.
+    listing: runs::RunsOfTree,
+    /// Every kept receipt read (both read loops), in read order.
+    kept: Vec<Kept>,
+    /// The digests of every receipt read successfully.
+    read_ok: HashSet<String>,
+    /// The gaps the first read loop recorded (its unreadable receipts); the
+    /// listing's own gaps stay in `listing`.
+    read_gaps: Vec<Gap>,
+    /// Memoized `runs::known` per run id.
+    known: RefCell<HashMap<String, Result<runs::Known, String>>>,
+    /// Memoized `judge` per spelled receipt path.
+    judge: RefCell<HashMap<PathBuf, Result<Vec<Check>, String>>>,
+    /// Memoized `spelled` per kept-receipt path.
+    spelled: RefCell<HashMap<PathBuf, PathBuf>>,
+    /// Test-only: when frozen, a cache miss answers Err (or, for `spelled`,
+    /// the path unchanged) instead of reading the file system, so a unit
+    /// test pins the exact read set `evaluate` relies on.
+    frozen: bool,
+}
+
+#[cfg(unix)]
+impl Capture {
+    /// `runs::known`, memoized: a run's journal is read only when a judged
+    /// receipt names it, exactly as before the split, and its Err still
+    /// aborts the evaluation at the same point. A frozen capture answers a
+    /// miss with Err instead of reading the journal.
+    fn known(&self, run: &str) -> Result<runs::Known, String> {
+        if let Some(cached) = self.known.borrow().get(run) {
+            return cached.clone();
+        }
+        if self.frozen {
+            return Err(format!("frozen capture: no journal captured for run {run}"));
+        }
+        let result = runs::known(run);
+        self.known
+            .borrow_mut()
+            .insert(run.to_owned(), result.clone());
+        result
+    }
+
+    /// `judge`, memoized per spelled receipt path. Its Err never propagates
+    /// (the caller records an `unverifiable` entry), before the split and
+    /// now. A frozen capture answers a miss with Err instead of reading the
+    /// receipt.
+    fn judge(&self, judged: &Judged, at: &CommitAt, path: &Path) -> Result<Vec<Check>, String> {
+        if let Some(cached) = self.judge.borrow().get(path) {
+            return cached.clone();
+        }
+        if self.frozen {
+            return Err(format!(
+                "frozen capture: no judgement captured for receipt {}",
+                path.display()
+            ));
+        }
+        let result = crate::judge(path, Ok((judged, at)));
+        self.judge
+            .borrow_mut()
+            .insert(path.to_path_buf(), result.clone());
+        result
+    }
+
+    /// `spelled`, memoized. A frozen capture answers a miss with the path
+    /// unchanged — `spelled`'s own fallback when a path does not resolve —
+    /// without touching the file system.
+    fn spelled(&self, path: &Path) -> PathBuf {
+        if let Some(cached) = self.spelled.borrow().get(path) {
+            return cached.clone();
+        }
+        if self.frozen {
+            return path.to_path_buf();
+        }
+        let result = crate::spelled(path);
+        self.spelled
+            .borrow_mut()
+            .insert(path.to_path_buf(), result.clone());
+        result
+    }
+}
+
+/// Capture the world reads of one evaluation (CL-02-S S-5): the private
+/// roots, the repository root's spellings, the runs of the evaluated tree,
+/// and every kept receipt (both read loops), recording unreadable ones as
+/// gaps instead of dropping them silently (ratified H1). This is the
+/// adapter half of the split — it reads the file system and git exactly as
+/// the pre-split `status_of` did, in the same order; the pure `evaluate`
+/// does the judging.
+#[cfg(unix)]
+fn capture(
+    at: &CommitAt,
+    kept_paths: &[(PathBuf, bool)],
+    repository: &repo::Repository,
+) -> Result<Capture, String> {
     let roots = crate::evaluate::private_roots(repository);
-    let mut listing = runs::runs_of_tree(&at.tree)?;
-    // The legacy unreadable_runs projection of the listing's clone-unknown
-    // gaps, captured before they join the evaluation (emitted documents
-    // never carry a current-affecting gap: those refuse at the verdict,
-    // below).
-    let unreadable_runs: Vec<serde_json::Value> = listing
-        .gaps
-        .iter()
-        .map(crate::evaluate::Gap::to_legacy_unreadable_run)
-        .collect();
-    gaps.append(&mut listing.gaps);
+    let root_spellings = crate::evaluate::repo_relative_roots(repository);
+    let listing = runs::runs_of_tree(&at.tree)?;
 
     // The receipt paths this tree's own runs claim (the worktree copy and
     // the copy each run kept in its own directory). An unreadable file at
@@ -220,6 +334,7 @@ fn status_of(
     // directory listing promised; the optional receipt.json may be absent.
     let mut kept = Vec::new();
     let mut read_ok = HashSet::new();
+    let mut read_gaps = Vec::new();
     for (path, required) in kept_paths {
         match read_kept(path.clone()) {
             Ok(receipt) => {
@@ -247,13 +362,13 @@ fn status_of(
                             .file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        gaps.push(Gap {
+                        read_gaps.push(Gap {
                             code: GapCode::UnreadableReceipt,
                             scope: Scope::CloneUnknown,
                             affects_current: true,
                             run: None,
                             record: Some(record.clone()),
-                            path: crate::evaluate::repo_relative(path, repository),
+                            path: crate::evaluate::repo_relative_from(path, &root_spellings),
                             message: crate::evaluate::sanitize(
                                 &format!(
                                     "{record}: not a receipt document (no well-formed subject tree oid), so what evidence exists is unknown"
@@ -280,7 +395,7 @@ fn status_of(
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                gaps.push(Gap {
+                read_gaps.push(Gap {
                     code: GapCode::UnreadableReceipt,
                     // An unreadable kept receipt names no tree and no run:
                     // ratified H1 scopes it clone-wide and current-affecting.
@@ -288,7 +403,7 @@ fn status_of(
                     affects_current: true,
                     run: None,
                     record: Some(record.clone()),
-                    path: crate::evaluate::repo_relative(path, repository),
+                    path: crate::evaluate::repo_relative_from(path, &root_spellings),
                     message: crate::evaluate::sanitize(
                         &format!("{record}: {}", failure.message),
                         &roots,
@@ -316,6 +431,55 @@ fn status_of(
         }
     }
 
+    Ok(Capture {
+        roots,
+        root_spellings,
+        listing,
+        kept,
+        read_ok,
+        read_gaps,
+        known: RefCell::new(HashMap::new()),
+        judge: RefCell::new(HashMap::new()),
+        spelled: RefCell::new(HashMap::new()),
+        frozen: false,
+    })
+}
+
+/// The pure judging half of `status --commit` (CL-02-S S-5): every read
+/// goes through the captured `capture` — memoized `known`/`judge`/`spelled`,
+/// the captured roots for `sanitize`, and the pure `repo_relative_from` —
+/// so this function touches no file system and no git itself. The loop
+/// structure is the pre-split one, so the read SET is unchanged. The
+/// projectors (`project_v2`, the proof emission) remain emission adapters
+/// and still take the repository.
+#[cfg(unix)]
+fn evaluate(
+    judged: &Judged,
+    at: &CommitAt,
+    contract_path: &Path,
+    repository: &repo::Repository,
+    shadow: Shadow,
+    mut gaps: Vec<Gap>,
+    capture: &Capture,
+) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    let roots = capture.roots.clone();
+    let listing = &capture.listing;
+    let read_ok = &capture.read_ok;
+    // The legacy unreadable_runs projection of the listing's clone-unknown
+    // gaps, captured before they join the evaluation (emitted documents
+    // never carry a current-affecting gap: those refuse at the verdict,
+    // below).
+    let unreadable_runs: Vec<serde_json::Value> = listing
+        .gaps
+        .iter()
+        .map(crate::evaluate::Gap::to_legacy_unreadable_run)
+        .collect();
+    // Gap order is the pre-split one: the caller's gaps, then the listing's,
+    // then the first read loop's; the supersession walk below appends its own.
+    gaps.extend(listing.gaps.iter().cloned());
+    gaps.extend(capture.read_gaps.iter().cloned());
+
     let mut seen = HashSet::new();
     let mut current = Vec::new();
     let mut historical = Vec::new();
@@ -323,7 +487,7 @@ fn status_of(
         path,
         bytes,
         receipt,
-    } in &kept
+    } in &capture.kept
     {
         if receipt["subject"]["tree_oid"].as_str() != Some(at.tree.as_str()) {
             continue;
@@ -332,14 +496,14 @@ fn status_of(
         if !seen.insert(digest.clone()) {
             continue;
         }
-        let path = spelled(path);
+        let path = capture.spelled(path);
         // A receipt whose run this clone keeps (or pruned) counts only once
         // that run has concluded with it: a coordinator stopped, or fenced
         // off, between the receipt and its conclusion did not finish the
         // run. One whose run's journal cannot be read is not current either.
         let mut retried = Vec::new();
         let named = match receipt["run"].as_str() {
-            Some(run) => Some((run, runs::known(run)?)),
+            Some(run) => Some((run, capture.known(run)?)),
             None => None,
         };
         let not_judged = match &named {
@@ -400,7 +564,7 @@ fn status_of(
             );
         let (judgement, stage, refusal_line) = match not_judged {
             Some((judgement, why)) => (judgement, None, Some(why)),
-            None => match judge(&path, Ok((judged, at))) {
+            None => match capture.judge(judged, at, &path) {
                 Ok(checks) => match checks.iter().find(|check| !check.ok) {
                     None => ("verified", None, None),
                     Some(first) => (
@@ -559,10 +723,9 @@ fn status_of(
                 affects_current,
                 run: Some(fact.run.clone()),
                 record: Some(format!("rcpt_{}.json", fact.digest)),
-                path: fact
-                    .receipt_path
-                    .as_deref()
-                    .and_then(|path| crate::evaluate::repo_relative(Path::new(path), repository)),
+                path: fact.receipt_path.as_deref().and_then(|path| {
+                    crate::evaluate::repo_relative_from(Path::new(path), &capture.root_spellings)
+                }),
                 message: format!(
                     "its receipt is missing (the run concluded {})",
                     fact.outcome
@@ -616,7 +779,7 @@ fn status_of(
             gaps: &gaps,
             current: &current,
             historical: &historical,
-            listing: &listing,
+            listing,
         });
         if let Err(error) = emit_proof(repository, judged, at, &document) {
             eprintln!("sykli: the shadow proof envelope was not published: {error}");
@@ -637,7 +800,7 @@ fn status_of(
             gaps: &gaps,
             current: &current,
             historical: &historical,
-            listing: &listing,
+            listing,
         }));
     }
 

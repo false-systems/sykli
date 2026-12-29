@@ -6958,6 +6958,9 @@ fn record_contradiction(record: &TaskSummary, task: &Task) -> Option<String> {
     }
 }
 
+/// `Clone` so the status capture adapter (CL-02-S S-5) can memoize a
+/// receipt's judgement and hand the caller its own copy.
+#[derive(Clone)]
 struct Check {
     name: &'static str,
     expected: String,
