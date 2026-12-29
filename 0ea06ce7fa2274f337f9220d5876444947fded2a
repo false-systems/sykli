@@ -1,0 +1,37 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "0ea06ce7fa2274f337f9220d5876444947fded2a",
+  "head": "3632faca13a2f8beb3a2718c062db332ba709bbc",
+  "base": "170e6a12e87afac7c0abaf33454364e69eefc26d",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:202 The bootstrap fallback still builds the checkout with a write token whenever the base lacks `src/pr.rs` or its object is unavailable, allowing PR-controlled build scripts to run and the resulting binary to receive `CODEX_API_KEY` despite the stated trust boundary."
+    },
+    {
+      "level": "look",
+      "text": ".github/workflows/ci.yml:161 The fresh hosted checkout does not fetch `refs/notes/sykli/review` before reviewing, so subsequent pushes lose earlier findings and the `follows` evidence that `src/review.rs` uses to connect review rounds."
+    },
+    {
+      "level": "look",
+      "text": ".github/workflows/ci.yml:245 The command resolves the current PR head independently of the triggering event, so rerunning an older workflow can attach a successful check to a commit other than the one actually reviewed."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798546683,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
