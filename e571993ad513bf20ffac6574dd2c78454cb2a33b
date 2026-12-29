@@ -1,0 +1,34 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "e571993ad513bf20ffac6574dd2c78454cb2a33b",
+  "head": "9f96b7b1767fbd93406cc9554511f1d52d29c879",
+  "base": "79398c4fe2e95280191c0951acc012fa510ad040",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:159 The earlier reviewer-provisioning finding remains unresolved because the hosted job still neither installs nor authenticates a reviewer, leaving every pull request with a failing review check."
+    },
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:982 Git's default rename detection can report a deleted remote note and a similar added local note as `R<score>`, bypassing the guard's `M` and `D` checks and allowing publication to erase an unrelated review."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798516318,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "6f9e86d849401cf57f68deec8667af09797761bd"
+}
