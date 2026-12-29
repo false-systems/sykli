@@ -896,9 +896,11 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         !ci.contains("syklirunner"),
         "no isolated-user references remain (final owner decision 2026-12-29: runner as yair)"
     );
-    // Accepted residual, pinned (owner's final decision 2026-12-29:
-    // non-manual trigger, runner as yair with the existing codex login;
-    // the owner accepts the residual knowingly).
+    // Accepted residual: the factual mechanics are pinned; the owner's
+    // acceptance itself is recorded on sykli#172 and in the PR body, not
+    // enshrined as a pinned declaration in the workflow (review finding
+    // 2026-12-29, class fix: no author-supplied acceptance may be pinned
+    // as settled in ci.yml).
     assert!(
         ci.contains("already execute code on this Mac locally"),
         "the comments state same-repo authors already execute code locally"
@@ -912,8 +914,8 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         "the comments state a same-repo PR can drop the environment line"
     );
     assert!(
-        ci.contains("ACCEPTED by the owner 2026-12-29"),
-        "the comments record the owner's acceptance of that residual"
+        !ci.contains("ACCEPTED by the owner"),
+        "no author-supplied acceptance declaration is enshrined in the workflow: decisions are recorded on the issue and in the PR body, not pinned as settled in ci.yml"
     );
     assert!(
         ci.contains("no new credential class"),

@@ -137,9 +137,10 @@ jobs:
   # False-Systems-sykli-review-1) — the gate and windows jobs stay on
   # GitHub-hosted runners. The runner service (a LaunchAgent on this Mac,
   # running as yair) is new local infrastructure, noted for the register.
-  # Accepted residual, per the owner's final decision 2026-12-29
-  # (non-manual trigger, runner as yair with the existing codex login;
-  # the owner accepts the residual knowingly): same-repository PR authors
+  # Owner decision 2026-12-29 (final: non-manual trigger, runner as yair
+  # with the existing codex login; the owner accepts the residual
+  # knowingly — recorded on sykli#172 and in the PR body, not an
+  # overrule of the review note): same-repository PR authors
   # are the owner and the owner's agents, who
   # already execute code on this Mac locally by definition — the new
   # element is only GitHub-triggered timing; and the runner holds yair's
@@ -172,11 +173,13 @@ jobs:
     # repo-wide rule forcing self-hosted jobs through an Environment.
     # The gate binds the job as main defines it; it cannot stop
     # PR-modified workflow definitions from executing on this Mac as
-    # yair. Accepted residual, per the owner's final decision 2026-12-29:
-    # a same-repository PR editing ci.yml can drop the environment line
-    # and run ungated — ACCEPTED by the owner 2026-12-29, recorded here
-    # and in the PR body. Same-repository PR authors are the owner and
-    # the owner's agents (runs-on note above); fork pull requests remain
+    # yair: a same-repository PR editing ci.yml can drop the environment line
+    # and run ungated. Owner decision 2026-12-29, recorded on sykli#172
+    # and in the PR body: the owner accepts that residual knowingly and
+    # lands on that word via GitHub merge — this comment records the
+    # decision, not an overrule; the review note remains the review's own
+    # word. Same-repository PR authors are the owner and the owner's
+    # agents (runs-on note above); fork pull requests remain
     # GitHub-approval-gated. Verified 2026-12-29 via read-only gh api:
     # the sykli-review Environment exists on false-systems/sykli with a
     # required_reviewers rule (reviewer yairfalse, prevent_self_review
