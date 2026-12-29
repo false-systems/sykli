@@ -844,52 +844,164 @@ fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
 }
 
 #[test]
-fn ci_review_job_scopes_the_reviewer_credential_to_its_steps() {
-    // Owner decision 2026-12-29 (sykli#172): the codex reviewer
-    // authenticates with the CODEX_API_KEY repository secret, which the
-    // codex documentation names as the credential of a non-interactive
-    // `codex exec`. The same documentation warns against a job-wide key in
-    // a workflow that checks out or runs repository-controlled code — this
-    // job does both — so the credential is scoped to the steps that need
-    // it and its value is never echoed.
+fn ci_review_job_uses_the_runner_login_and_no_secret() {
+    // Pivot 2026-12-29 (sykli#172 reopened, owner decision): the reviewer
+    // is the existing codex installation on this Mac, authenticated through
+    // the runner user's `codex login` — the original ratified W-4 design.
+    // No repository secret, no provisioning: the retired CODEX_API_KEY
+    // mapping is gone, nothing is npm-installed, and no toolchain action
+    // runs (on a shared development Mac it must not mutate the user's
+    // rustup default). The preflight fails closed on what is missing (W-5):
+    // codex off the explicit PATH, `codex --version` failing, or the auth
+    // file absent, empty, or not readable JSON.
     let ci =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
             .unwrap();
+    assert!(
+        !ci.contains("CODEX_API_KEY"),
+        "the retired secret name is gone from the workflow"
+    );
     let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
     let job = &document["jobs"]["review-pr"];
-    assert!(
-        job["env"].is_null(),
-        "the review-pr job sets no job-level env: the credential is step-scoped"
-    );
-    let steps = job["steps"].as_sequence().expect("review-pr has steps");
-    let carrying = steps
+    // Any machine registered with the custom sykli-review label (this
+    // Mac now, a Linux box later): only self-hosted plus the custom
+    // label, no OS-specific labels, so GitHub load-balances across
+    // online runners with matching labels.
+    let runs_on = job["runs-on"]
+        .as_sequence()
+        .expect("review-pr runs on a label list");
+    let labels = runs_on
         .iter()
-        .filter(|step| {
-            step["env"]["CODEX_API_KEY"].as_str() == Some("${{ secrets.CODEX_API_KEY }}")
-        })
+        .filter_map(|label| label.as_str())
         .collect::<Vec<_>>();
     assert_eq!(
-        carrying.len(),
-        2,
-        "only the preflight and the review step carry the credential"
+        labels,
+        vec!["self-hosted", "sykli-review"],
+        "runs-on names only the self-hosted and sykli-review labels (any OS)"
     );
-    let named = |needle: &str| {
-        carrying.iter().any(|step| {
-            step["name"]
+    // The portable PATH: the FIRST step writes it to GITHUB_ENV, built
+    // from the runner user's HOME — no absolute user paths anywhere in
+    // the workflow, so the same file runs on macOS and Linux. The step
+    // must stay first: every later step (run and action alike) reads
+    // tools off this PATH, so a reordered job would run them without it.
+    let steps = job["steps"].as_sequence().expect("review-pr has steps");
+    let path_step = &steps[0];
+    assert!(
+        path_step["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("portable PATH")),
+        "the portable PATH step is the first step of the job (review finding: finding it anywhere would let a reorder pass)"
+    );
+    let path_run = path_step["run"]
+        .as_str()
+        .expect("the PATH step has a run script");
+    assert!(
+        path_run.contains(">> \"$GITHUB_ENV\""),
+        "the PATH step writes PATH to GITHUB_ENV for every later step"
+    );
+    assert!(
+        path_run.contains("$HOME/.cargo/bin") && path_run.contains("$HOME/.local/bin"),
+        "PATH is built from the runner user's HOME (rustup cargo, user-local tools)"
+    );
+    assert!(
+        path_run.contains("/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin"),
+        "PATH ends with the system paths and /opt/homebrew/bin last as the Mac extra"
+    );
+    assert!(
+        !ci.contains("/Users/"),
+        "no absolute user paths anywhere in the workflow (portable across OS)"
+    );
+    assert!(
+        !ci.contains("syklirunner"),
+        "no isolated-user references remain (final owner decision 2026-12-29: runner as yair)"
+    );
+    assert!(
+        ci.contains("Provisioning requirement per OS"),
+        "the comments state the per-OS runner provisioning requirement"
+    );
+    // Linux runner registration, documented (owner decision 2026-12-29,
+    // "portable + docs now": no Linux machine today, any Linux box joins
+    // later with one command) — the registration command and the
+    // portability statements are pinned.
+    assert!(
+        ci.contains("./config.sh --url https://github.com/false-systems/sykli"),
+        "the comments document the one-command Linux runner registration"
+    );
+    assert!(
+        ci.contains("--labels sykli-review"),
+        "the registration command registers the sykli-review label"
+    );
+    assert!(
+        ci.contains("registration-token"),
+        "the registration command fetches a registration token via gh api"
+    );
+    assert!(
+        ci.contains("OS-portable") && ci.contains("label-only runs-on, HOME-based PATH"),
+        "the comments state the job is OS-portable (label-only runs-on, HOME-based PATH)"
+    );
+    assert!(
+        ci.contains("the same workflow file serves macOS and Linux runners"),
+        "the comments state the same workflow file serves macOS and Linux runners"
+    );
+    assert!(
+        ci.contains("codex installed + logged in"),
+        "the comments state each runner machine needs codex installed and logged in"
+    );
+    // Accepted residual: the factual mechanics are pinned; the owner's
+    // acceptance itself is recorded on sykli#172 and in the PR body, not
+    // enshrined as a pinned declaration in the workflow (review finding
+    // 2026-12-29, class fix: no author-supplied acceptance may be pinned
+    // as settled in ci.yml).
+    assert!(
+        ci.contains("already execute code on this Mac locally"),
+        "the comments state same-repo authors already execute code locally"
+    );
+    assert!(
+        ci.contains("only GitHub-triggered timing"),
+        "the comments state the new element is only GitHub-triggered timing"
+    );
+    assert!(
+        ci.contains("can drop the environment line"),
+        "the comments state a same-repo PR can drop the environment line"
+    );
+    assert!(
+        !ci.contains("ACCEPTED by the owner"),
+        "no author-supplied acceptance declaration is enshrined in the workflow: decisions are recorded on the issue and in the PR body, not pinned as settled in ci.yml"
+    );
+    assert!(
+        ci.contains("no new credential class"),
+        "the comments state the codex token is no new credential class"
+    );
+    assert!(
+        ci.contains("never executed by the review itself"),
+        "the comments state PR code is read, never executed by the review"
+    );
+    for step in steps {
+        if let Some(env) = step["env"].as_mapping() {
+            for (key, value) in env {
+                let key = key.as_str().unwrap_or("");
+                let value = value.as_str().unwrap_or("");
+                assert!(
+                    !key.contains("CODEX_API_KEY") && !value.contains("secrets."),
+                    "no step of the review job maps a repository secret"
+                );
+            }
+        }
+        let run = step["run"].as_str().unwrap_or("");
+        assert!(
+            !run.contains("npm install"),
+            "the existing codex installation is used; nothing is installed"
+        );
+        assert!(
+            !step["uses"]
                 .as_str()
-                .is_some_and(|name| name.contains(needle))
-        })
-    };
-    assert!(
-        named("Preflight"),
-        "the preflight carries the credential for its presence check"
-    );
-    assert!(
-        named("sykli review"),
-        "the review step carries the credential"
-    );
-    // The preflight fails closed, naming the missing secret (W-5: nothing
-    // silently passes), and never echoes the value it tests.
+                .unwrap_or("")
+                .contains("rust-toolchain"),
+            "no toolchain action runs on this shared Mac"
+        );
+    }
+    // The preflight checks the existing installation and the existing
+    // login, and fails closed naming what is missing.
     let preflight = steps
         .iter()
         .find(|step| {
@@ -902,16 +1014,102 @@ fn ci_review_job_scopes_the_reviewer_credential_to_its_steps() {
         .as_str()
         .expect("the preflight has a run script");
     assert!(
-        run.contains("CODEX_API_KEY"),
-        "the preflight names the missing secret"
+        run.contains("command -v codex"),
+        "the preflight checks codex on the explicit PATH"
+    );
+    assert!(
+        run.contains("codex --version"),
+        "the preflight verifies the existing installation runs"
+    );
+    assert!(
+        run.contains("auth.json"),
+        "the preflight checks the existing login's auth file"
+    );
+    assert!(
+        run.contains("jq -e")
+            && run.contains("(.tokens.access_token? // null) | type == \"string\" and length > 0"),
+        "the preflight's jq filter requires a non-empty access_token, not just any JSON or metadata"
+    );
+    assert!(
+        !run.contains("node -e"),
+        "no inline program in any language performs the auth check"
     );
     assert!(
         run.contains("exit 2"),
-        "the preflight fails closed with a non-zero exit"
+        "the preflight fails closed, naming what is missing"
     );
     assert!(
-        !run.contains("echo \"$CODEX_API_KEY\"") && !run.contains("printenv"),
-        "the preflight never echoes the credential value"
+        !run.contains("printenv") && !run.contains("cat \"$auth\""),
+        "the preflight never reads a credential value into the log"
+    );
+    // Fork semantics, stated precisely (owner word 2026-12-29, final
+    // decision: fork PRs are approval-gated by GitHub before any run
+    // touches the self-hosted runner on this public repository); the
+    // retired secret-withheld path is gone.
+    assert!(
+        ci.contains("waits for the owner's approval in the Actions UI"),
+        "the job states the fork-PR approval gate in the Actions UI"
+    );
+    assert!(
+        ci.contains("fork PRs are approval-gated"),
+        "the job states fork PRs are approval-gated by GitHub"
+    );
+    assert!(
+        ci.contains("before any run touches the self-hosted runner"),
+        "the job states the fork gate applies before any run touches the runner"
+    );
+    assert!(
+        !ci.contains("withholds repository secrets"),
+        "the retired secret-withheld fork path is gone"
+    );
+}
+
+#[test]
+fn ci_review_job_carries_the_owner_approval_gate_with_its_scope_stated() {
+    // Owner decision 2026-12-29 (option A, answering the pivot review's
+    // blocking runner-security finding): the job names the sykli-review
+    // Environment, whose required reviewers hold every run of the job as
+    // defined on main until the owner approves it in the Actions UI
+    // before any step executes on the Mac. The option-A review round
+    // (blocking finding, 2026-12-29) established the gate's limit: a
+    // pull_request event runs the workflow from the PR's merge ref, so a
+    // pull request that modifies ci.yml runs its own definition and can
+    // drop the environment line or add another self-hosted job — GitHub
+    // has no repo-wide rule forcing self-hosted jobs through an
+    // Environment. The comments must state both the gate and its limit
+    // (W-7: no text may overclaim what the mechanism guarantees). The
+    // owner's final decision 2026-12-29 (runner as yair, residual
+    // accepted knowingly) is recorded on sykli#172 and in the PR body;
+    // the residual's factual mechanics are pinned in
+    // ci_review_job_uses_the_runner_login_and_no_secret.
+    // Verified 2026-12-29 via read-only gh api: the Environment exists
+    // with a required_reviewers rule (reviewer yairfalse,
+    // prevent_self_review false).
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let job = &document["jobs"]["review-pr"];
+    assert_eq!(
+        job["environment"].as_str(),
+        Some("sykli-review"),
+        "the review-pr job names the sykli-review Environment (required reviewers = owner)"
+    );
+    assert!(
+        ci.contains("every run of this job as defined on main"),
+        "the comments scope the approval gate to the job as defined on main"
+    );
+    assert!(
+        ci.contains("waits for the owner's approval in the Actions UI"),
+        "the comments state the owner approval wait in the Actions UI"
+    );
+    assert!(
+        ci.contains("The gate binds the job as main defines it"),
+        "the comments state what the gate binds"
+    );
+    assert!(
+        ci.contains("repo-wide rule forcing self-hosted jobs"),
+        "the comments state that GitHub cannot enforce the gate repo-wide"
     );
 }
 

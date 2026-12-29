@@ -1,9 +1,12 @@
 name: CI
 
-# The repository is public, so standard hosted runners are free: the Linux
-# gate, the Windows tests and the pull-request review run on every pull
-# request, and the gate and tests on main. Pull requests are still
-# validated locally first (`sykli run sykli.json`).
+# The Linux gate and the Windows tests run on GitHub-hosted runners; the
+# pull-request review runs on any self-hosted machine registered with
+# the sykli-review label (this Mac now, as yair; a Linux box later), so
+# the reviewer authenticates through that machine's runner user's own
+# `codex login` — on this Mac the same login local reviews use. All
+# three run on every pull request; the gate and tests also run on main.
+# Pull requests are still validated locally first (`sykli run sykli.json`).
 on:
   pull_request:
   push:
@@ -25,7 +28,7 @@ permissions:
   contents: read
 
 # One run per ref: a superseded push cancels the run it replaced instead of
-# both finishing on hosted minutes. Pushes to main are never cancelled.
+# both running to completion. Pushes to main are never cancelled.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -76,57 +79,104 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
-  # WP-13 (W-2…W-5, ratified 2026-12-29; owner decision 2026-12-29, recorded
-  # on sykli#172: hosted runners + an authenticated codex reviewer via a
-  # repo secret): review every pull request without manual action. The job
-  # runs `sykli review --pr N`, which fetches refs/pull/N/head, reviews
-  # base…head exactly like a local review in a detached worktree at the
-  # head, publishes the sykli-review.v1 note on the head tree to the shared
-  # refs/notes/sykli/review, and posts the verdict as one parseable comment
-  # (sykli-verdict-comment.v1). The write permissions are scoped to this job
-  # only; the gate and windows jobs keep the workflow's contents: read.
+  # WP-13 (W-2…W-5, ratified 2026-12-29; pivot recorded on sykli#172,
+  # owner decision 2026-12-29: self-hosted runner on this Mac + the
+  # existing `codex login` — the original ratified W-4 design, superseding
+  # the landed hosted+secret variant): review every pull request without
+  # manual action. The job runs `sykli review --pr N`, which fetches
+  # refs/pull/N/head, reviews base…head exactly like a local review in a
+  # detached worktree at the head, publishes the sykli-review.v1 note on
+  # the head tree to the shared refs/notes/sykli/review, and posts the
+  # verdict as one parseable comment (sykli-verdict-comment.v1). The write
+  # permissions are scoped to this job only; the gate and windows jobs
+  # keep the workflow's contents: read.
   #
-  # Trust model (review finding 2026-12-29, blocking finding of this
+  # Trust model (review finding 2026-12-29, blocking finding of the first
   # slice's review round 1): the reviewing binary is built from the BASE
   # commit in a base worktree and from nothing else, so the pull request's
-  # own code never runs with the write token this job holds and never
-  # receives the reviewer credential; when the base cannot provide the
-  # command the job fails closed rather than building the head. A
+  # own code never runs with the write token this job holds. PR-authored
+  # code is read, never executed by the review itself — the base-only
+  # build is what makes an approved run safe on the runner machine; the
+  # workflow-definition residual is stated at the environment line below.
+  # When the base cannot provide
+  # the command the job fails closed rather than building the head. A
   # same-repository PR author already holds write access to this repository,
   # so the token grants no new privilege. The review note carries the
   # reviewer's evidence, and per W-5 the CI note alone does not stop a
   # landing — the local worktree review remains the gate until the landing
   # automation of W-6 exists.
   #
-  # The reviewer is the codex CLI, installed on the hosted runner below and
-  # authenticated by the CODEX_API_KEY repository secret (owner decision
-  # 2026-12-29, sykli#172; the codex documentation names CODEX_API_KEY as
-  # the credential of a non-interactive `codex exec`). The credential is
-  # scoped to the two steps that need it — never job-wide: this job checks
-  # out and builds repository-controlled code, and the codex documentation
-  # (developers.openai.com/codex/noninteractive) warns that a job-wide key
-  # is readable by any build script, test or dependency lifecycle hook in
-  # the same job. The preflight fails closed — exit 2, a visible failed
-  # check, the missing secret named on the log — when the credential is
-  # absent (W-5: nothing silently passes); the value is never echoed and
-  # reaches no artifact.
+  # The reviewer is the runner user's existing codex installation (on
+  # this Mac /opt/homebrew/bin/codex; on another OS wherever
+  # provisioning puts it), used as-is — nothing is installed — and
+  # authenticated through that user's existing `codex login` (ChatGPT
+  # subscription): on this Mac the job runs as yair, so this is the same
+  # login local reviews use; on another OS it is the runner user's own
+  # login, provisioned per the runs-on note, with HOME resolving to that
+  # user's home. The preflight fails closed — exit 2, a visible failed
+  # check, what is missing named on the log — when codex is off
+  # PATH, `codex --version` fails, or the auth file
+  # (${CODEX_HOME:-$HOME/.codex}/auth.json) is absent, empty, or not
+  # readable JSON (W-5: nothing silently passes). The check reads no
+  # credential value into the log and calls no API, so it burns no review.
+  # Accepted risk, recorded knowingly by the owner 2026-12-29: a
+  # subscription-login codex in CI automation may sit outside OpenAI's
+  # intended use for ChatGPT-login credentials.
   #
-  # Fork pull requests (W-4): GitHub withholds repository secrets from fork
-  # runs and grants a read-only token, so no authenticated review can run
-  # there — the preflight says so and fails visibly, which is the W-4
-  # outcome (the failure surfaces as a failed workflow check). When a
-  # credential is present on a fork run (for example through an Actions
-  # Environment with required reviewers), the command itself keeps the
-  # review advisory-only: no verdict comment, no note publication, the note
-  # kept under refs/notes/sykli/review-advisory, and a blocking verdict
-  # still exits non-zero. Same-repository pull requests get the comment and
-  # the published note.
+  # Fork pull requests (W-4, pivot 2026-12-29): fork PRs are approval-gated
+  # by GitHub before any run touches the self-hosted runner on this public
+  # repository (per the repository's Actions approval settings). A fork run
+  # of this job waits for the owner's approval in the Actions UI (the
+  # sykli-review Environment — its scope and its limit are stated at the
+  # environment line below). An approved fork run receives a read-only
+  # token, so the command itself keeps the review advisory-only: no verdict
+  # comment, no note publication, the note kept under
+  # refs/notes/sykli/review-advisory, and a blocking verdict still exits
+  # non-zero (a visible failed check). The review itself runs with the
+  # runner user's login. Same-repository pull requests get the comment and
+  # the published note once approved.
   #
-  # Runs hosted, matching this repository's existing jobs: false-systems/
-  # sykli is public and has no self-hosted runner registered (verified
-  # 2026-12-29 through the read-only Actions API: total_count 0) — a
-  # self-hosted runs-on would queue forever and never fail, the one outcome
-  # W-5 forbids.
+  # Runs on any self-hosted machine registered with the sykli-review
+  # label — this Mac now (agent False-Systems-sykli-review-1, a
+  # LaunchAgent running as yair), a Linux box later; GitHub
+  # load-balances across online runners with matching labels. The gate
+  # and windows jobs stay on GitHub-hosted runners. The runner service
+  # is new local infrastructure, noted for the register.
+  # Provisioning requirement per OS: each machine registered with the
+  # label needs, for its own runner user, codex installed and logged in
+  # (`codex login`), plus gh, jq, git and rustup with the repository's
+  # pinned toolchain (rust-toolchain.toml) — on this Mac those are the
+  # existing homebrew and ~/.cargo installations; on Linux provisioning
+  # installs them for the runner user. The job itself installs nothing —
+  # no toolchain action runs and nothing mutates any rustup default.
+  # Linux runner registration (owner decision 2026-12-29, "portable +
+  # docs now": no Linux machine is provisioned today — the Mac runner
+  # serves; any Linux box joins later with one command). On any Linux
+  # machine with gh auth and codex installed + logged in: download the
+  # linux-x64 (or arm64) runner tarball from the actions/runner
+  # releases, extract it, then run
+  #   ./config.sh --url https://github.com/false-systems/sykli \
+  #     --token "$(gh api --method POST repos/false-systems/sykli/actions/runners/registration-token --jq .token)" \
+  #     --name <unique-name> --labels sykli-review --unattended
+  # and ./run.sh (or install it as a systemd service via svc.sh). The
+  # job is OS-portable — label-only runs-on, HOME-based PATH — so
+  # the same workflow file serves macOS and Linux runners with the
+  # sykli-review label. Each runner machine needs codex installed +
+  # logged in (its own login) plus rustup with the pinned toolchain.
+  # Owner decision 2026-12-29 (final: non-manual trigger, runner as yair
+  # with the existing codex login; the owner accepts the residual
+  # knowingly — recorded on sykli#172 and in the PR body, not an
+  # overrule of the review note): the same acceptance applies to any OS
+  # runner with the label. Same-repository PR authors are the owner and
+  # the owner's agents, who
+  # already execute code on this Mac locally by definition — the new
+  # element is only GitHub-triggered timing; and the runner holds the
+  # runner user's codex login token — no new credential class, the same
+  # exposure as local agent work. Fork pull requests are
+  # GitHub-approval-gated on self-hosted runners regardless of OS.
+  # Recorded cost of the approval gate (owner decision 2026-12-29,
+  # option A): one owner approval click per run of the job as defined on
+  # main, in the Actions UI — the first real run included.
   review-pr:
     name: Review (pull request)
     # pull_request events (opened, synchronize, reopened) carry the pull
@@ -134,20 +184,58 @@ jobs:
     # so a manual re-run reviews fresh and publishes a fresh note. Pushes to
     # main carry no pull request and skip this job.
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sykli-review]
+    # Approval gate (owner decision 2026-12-29, option A, answering the
+    # pivot review's blocking runner-security finding): this Environment
+    # requires reviewers, so every run of this job as defined on main
+    # waits for the owner's approval in the Actions UI before any step
+    # executes on the runner machine — same-repo PR, fork PR, manual
+    # dispatch.
+    # Scope of that guarantee, stated precisely after the option-A review
+    # round (blocking finding, 2026-12-29): a pull_request event runs the
+    # workflow from the PR's merge ref, so a pull request that modifies
+    # this file runs its own definition — it can drop this environment
+    # line or add another job targeting the label, and GitHub has no
+    # repo-wide rule forcing self-hosted jobs through an Environment.
+    # The gate binds the job as main defines it; it cannot stop
+    # PR-modified workflow definitions from executing on the runner
+    # machine as its runner user (yair on this Mac). A same-repository PR
+    # editing ci.yml can drop the environment line and run ungated.
+    # Owner decision 2026-12-29, recorded on sykli#172
+    # and in the PR body: the owner accepts that residual knowingly and
+    # lands on that word via GitHub merge — this comment records the
+    # decision, not an overrule; the review note remains the review's own
+    # word. Same-repository PR authors are the owner and the owner's
+    # agents (runs-on note above); fork pull requests remain
+    # GitHub-approval-gated. Verified 2026-12-29 via read-only gh api:
+    # the sykli-review Environment exists on false-systems/sykli with a
+    # required_reviewers rule (reviewer yairfalse, prevent_self_review
+    # false, admins cannot bypass).
+    environment: sykli-review
     permissions:
       contents: write      # publish the review note to refs/notes/sykli/review
       pull-requests: write # post the single verdict comment
     steps:
+      # Portable PATH, built from the runner user's HOME so the same
+      # workflow file runs on macOS and Linux: rustup cargo and
+      # user-local tools from $HOME, the system paths, and
+      # /opt/homebrew/bin last as the Mac extra (a nonexistent entry is
+      # a no-op on Linux). No absolute user paths anywhere. Written to
+      # GITHUB_ENV so every later step sees it; this step must stay
+      # first. codex is a node script, so node must be on PATH too —
+      # both live in /opt/homebrew/bin on this Mac.
+      - name: Set the portable PATH
+        run: |
+          echo "PATH=$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin" >> "$GITHUB_ENV"
       # The pull request number, from the event or the dispatch input,
-      # validated before anything spends hosted minutes on it. Later steps
+      # validated before anything spends runner time on it. Later steps
       # read it from GITHUB_OUTPUT through the environment, never
       # interpolated into a script. On a pull_request event the head the
       # event names must still be the pull request's current head: the
       # command resolves the head afresh, so a re-run of an older run would
       # otherwise attach its check to a commit it did not review (review
-      # finding, this slice's review round 1) — that fails closed here,
-      # visibly (W-5); re-run the latest run instead.
+      # finding, the first slice's review round 1) — that fails closed
+      # here, visibly (W-5); re-run the latest run instead.
       - name: Resolve the pull request number
         id: pr
         env:
@@ -180,30 +268,24 @@ jobs:
           # build.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.85"
-      # Provision the reviewer on the hosted runner (owner decision
-      # 2026-12-29, sykli#172): the codex CLI, pinned to the version this
-      # repository's local reviews are proven with. Authentication is
-      # deliberately NOT set up here — the credential reaches only the
-      # preflight and review steps below.
-      - name: Install the codex reviewer (pinned)
-        run: npm install -g @openai/codex@0.180.0
-      # Trust boundary (review finding 2026-12-29, blocking finding of this
-      # slice's review round 1): the reviewing binary is built from the BASE
-      # commit, in a base worktree, and from nothing else — so the pull
-      # request's own code never runs with the write token this job holds
-      # and never receives the reviewer credential. The build runs with the
-      # base worktree as the working directory, never the pull request
-      # checkout: Cargo reads its hierarchical configuration from the
-      # current directory upward, so building from the pull request checkout
-      # would let the head's own .cargo/config.toml steer the "trusted"
-      # build. When the base cannot provide the command (it lacks src/pr.rs,
-      # or its object is not in this checkout), the job fails closed rather
+      # Trust boundary (review finding 2026-12-29, blocking finding of the
+      # first slice's review round 1): the reviewing binary is built from
+      # the BASE commit, in a base worktree, and from nothing else — so the
+      # pull request's own code never runs with the write token this job
+      # holds; it is read, never executed by this job as defined. The
+      # build runs with the base worktree as the working directory, never
+      # the pull request checkout:
+      # Cargo reads its hierarchical configuration from the current
+      # directory upward, so building from the pull request checkout would
+      # let the head's own .cargo/config.toml steer the "trusted" build.
+      # When the base cannot provide the command (it lacks src/pr.rs, or
+      # its object is not in this checkout), the job fails closed rather
       # than falling back to building the head: the bootstrap exception —
       # the one pull request that introduced the command built the head —
       # is history, recorded here, and deliberately not a live path.
+      # Cargo itself comes from the runner user's rustup ($HOME/.cargo/bin
+      # on the portable PATH), which reads the base worktree's
+      # rust-toolchain.toml — no toolchain action runs, on any OS.
       - name: Build the reviewing sykli (from the base when it carries the command)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -226,15 +308,16 @@ jobs:
           cd "$RUNNER_TEMP/base-sykli"
           cargo build --locked
           cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
-      # git notes add commits, and a commit needs an identity (review finding
-      # 2026-12-29: the hosted runner provisions none).
+      # git notes add commits, and a commit needs an identity; pin it to the
+      # bot so the note's authorship does not depend on the runner user's
+      # global git config.
       - name: Git identity for the review note
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      # Earlier rounds (review finding, this slice's review round 1; the
-      # fail-closed distinction is the blocking finding of round 2): a fresh
-      # hosted checkout carries no notes, so fetch the shared review ref
+      # Earlier rounds (review finding, the first slice's review round 1;
+      # the fail-closed distinction is the blocking finding of round 2): a
+      # fresh checkout carries no notes, so fetch the shared review ref
       # before reviewing — without it every CI review would be a first
       # round, losing the follows evidence and the earlier findings the
       # command reads from this clone. The three cases are distinguished,
@@ -260,44 +343,62 @@ jobs:
               exit 2
               ;;
           esac
-      # Fail closed before any review work (W-5): the credential secret must
-      # be present and the reviewer on PATH. The secret is read here only to
-      # test presence — its value is never echoed — and it is scoped to this
-      # step and the review step, never job-wide.
-      - name: "Preflight: the reviewer credential is present"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+      # Fail closed before any review work (W-5): the reviewer must be the
+      # existing installation on this Mac, on the explicit PATH above, and
+      # authenticated through the runner user's existing `codex login`. The
+      # auth check is the lightest honest one that burns no review: the auth
+      # file exists, is non-empty, and holds a non-empty access_token string
+      # (the subscription-login credential; account metadata alone does not
+      # pass) — so `{}`, `null`, an empty or metadata-only tokens object,
+      # empty token values, and invalid JSON all fail closed. jq
+      # (Apple-bundled /usr/bin/jq, on the PATH above) performs the check: no
+      # inline program in any language, no credential value is read into the
+      # log, and no API is called, so the check burns no review. This is an
+      # early explicit gap-check, not a guarantee: actual authentication is
+      # proven by the review run itself, which fails closed (exit 2) if the
+      # login is unusable or expired. The command selects the first installed
+      # reviewer whose profile allows review and who is not the change's
+      # author; on this Mac that is codex (claude is not installed, and the
+      # gemini/opencode/pi/vibe profiles cannot review — verified against
+      # src/harness.rs), so this check covers the credential the command can
+      # use — a codex-authored change leaves no independent reviewer and
+      # fails closed, exactly as a local review does.
+      - name: "Preflight: codex is installed and authenticated"
         run: |
           set -e
-          if [ -z "$CODEX_API_KEY" ]; then
-            fork=$(gh pr view "$PR_NUMBER" --json isCrossRepository --jq .isCrossRepository 2>/dev/null || echo unknown)
-            if [ "$fork" = "true" ]; then
-              echo "review-pr: CODEX_API_KEY is absent and PR #$PR_NUMBER is a fork pull request: GitHub withholds repository secrets from fork runs, so no authenticated review can run here; failing closed with a visible failed check (W-4, W-5)" >&2
-            else
-              echo "review-pr: the CODEX_API_KEY secret is absent (fork: $fork): create it under Settings, Secrets and variables, Actions, then re-run; failing closed (W-5), nothing silently passes" >&2
-            fi
-            exit 2
-          fi
           if ! command -v codex >/dev/null 2>&1; then
-            echo "review-pr: codex is not on PATH after the install step: failing closed (W-5)" >&2
+            echo "review-pr: codex is not on PATH (expected the runner user's existing codex installation; this job sets PATH explicitly from the runner user's HOME, portable across OS): failing closed (W-5)" >&2
             exit 2
           fi
-          echo "review-pr: reviewer credential present, codex on PATH"
+          if ! codex --version; then
+            echo "review-pr: 'codex --version' failed: the existing installation is broken: failing closed (W-5)" >&2
+            exit 2
+          fi
+          auth="${CODEX_HOME:-$HOME/.codex}/auth.json"
+          if [ ! -e "$auth" ]; then
+            echo "review-pr: no codex auth file at $auth (the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
+            exit 2
+          fi
+          if [ ! -s "$auth" ]; then
+            echo "review-pr: the codex auth file at $auth is empty (the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
+            exit 2
+          fi
+          if ! jq -e '(.tokens.access_token? // null) | type == "string" and length > 0' "$auth" > /dev/null 2>&1; then
+            echo "review-pr: the codex auth file at $auth holds no usable access_token (a non-empty string; the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
+            exit 2
+          fi
+          echo "review-pr: codex present and authenticated via the runner user's existing login"
       - name: sykli review --pr
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           code=0
           "$RUNNER_TEMP/sykli-review" review --pr "$PR_NUMBER" || code=$?
           # The check this run leaves must vouch only for the commit the
-          # review saw (review finding, this slice's round 2): the pull
+          # review saw (review finding, the first slice's round 2): the pull
           # request can move while this run works — after the resolve step's
           # comparison, during checkout or the build — and the command
           # resolves the head afresh. If it moved, fail closed instead of
