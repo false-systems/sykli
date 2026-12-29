@@ -879,18 +879,19 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         vec!["self-hosted", "sykli-review"],
         "runs-on names only the self-hosted and sykli-review labels (any OS)"
     );
-    // The portable PATH: the first step writes it to GITHUB_ENV, built
+    // The portable PATH: the FIRST step writes it to GITHUB_ENV, built
     // from the runner user's HOME — no absolute user paths anywhere in
-    // the workflow, so the same file runs on macOS and Linux.
+    // the workflow, so the same file runs on macOS and Linux. The step
+    // must stay first: every later step (run and action alike) reads
+    // tools off this PATH, so a reordered job would run them without it.
     let steps = job["steps"].as_sequence().expect("review-pr has steps");
-    let path_step = steps
-        .iter()
-        .find(|step| {
-            step["name"]
-                .as_str()
-                .is_some_and(|name| name.contains("portable PATH"))
-        })
-        .expect("the portable PATH step exists");
+    let path_step = &steps[0];
+    assert!(
+        path_step["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("portable PATH")),
+        "the portable PATH step is the first step of the job (review finding: finding it anywhere would let a reorder pass)"
+    );
     let path_run = path_step["run"]
         .as_str()
         .expect("the PATH step has a run script");
