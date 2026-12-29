@@ -487,6 +487,18 @@ impl World {
             .unwrap()
     }
 
+    /// Plant a `git` wrapper that answers `git version` with `version` and
+    /// delegates everything else to the real git, so a test can pin
+    /// version-dependent behavior (review finding 2026-12-29: the no-lazy-
+    /// fetch guard is only honored by git 2.42+).
+    pub fn plant_git_version(&self, version: &str) {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = version ]; then\n  echo \"git version {version}\"\n  exit 0\nfi\nexec /usr/bin/git \"$@\"\n"
+        );
+        fs::write(self.bin.join("git"), script).unwrap();
+        fs::set_permissions(self.bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     pub fn done(self) {
         let _ = fs::remove_dir_all(&self.dir);
         let _ = fs::remove_dir_all(&self.bin);

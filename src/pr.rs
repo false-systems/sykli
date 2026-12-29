@@ -164,20 +164,36 @@ fn github_slug(root: &Path, remote: &str) -> Result<String, String> {
 /// repository as the fetch URL the slug was pinned from. An unset pushurl
 /// is not an error — git then pushes to the fetch URL; the fetch URL was
 /// read successfully above, so a read error here means the key is absent.
+/// Publication pushes to the remote NAME, which git resolves through
+/// `remote.<name>.pushurl` when one is set: a pushurl naming another
+/// repository would send the review notes there while the command reports
+/// delivery on the pull request's own repository (review finding
+/// 2026-12-29). pushurl is multi-valued and git pushes to ALL of them,
+/// so every configured value is checked, not just the last (`--get` would
+/// return only the last and let a matching one conceal another
+/// destination). Refuse when any pushurl does not name the same repository
+/// as the fetch URL the slug was pinned from. An unset pushurl is not an
+/// error — git then pushes to the fetch URL; the fetch URL was read
+/// successfully above, so a read error here means the key is absent.
 fn verify_push_url(root: &Path, remote: &str, slug: &str) -> Result<(), String> {
     let push = match review::git_identity(
         root,
-        &["config", "--get", &format!("remote.{remote}.pushurl")],
+        &["config", "--get-all", &format!("remote.{remote}.pushurl")],
     ) {
         Ok(push) => push,
         Err(_) => return Ok(()),
     };
-    match slug_of_url(&push) {
-        Some(push_slug) if push_slug == slug => Ok(()),
-        _ => Err(format!(
-            "remote {remote:?} has a pushurl that does not name the same repository as its fetch URL: refusing to publish the review notes there"
-        )),
+    for url in push.lines() {
+        match slug_of_url(url) {
+            Some(push_slug) if push_slug == slug => {}
+            _ => {
+                return Err(format!(
+                    "remote {remote:?} has a pushurl that does not name the same repository as its fetch URL: refusing to publish the review notes there"
+                ));
+            }
+        }
     }
+    Ok(())
 }
 
 /// A bounded git call at `root` with its own deadline (a fetch, a worktree
@@ -318,27 +334,62 @@ fn forbid_lazy_fetch() {
     unsafe { std::env::set_var("GIT_NO_LAZY_FETCH", "1") };
 }
 
-/// Enter the repository root before any work. The contract and its
+/// Enter the repository root before any work, and refuse a partial clone
+/// on a git too old to honor GIT_NO_LAZY_FETCH. The contract and its
 /// declared inputs are resolved against the working directory, so a command
 /// invoked from a subdirectory would otherwise select a different contract
 /// and judge kept receipts against the wrong input paths (review finding
 /// 2026-12-29). The repository is discovered from the invocation directory
 /// first, so `--remote` and the pull request mean the same repository
-/// wherever the command is invoked from.
-fn enter_root(repository: &repo::Repository) -> Result<(), String> {
+/// wherever the command is invoked from. On a git older than 2.42 the
+/// no-lazy-fetch variable is ignored, and a read of a missing object would
+/// silently fetch it into the object database — a silent network write
+/// inside a read-only command — so a partial clone is refused there rather
+/// than silently violating the contract.
+fn enter(repository: &repo::Repository) -> Result<(), String> {
     std::env::set_current_dir(&repository.root).map_err(|error| {
         format!(
             "cannot enter the repository at {}: {error}",
             repository.root.display()
         )
-    })
+    })?;
+    let root = repository.root.as_path();
+    let partial = review::git_identity(root, &["config", "--get", "extensions.partialclone"])
+        .is_ok()
+        || review::git_identity(
+            root,
+            &["config", "--get-regexp", "^remote\\..*\\.promisor$"],
+        )
+        .is_ok_and(|found| found.lines().any(|line| line.ends_with(" true")));
+    if !partial {
+        return Ok(());
+    }
+    let version = review::git_identity(root, &["version"])?;
+    let supported = version
+        .split_whitespace()
+        .nth(2)
+        .and_then(|v| {
+            let mut parts = v.split('.').filter_map(|n| n.parse::<u32>().ok());
+            match (parts.next(), parts.next()) {
+                (Some(major), Some(minor)) => Some((major, minor)),
+                _ => None,
+            }
+        })
+        .is_some_and(|(major, minor)| (major, minor) >= (2, 42));
+    if supported {
+        Ok(())
+    } else {
+        Err(format!(
+            "this clone is partial and {version:?} is older than 2.42: GIT_NO_LAZY_FETCH is not honored, so the read-only contract cannot be kept; use git 2.42 or newer, or a full clone"
+        ))
+    }
 }
 
 pub(crate) fn review_command(remote: &str, number: u64) -> ExitCode {
     forbid_lazy_fetch();
     let outcome = repo::repository()
         .map_err(|_| "not inside a git repository".to_string())
-        .and_then(|repository| enter_root(repository).map(|()| repository))
+        .and_then(|repository| enter(repository).map(|()| repository))
         .and_then(|repository| review_pr(repository, remote, number));
     ExitCode::from(outcome.unwrap_or_else(|error| {
         eprintln!("review: no review happened: {error}");
@@ -393,6 +444,14 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         WORKTREE_WAITS,
         "git worktree add",
     )?;
+    // The note write (inside review_in) and the publication share must be
+    // atomic against other sharing processes of this clone: hold the same
+    // common-directory lease the pre-push hook takes, across both (review
+    // finding 2026-12-29: a lease taken only around the share would leave
+    // the note write outside it). The guard lives until this function
+    // returns, past the share.
+    let _alone = crate::journal::Lease::alone_within(&repository.common_dir, hook::SHARE_WAIT)
+        .map_err(|error| format!("another process of this clone is sharing its notes: {error}"))?;
     let reviewed = review_in(&worktree, repository, &fetched.base_ref, &harnesses, notes);
     let cleanup = git_within(
         root,
@@ -580,7 +639,7 @@ pub(crate) fn status_command(remote: &str, number: u64) -> ExitCode {
     forbid_lazy_fetch();
     let outcome = repo::repository()
         .map_err(|_| "not inside a git repository".to_string())
-        .and_then(|repository| enter_root(repository).map(|()| repository))
+        .and_then(|repository| enter(repository).map(|()| repository))
         .and_then(|repository| status_document(repository, remote, number));
     match outcome {
         Ok(status) => {

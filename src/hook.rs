@@ -624,7 +624,7 @@ const SHARED: [&str; 3] = [crate::review::NOTES, RECEIPTS, crate::land::NOTES];
 /// How long a push waits while another push of the same clone shares its
 /// evidence: a fetch and a push of notes, at the network's pace.
 #[cfg(unix)]
-const SHARE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const SHARE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The first twelve characters of an object id, for messages; of text
 /// that is no id (a note's), never a character cut in two.
@@ -937,10 +937,11 @@ pub(crate) fn share_notes(
 /// when this clone holds conflicting local notes (review finding
 /// 2026-12-29). `head_tree` is the one tree this clone may overwrite.
 ///
-/// The whole check-and-publish runs under the same common-directory lease
-/// the pre-push hook takes for its share, so a concurrent review or push of
-/// this clone cannot change the shared notes refs between the clobber check
-/// and the push (review finding 2026-12-29).
+/// The CALLER holds the common-directory lease (`journal::Lease::alone_within`
+/// with `SHARE_WAIT`) across the review's note write and this share, so the
+/// write, the clobber check and the push are atomic against other sharing
+/// processes of this clone (review finding 2026-12-29: a lease taken only
+/// here would leave the note write outside it).
 #[cfg(unix)]
 pub(crate) fn share_notes_review(
     repository: &repo::Repository,
@@ -950,11 +951,6 @@ pub(crate) fn share_notes_review(
 ) -> Result<Vec<&'static str>, String> {
     use crate::review;
     let root = repository.root.as_path();
-    // One publication of this clone at a time, on the common git directory
-    // itself, so nothing is written for the lock (review finding 2026-12-29:
-    // the check and the push must be atomic against other sharing processes).
-    let _alone = crate::journal::Lease::alone_within(&repository.common_dir, SHARE_WAIT)
-        .map_err(|error| format!("another process of this clone is sharing its notes: {error}"))?;
     let kept = take_in(root, destination, refs)?;
     if kept.is_empty() {
         return Err("no sykli notes here to share: nothing was written".to_string());
@@ -1047,6 +1043,13 @@ fn check_notes_diff(diff: &str, head_tree: &str, notes: &str) -> Result<(), Stri
         }
     }
     for (object, blob) in &deleted {
+        // A re-review may replace the reviewed tree's note wholesale (a new
+        // blob) while git re-lays the notes tree out (a new path): permitted,
+        // like the M case — the tree just reviewed is the one tree this
+        // clone may overwrite (review finding 2026-12-29).
+        if object == head_tree && added.iter().any(|(added_object, _)| added_object == object) {
+            continue;
+        }
         // Same object, same blob, new path layout: a fanout
         // reorganisation of an unchanged note, not a clobber.
         if added.contains(&(object.clone(), blob.clone())) {
@@ -2085,6 +2088,25 @@ mod tests {
         assert!(check_notes_diff("garbage\n", head, NOTES_REF).is_ok()); // no tab: not an entry
         let unreadable = format!(":100644 100644 {BLOB} M\t{OTHER}\n");
         assert!(check_notes_diff(&unreadable, head, NOTES_REF).is_err());
+    }
+
+    #[test]
+    fn a_rereview_coinciding_with_a_fanout_change_is_not_a_clobber() {
+        // The reviewed tree's note is replaced (new blob) while git
+        // re-lays the tree out (new path): permitted, like a plain
+        // modification of the reviewed tree (review finding 2026-12-29).
+        let diff = format!(
+            ":100644 000000 {BLOB} 0000000000000000000000000000000000000000 D\t{TREE}\n:000000 100644 0000000000000000000000000000000000000000 dddddddddddddddddddddddddddddddddddddddd A\t{aa}/{rest}\n",
+            aa = &TREE[..2],
+            rest = &TREE[2..]
+        );
+        assert!(check_notes_diff(&diff, TREE, NOTES_REF).is_ok());
+        // But a deletion of the reviewed tree's note with no addition at
+        // all still refuses: the local write guarantees an addition, so
+        // its absence means something is wrong.
+        let diff =
+            format!(":100644 000000 {BLOB} 0000000000000000000000000000000000000000 D\t{TREE}\n");
+        assert!(check_notes_diff(&diff, TREE, NOTES_REF).is_err());
     }
 
     #[test]

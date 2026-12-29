@@ -778,6 +778,77 @@ fn a_remote_url_with_embedded_credentials_is_never_echoed() {
 }
 
 #[test]
+fn a_concealed_divergent_pushurl_is_refused() {
+    let world = World::new("pushurl-multi");
+    // pushurl is multi-valued and git pushes to ALL of them: a matching
+    // LAST value must not conceal an earlier divergent one (`git config
+    // --get` returns only the last) (review finding 2026-12-29). Both are
+    // rewritten to the local bare repo, so even a regression stays offline.
+    let origin = world.origin();
+    for url in [
+        "https://github.com/other/repo",
+        "https://github.com/false-systems/sykli",
+    ] {
+        prworld::git(
+            &world.work,
+            &["config", "--add", "remote.origin.pushurl", url],
+        );
+        prworld::git(
+            &world.work,
+            &[
+                "config",
+                "--add",
+                &format!("url.{}.insteadOf", origin.display()),
+                url,
+            ],
+        );
+    }
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("pushurl"), "{said}");
+    assert_eq!(world.remote_notes(), "");
+    assert!(world.local_note(&world.head_tree()).is_none());
+    world.done();
+}
+
+#[test]
+fn a_partial_clone_on_an_old_git_is_refused() {
+    let world = World::new("partial-old-git");
+    // GIT_NO_LAZY_FETCH is honored only by git 2.42+; on an older git a
+    // partial clone cannot keep the read-only contract, so the command
+    // refuses rather than silently fetching on reads (review finding
+    // 2026-12-29). The fake git reports 2.39 and delegates the rest.
+    prworld::git(
+        &world.work,
+        &["config", "extensions.partialclone", "origin"],
+    );
+    world.plant_git_version("2.39.5");
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("partial"), "{said}");
+    assert!(said.contains("2.42"), "{said}");
+    world.done();
+}
+
+#[test]
+fn a_partial_clone_on_a_new_git_is_judged() {
+    let world = World::new("partial-new-git");
+    // The same partial-clone marker on a git that honors GIT_NO_LAZY_FETCH
+    // (the real git here): the command runs and says what it cannot read.
+    prworld::git(
+        &world.work,
+        &["config", "extensions.partialclone", "origin"],
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schema"], "sykli-status-pr.v1", "{doc}");
+    world.done();
+}
+
+#[test]
 fn status_pr_reads_the_ci_states() {
     let world = World::new("status-ci");
     exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
