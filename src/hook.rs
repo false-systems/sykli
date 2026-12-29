@@ -929,6 +929,93 @@ pub(crate) fn share_notes(
     Ok(kept)
 }
 
+/// Share the review notes of the one tree just reviewed, refusing to
+/// overwrite a remote review of any other tree. The shared ref is every
+/// clone's evidence, and the `ours` merge `take_in` uses keeps this clone's
+/// note on a conflict — right for the tree just reviewed, wrong for a stale
+/// local note that would clobber a newer remote review of an unrelated tree
+/// when this clone holds conflicting local notes (review finding
+/// 2026-12-29). `head_tree` is the one tree this clone may overwrite.
+#[cfg(unix)]
+pub(crate) fn share_notes_review(
+    root: &Path,
+    destination: &str,
+    refs: &[&'static str],
+    head_tree: &str,
+) -> Result<Vec<&'static str>, String> {
+    use crate::review;
+    let kept = take_in(root, destination, refs)?;
+    if kept.is_empty() {
+        return Err("no sykli notes here to share: nothing was written".to_string());
+    }
+    refuse_clobber(root, refs, head_tree)?;
+    let mut push = vec!["push", "--quiet", destination];
+    push.extend(kept.iter().copied());
+    if review::git(root, &push).is_ok() {
+        return Ok(kept);
+    }
+    // Another clone shared notes meanwhile: take them in, re-check, and
+    // push once more.
+    take_in(root, destination, refs)?;
+    refuse_clobber(root, refs, head_tree)?;
+    review::git(root, &push)?;
+    Ok(kept)
+}
+
+/// Refuse when this clone's notes ref, after `take_in`'s `ours` merge, holds
+/// a different note than the remote's fetched copy for any tree but
+/// `head_tree`: publishing would overwrite that remote review.
+#[cfg(unix)]
+fn refuse_clobber(root: &Path, refs: &[&'static str], head_tree: &str) -> Result<(), String> {
+    for notes in refs {
+        let fetched = notes.replacen("refs/notes/", "refs/notes-fetched/", 1);
+        let remote = note_blobs(root, &fetched)?;
+        let local = note_blobs(root, notes)?;
+        for (tree, blob) in &remote {
+            if tree != head_tree && local.get(tree) != Some(blob) {
+                return Err(format!(
+                    "refusing to publish {notes}: this clone holds a different note for tree {tree} than the remote's, and publishing would overwrite that remote review"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The notes a ref annotates, as tree -> blob; a ref that does not exist
+/// annotates nothing. Read as a tree, not through `git notes --ref`: git
+/// silently expands any ref name not under `refs/notes/` beneath that
+/// prefix, so the fetched ref (`refs/notes-fetched/...`) would read as
+/// empty. Each entry maps the annotated object to its note blob; a fanout
+/// path concatenates to the object name.
+#[cfg(unix)]
+fn note_blobs(
+    root: &Path,
+    notes: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    use crate::review;
+    if review::git(root, &["rev-parse", "--verify", "--quiet", notes]).is_err() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let listed = review::git_identity(root, &["ls-tree", "-r", notes])?;
+    let mut blobs = std::collections::BTreeMap::new();
+    for line in listed.lines() {
+        // "100644 blob <oid>\t<path>"
+        let Some((meta, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let mut parts = meta.split_whitespace();
+        let (Some(_mode), Some(kind), Some(blob)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if kind == "blob" {
+            blobs.insert(path.replace('/', ""), blob.to_string());
+        }
+    }
+    Ok(blobs)
+}
+
 /// Fetch the sykli notes `destination` holds beside this clone's
 /// (`refs/notes-fetched/sykli/*`) and merge them in, keeping this clone's
 /// note where both hold one for a tree (`git notes merge -s ours`). Returns

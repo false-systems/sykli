@@ -790,6 +790,26 @@ fn ci_checks_out_the_pull_request_head_not_the_merge_ref() {
     );
 }
 
+#[test]
+fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    // The base build must run with the base worktree as the working
+    // directory: Cargo reads its hierarchical configuration from the
+    // current directory upward, so building from the pull request checkout
+    // would let the head's own .cargo/config.toml steer the "trusted"
+    // build (review finding 2026-12-29).
+    assert!(
+        ci.contains("cd \"$RUNNER_TEMP/base-sykli\""),
+        "the base build does not cd into the base worktree"
+    );
+    assert!(
+        !ci.contains("--manifest-path \"$RUNNER_TEMP/base-sykli/Cargo.toml\""),
+        "the base build still runs from the pull request checkout"
+    );
+}
+
 /// The Action's verify step, run as the Action runs it, with this build.
 #[cfg(unix)]
 #[test]

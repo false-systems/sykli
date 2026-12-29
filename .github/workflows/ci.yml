@@ -113,17 +113,22 @@ jobs:
       # Trust boundary (review finding 2026-12-29): the reviewing binary is
       # built from the BASE commit when the base already carries the review
       # command, so the pull request's own code never runs with the write
-      # token this job holds. Only the bootstrap pull request that
-      # introduces the command builds the head — that one run is the flagged
-      # exception, and every later pull request is reviewed by a binary the
-      # base already trusted.
+      # token this job holds. The build runs with the base worktree as the
+      # working directory, never the pull request checkout: Cargo reads its
+      # hierarchical configuration from the current directory upward, so
+      # building from the pull request checkout would let the head's own
+      # .cargo/config.toml steer the "trusted" build. Only the bootstrap
+      # pull request that introduces the command builds the head — that one
+      # run is the flagged exception, and every later pull request is
+      # reviewed by a binary the base already trusted.
       - name: Build the reviewing sykli (from the base when it carries the command)
         run: |
           set -e
           if git cat-file -e "${{ github.event.pull_request.base.sha }}:src/pr.rs" 2>/dev/null; then
             git worktree add --detach "$RUNNER_TEMP/base-sykli" "${{ github.event.pull_request.base.sha }}"
-            cargo build --locked --manifest-path "$RUNNER_TEMP/base-sykli/Cargo.toml"
-            cp "$RUNNER_TEMP/base-sykli/target/debug/sykli" "$RUNNER_TEMP/sykli-review"
+            cd "$RUNNER_TEMP/base-sykli"
+            cargo build --locked
+            cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
           else
             cargo build --locked
             cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
@@ -134,6 +139,18 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      # `sykli review` needs an authenticated `codex` or `claude` on PATH.
+      # A runner without one cannot produce a verdict: the command fails
+      # closed (exit 2, a failed check, said on the log) — never a silent
+      # pass (W-5). Provisioning the reviewer on the runner is the owner's
+      # word (review finding 2026-12-29, flagged at handover); this step
+      # makes the gap explicit and early instead of a deep exit 2.
+      - name: Preflight: an authenticated reviewer is on PATH
+        run: |
+          if ! command -v codex >/dev/null 2>&1 && ! command -v claude >/dev/null 2>&1; then
+            echo "no reviewer (codex or claude) on PATH: the review cannot run and fails closed; provision an authenticated reviewer on this runner" >&2
+            exit 2
+          fi
       - name: sykli review --pr
         run: "\"$RUNNER_TEMP/sykli-review\" review --pr ${{ github.event.pull_request.number }}"
         env:

@@ -403,6 +403,120 @@ fn status_pr_reads_unknown_unreviewed_and_unreadable() {
 }
 
 #[test]
+fn status_pr_publishes_no_proof_envelope_under_the_shadow_gate() {
+    let world = World::new("status-read-only");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    // The CL-02-S shadow gates ask for proof envelopes and the v2 document;
+    // a read-only command publishes nothing and keeps the stable v1 shape,
+    // whatever the environment says (review finding 2026-12-29).
+    let out = world.sykli(
+        &["status", "--pr", "332", "--json"],
+        &[
+            ("SYKLI_PROOF_ENVELOPES", "1"),
+            ("SYKLI_COMMIT_STATUS_V2", "1"),
+        ],
+    );
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schema"], "sykli-status-pr.v1", "{doc}");
+    assert_eq!(doc["gate"]["state"], "proven", "{doc}");
+    let proofs = world.work.join(".git").join("sykli").join("proofs");
+    assert!(
+        !proofs.exists(),
+        "status --pr published proof envelopes under {proofs:?}"
+    );
+    world.done();
+}
+
+#[test]
+fn status_pr_reads_unknown_when_the_check_runs_answer_cannot_establish_coverage() {
+    let world = World::new("status-ci-total");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+    // No usable total_count: coverage cannot be established, so unknown with
+    // a warning — never green by default (review finding 2026-12-29).
+    world.set_check_runs(
+        r#"{"check_runs":[{"name":"Gate","status":"completed","conclusion":"success"}]}"#,
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["ci"]["state"], "unknown", "{doc}");
+    assert!(
+        doc["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap_or("").contains("total_count")),
+        "{doc}"
+    );
+    // Fewer in total than runs listed: an inconsistent answer, unknown too.
+    world.set_check_runs(
+        r#"{"total_count":1,"check_runs":[{"name":"A","status":"completed","conclusion":"success"},{"name":"B","status":"completed","conclusion":"success"}]}"#,
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["ci"]["state"], "unknown", "{doc}");
+    world.done();
+}
+
+#[test]
+fn a_publication_that_would_clobber_a_remote_review_is_refused() {
+    let world = World::new("publish-clobber");
+    // The remote holds a review of another tree; this clone holds a
+    // conflicting local note for the same tree. Publishing the whole ref
+    // after the `ours` merge would overwrite the remote's review (review
+    // finding 2026-12-29): the publication is refused, visibly, and no
+    // comment is posted over it.
+    let other_tree = prworld::git(
+        &world.work,
+        &["rev-parse", &format!("{}^{{tree}}", world.base())],
+    );
+    let other_tree = other_tree.trim().to_string();
+    prworld::git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-m",
+            "local stale note",
+            &other_tree,
+        ],
+    );
+    prworld::git(
+        &world.origin(),
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-m",
+            "remote newer review",
+            &other_tree,
+        ],
+    );
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("refusing to publish"), "{said}");
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    // The remote's review is untouched.
+    let remote = prworld::git(
+        &world.origin(),
+        &["notes", "--ref", REVIEWS, "show", &other_tree],
+    );
+    assert_eq!(remote.trim(), "remote newer review");
+    world.done();
+}
+
+#[test]
 fn status_pr_reads_the_ci_states() {
     let world = World::new("status-ci");
     exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);

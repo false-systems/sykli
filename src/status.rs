@@ -25,10 +25,6 @@ use crate::evaluate::{Gap, GapCode, Scope};
 /// whose receipt is gone is a gap whether it passed or failed.
 #[cfg(unix)]
 pub(super) fn commit_status(rev: &str, contract_path: &Path) -> Result<serde_json::Value, String> {
-    let repository = repo::repository()
-        .map_err(|_| "not inside a git repository; --commit names a commit".to_string())?;
-    let (kept_paths, gaps) = kept_receipt_paths(repository);
-    let (judged, at) = commit_facts(repository, rev, contract_path)?;
     // WP-02 D: the shadow v2 projector is opt-in and default off; the
     // branch surface never takes it (it stays v1).
     let v2 = std::env::var_os("SYKLI_COMMIT_STATUS_V2").is_some_and(|value| value == "1");
@@ -36,13 +32,46 @@ pub(super) fn commit_status(rev: &str, contract_path: &Path) -> Result<serde_jso
     // off too; the branch surface never takes it (proofs are emitted from
     // the --commit surface only).
     let proof = std::env::var_os(crate::proof::PROOF_GATE).is_some_and(|value| value == "1");
+    commit_status_shadow(rev, contract_path, Shadow { v2, proof })
+}
+
+/// The same judgment with no shadow projector at all: the stable v1
+/// document and no write of any kind. The proof projector publishes
+/// envelopes under the common git directory, so a read-only consumer
+/// (`status --pr`, whose contract is read-only) must never take it, whatever
+/// the environment says (review finding 2026-12-29).
+#[cfg(unix)]
+pub(super) fn commit_status_read_only(
+    rev: &str,
+    contract_path: &Path,
+) -> Result<serde_json::Value, String> {
+    commit_status_shadow(
+        rev,
+        contract_path,
+        Shadow {
+            v2: false,
+            proof: false,
+        },
+    )
+}
+
+#[cfg(unix)]
+fn commit_status_shadow(
+    rev: &str,
+    contract_path: &Path,
+    shadow: Shadow,
+) -> Result<serde_json::Value, String> {
+    let repository = repo::repository()
+        .map_err(|_| "not inside a git repository; --commit names a commit".to_string())?;
+    let (kept_paths, gaps) = kept_receipt_paths(repository);
+    let (judged, at) = commit_facts(repository, rev, contract_path)?;
     status_of(
         &judged,
         &at,
         contract_path,
         &kept_paths,
         repository,
-        Shadow { v2, proof },
+        shadow,
         gaps,
     )
 }

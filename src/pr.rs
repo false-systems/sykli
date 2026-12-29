@@ -360,10 +360,12 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
     if !fork {
         // W-5: the note is the evidence; publish it to the shared ref so the
         // landing clone can fetch it. A publication that fails is a visible
-        // failure and no comment is posted over it.
-        let kept = hook::share_notes(root, remote, &[review::NOTES]).map_err(|error| {
-            format!("the review note could not be published to {remote}: {error}")
-        })?;
+        // failure and no comment is posted over it. The guarded share
+        // refuses to overwrite a remote review of any tree but the one just
+        // reviewed (review finding 2026-12-29).
+        let kept = hook::share_notes_review(root, remote, &[review::NOTES], &record.tree).map_err(
+            |error| format!("the review note could not be published to {remote}: {error}"),
+        )?;
         if !kept.contains(&review::NOTES) {
             return Err(format!(
                 "the review note was not among the notes shared to {remote}"
@@ -682,6 +684,39 @@ fn head_tree(root: &Path, slug: &str, view: &PrView) -> Result<String, String> {
     Ok(tree.to_string())
 }
 
+/// The receipt that decided a `passed` verdict, mirroring the evaluator's
+/// selector (`evaluate::select`): the newest RECORDED result when any run in
+/// this clone recorded one, else the newest result — a failure on a tie,
+/// then the run id. A newer unrecorded pass never outranks the recorded
+/// result that decided (review finding 2026-12-29). None when no current
+/// entry decides a pass — the gate then claims no receipt, never a guessed
+/// one.
+fn deciding_receipt(current: &serde_json::Value) -> Option<String> {
+    let entries: Vec<&serde_json::Value> = current
+        .as_array()?
+        .iter()
+        .filter(|entry| entry["judgement"].as_str() != Some("partial"))
+        .collect();
+    let newest = |recorded: bool| {
+        entries
+            .iter()
+            .filter(|entry| (entry["recorded"] == true) == recorded)
+            .max_by_key(|entry| {
+                (
+                    entry["started_at_ms"].as_u64().unwrap_or(0),
+                    entry["judgement"] != "verified",
+                    entry["run"].as_str().unwrap_or(""),
+                )
+            })
+    };
+    let decider = match newest(true) {
+        Some(last) if last["judgement"] == "verified" => Some(last),
+        Some(_) => None,
+        None => newest(false).filter(|last| last["judgement"] == "verified"),
+    };
+    decider.and_then(|entry| entry["digest"].as_str().map(str::to_string))
+}
+
 /// The gate state for the head commit, judged from this clone's kept
 /// receipts as `sykli status --commit` judges them. A head commit this
 /// clone does not have cannot be judged: unknown, with a warning.
@@ -704,20 +739,19 @@ fn gate(root: &Path, view: &PrView, warnings: &mut Vec<String>) -> (&'static str
         }
     }
     let contract = crate::resolve_contract(PathBuf::from("sykli.rs"));
-    match crate::status::commit_status(&view.head_oid, &contract) {
+    // Read-only, whatever the environment says: the shadow projectors
+    // (v2 document, proof envelopes) are off, so no proof file is
+    // published and the document keeps its stable v1 shape (review
+    // finding 2026-12-29).
+    match crate::status::commit_status_read_only(&view.head_oid, &contract) {
         Ok(document) => {
             let verdict = document["verdict"].as_str().unwrap_or("unknown");
             match verdict {
                 "passed" => {
-                    // The deciding receipt: the newest current entry that
-                    // verifies now.
-                    let receipt = document["current"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|entry| entry["judgement"].as_str() == Some("verified"))
-                        .max_by_key(|entry| entry["started_at_ms"].as_u64().unwrap_or(0))
-                        .and_then(|entry| entry["digest"].as_str())
+                    // The deciding receipt, as the evaluator's selector
+                    // decided the verdict — not merely the newest verified
+                    // receipt (review finding 2026-12-29).
+                    let receipt = deciding_receipt(&document["current"])
                         .map(|digest| format!("rcpt_{digest}"));
                     ("proven", receipt)
                 }
@@ -770,10 +804,27 @@ fn ci(root: &Path, slug: &str, view: &PrView, warnings: &mut Vec<String>) -> &'s
         }
     };
     let runs = answer["check_runs"].as_array().cloned().unwrap_or_default();
-    let total = answer["total_count"].as_u64().unwrap_or(0);
+    // Coverage must be established, not assumed: an absent or malformed
+    // total_count reads unknown, never green by default (review finding
+    // 2026-12-29).
+    let Some(total) = answer["total_count"].as_u64() else {
+        warnings.push(format!(
+            "the CI checks answer names no usable total_count for {}: the CI state cannot be judged",
+            view.head_oid
+        ));
+        return "unknown";
+    };
     if runs.is_empty() {
         warnings.push(format!(
             "no check runs are reported for {}: the CI state cannot be judged",
+            view.head_oid
+        ));
+        return "unknown";
+    }
+    if total < runs.len() as u64 {
+        warnings.push(format!(
+            "the CI checks answer reports {total} in total but {} runs for {}: the answer is inconsistent, the CI state cannot be judged",
+            runs.len(),
             view.head_oid
         ));
         return "unknown";
@@ -1049,6 +1100,63 @@ pub(crate) fn parse_comment(body: &str) -> Result<ParsedComment, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(
+        digest: &str,
+        judgement: &str,
+        recorded: bool,
+        at: u64,
+        run: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "digest": digest,
+            "judgement": judgement,
+            "recorded": recorded,
+            "started_at_ms": at,
+            "run": run,
+        })
+    }
+
+    #[test]
+    fn the_deciding_receipt_is_the_recorded_result_not_the_newest_pass() {
+        // An older recorded pass and a newer unrecorded pass: the selector
+        // decided on the recorded one, so the gate names it (review finding
+        // 2026-12-29).
+        let current = serde_json::json!([
+            entry("aa", "verified", true, 100, "run-1"),
+            entry("bb", "verified", false, 200, "run-2"),
+        ]);
+        assert_eq!(deciding_receipt(&current).as_deref(), Some("aa"));
+    }
+
+    #[test]
+    fn the_deciding_receipt_is_the_newest_result_when_nothing_is_recorded() {
+        let current = serde_json::json!([
+            entry("aa", "verified", false, 100, "run-1"),
+            entry("bb", "verified", false, 200, "run-2"),
+        ]);
+        assert_eq!(deciding_receipt(&current).as_deref(), Some("bb"));
+    }
+
+    #[test]
+    fn no_receipt_is_claimed_when_the_newest_recorded_result_failed() {
+        let current = serde_json::json!([
+            entry("aa", "verified", true, 100, "run-1"),
+            entry("bb", "failed", true, 200, "run-2"),
+        ]);
+        assert_eq!(deciding_receipt(&current), None);
+    }
+
+    #[test]
+    fn a_partial_entry_never_decides() {
+        let current = serde_json::json!([
+            entry("aa", "verified", true, 100, "run-1"),
+            entry("bb", "partial", true, 200, "run-2"),
+        ]);
+        assert_eq!(deciding_receipt(&current).as_deref(), Some("aa"));
+        assert_eq!(deciding_receipt(&serde_json::json!([])), None);
+        assert_eq!(deciding_receipt(&serde_json::Value::Null), None);
+    }
 
     fn status() -> StatusPr {
         StatusPr {

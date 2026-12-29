@@ -97,14 +97,21 @@ base must match the current base tip, else the review is `stale`.
 | `state` | string | `proven` (a passing receipt verifies for the head commit), `unproven` (the deciding result is a failure, a conflict, a partial selection, or nothing decides), `unknown` (the head commit is not in this clone, or the judgement failed — with a warning) |
 | `receipt` | string \| null | the deciding receipt's record name (`rcpt_<sha256>`) when `proven`; `null` otherwise |
 
+The judgment is read-only whatever the environment says: the shadow projectors
+(`SYKLI_COMMIT_STATUS_V2`, `SYKLI_PROOF_ENVELOPES`) are off, so no proof envelope
+is published and the document keeps its stable v1 shape. The `receipt` named is
+the one that **decided** the verdict, as the evaluator's selector decided it —
+the newest *recorded* result when any run in this clone recorded one, else the
+newest result — never merely the newest verified receipt.
+
 ## `ci`
 
 | Wire value | Meaning |
 | --- | --- |
-| `green` | every check run of the head commit completed with conclusion `success`, `neutral` or `skipped` |
+| `green` | every check run of the head commit completed with conclusion `success`, `neutral` or `skipped`, and the answer's `total_count` accounts for every run read |
 | `failing` | any check run concluded `failure`, `timed_out`, `cancelled`, `action_required`, `startup_failure`, or any other conclusion than the green ones |
 | `pending` | any check run has not completed |
-| `unknown` | the read failed, no check runs are reported, or not all of them could be read — with a warning; never green by default |
+| `unknown` | the read failed, no check runs are reported, the answer names no usable `total_count` or an inconsistent one, or not all runs could be read — with a warning; never green by default |
 
 ## `missing`
 
