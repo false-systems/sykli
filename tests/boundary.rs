@@ -844,52 +844,80 @@ fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
 }
 
 #[test]
-fn ci_review_job_scopes_the_reviewer_credential_to_its_steps() {
-    // Owner decision 2026-12-29 (sykli#172): the codex reviewer
-    // authenticates with the CODEX_API_KEY repository secret, which the
-    // codex documentation names as the credential of a non-interactive
-    // `codex exec`. The same documentation warns against a job-wide key in
-    // a workflow that checks out or runs repository-controlled code — this
-    // job does both — so the credential is scoped to the steps that need
-    // it and its value is never echoed.
+fn ci_review_job_uses_the_runner_login_and_no_secret() {
+    // Pivot 2026-12-29 (sykli#172 reopened, owner decision): the reviewer
+    // is the existing codex installation on this Mac, authenticated through
+    // the runner user's `codex login` — the original ratified W-4 design.
+    // No repository secret, no provisioning: the retired CODEX_API_KEY
+    // mapping is gone, nothing is npm-installed, and no toolchain action
+    // runs (on a shared development Mac it must not mutate the user's
+    // rustup default). The preflight fails closed on what is missing (W-5):
+    // codex off the explicit PATH, `codex --version` failing, or the auth
+    // file absent, empty, or not readable JSON.
     let ci =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
             .unwrap();
+    assert!(
+        !ci.contains("CODEX_API_KEY"),
+        "the retired secret name is gone from the workflow"
+    );
     let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
     let job = &document["jobs"]["review-pr"];
-    assert!(
-        job["env"].is_null(),
-        "the review-pr job sets no job-level env: the credential is step-scoped"
-    );
-    let steps = job["steps"].as_sequence().expect("review-pr has steps");
-    let carrying = steps
+    // The Mac's self-hosted runner, named by its labels (agent
+    // False-Systems-sykli-review-1 registers self-hosted/macOS/ARM64 plus
+    // the custom sykli-review label).
+    let runs_on = job["runs-on"]
+        .as_sequence()
+        .expect("review-pr runs on a label list");
+    let labels = runs_on
         .iter()
-        .filter(|step| {
-            step["env"]["CODEX_API_KEY"].as_str() == Some("${{ secrets.CODEX_API_KEY }}")
-        })
+        .filter_map(|label| label.as_str())
         .collect::<Vec<_>>();
     assert_eq!(
-        carrying.len(),
-        2,
-        "only the preflight and the review step carry the credential"
+        labels,
+        vec!["self-hosted", "macOS", "ARM64", "sykli-review"],
+        "runs-on names the Mac's self-hosted runner"
     );
-    let named = |needle: &str| {
-        carrying.iter().any(|step| {
-            step["name"]
+    // The LaunchAgent environment is sparse: PATH is set explicitly at job
+    // level and names the existing installations.
+    let path = job["env"]["PATH"]
+        .as_str()
+        .expect("the job sets PATH explicitly for the sparse LaunchAgent environment");
+    assert!(
+        path.contains("/opt/homebrew/bin"),
+        "PATH names the existing homebrew tools (codex, node, gh)"
+    );
+    assert!(
+        path.contains(".cargo/bin"),
+        "PATH names the runner user's rustup cargo"
+    );
+    let steps = job["steps"].as_sequence().expect("review-pr has steps");
+    for step in steps {
+        if let Some(env) = step["env"].as_mapping() {
+            for (key, value) in env {
+                let key = key.as_str().unwrap_or("");
+                let value = value.as_str().unwrap_or("");
+                assert!(
+                    !key.contains("CODEX_API_KEY") && !value.contains("secrets."),
+                    "no step of the review job maps a repository secret"
+                );
+            }
+        }
+        let run = step["run"].as_str().unwrap_or("");
+        assert!(
+            !run.contains("npm install"),
+            "the existing codex installation is used; nothing is installed"
+        );
+        assert!(
+            !step["uses"]
                 .as_str()
-                .is_some_and(|name| name.contains(needle))
-        })
-    };
-    assert!(
-        named("Preflight"),
-        "the preflight carries the credential for its presence check"
-    );
-    assert!(
-        named("sykli review"),
-        "the review step carries the credential"
-    );
-    // The preflight fails closed, naming the missing secret (W-5: nothing
-    // silently passes), and never echoes the value it tests.
+                .unwrap_or("")
+                .contains("rust-toolchain"),
+            "no toolchain action runs on this shared Mac"
+        );
+    }
+    // The preflight checks the existing installation and the existing
+    // login, and fails closed naming what is missing.
     let preflight = steps
         .iter()
         .find(|step| {
@@ -902,16 +930,35 @@ fn ci_review_job_scopes_the_reviewer_credential_to_its_steps() {
         .as_str()
         .expect("the preflight has a run script");
     assert!(
-        run.contains("CODEX_API_KEY"),
-        "the preflight names the missing secret"
+        run.contains("command -v codex"),
+        "the preflight checks codex on the explicit PATH"
+    );
+    assert!(
+        run.contains("codex --version"),
+        "the preflight verifies the existing installation runs"
+    );
+    assert!(
+        run.contains("auth.json"),
+        "the preflight checks the existing login's auth file"
     );
     assert!(
         run.contains("exit 2"),
-        "the preflight fails closed with a non-zero exit"
+        "the preflight fails closed, naming what is missing"
     );
     assert!(
-        !run.contains("echo \"$CODEX_API_KEY\"") && !run.contains("printenv"),
-        "the preflight never echoes the credential value"
+        !run.contains("printenv") && !run.contains("cat \"$auth\""),
+        "the preflight never reads a credential value into the log"
+    );
+    // Fork semantics, stated precisely (owner word 2026-12-29): GitHub
+    // gates fork runs on self-hosted runners behind owner approval in the
+    // Actions UI; the retired secret-withheld path is gone.
+    assert!(
+        ci.contains("owner approval in the Actions UI"),
+        "the job states the fork-PR approval gate for self-hosted runners"
+    );
+    assert!(
+        !ci.contains("withholds repository secrets"),
+        "the retired secret-withheld fork path is gone"
     );
 }
 
