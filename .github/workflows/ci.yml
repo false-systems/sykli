@@ -306,8 +306,22 @@ jobs:
           fi
           git worktree add --detach "$RUNNER_TEMP/base-sykli" "$base"
           cd "$RUNNER_TEMP/base-sykli"
-          cargo build --locked
-          cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
+          # Pin the target dir and copy from an absolute path. The runner
+          # user's cargo config may redirect [build] target-dir (this Mac's
+          # ~/.cargo/config.toml points every build at a shared cache), and
+          # a relative cp then misses the binary — the first real run failed
+          # exactly there (PR #175, run 52608800859: build finished, then
+          # "cp: target/debug/sykli: No such file or directory"). The env var
+          # beats the config redirect, the absolute copy is independent of
+          # the working directory, and builds stay inside $RUNNER_TEMP so CI
+          # never writes into the runner user's dev cache.
+          CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" cargo build --locked
+          bin="$RUNNER_TEMP/base-target/debug/sykli"
+          if [ ! -f "$bin" ]; then
+            echo "review-pr: the build finished but produced no sykli binary at $bin: failing closed (W-5)" >&2
+            exit 2
+          fi
+          cp "$bin" "$RUNNER_TEMP/sykli-review"
       # git notes add commits, and a commit needs an identity; pin it to the
       # bot so the note's authorship does not depend on the runner user's
       # global git config.

@@ -841,6 +841,133 @@ fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
         !ci.contains("--manifest-path \"$RUNNER_TEMP/base-sykli/Cargo.toml\""),
         "the base build still runs from the pull request checkout"
     );
+    assert!(
+        ci.contains("CARGO_TARGET_DIR=\"$RUNNER_TEMP/base-target\""),
+        "the build pins its target dir so a runner-user config redirect cannot move the binary (first real run bug, PR #175 run 52608800859)"
+    );
+    assert!(
+        ci.contains("cp \"$bin\" \"$RUNNER_TEMP/sykli-review\""),
+        "the copy uses an absolute path, independent of the working directory"
+    );
+    assert!(
+        !ci.contains("cp target/debug/sykli"),
+        "the relative copy that failed the first real run is gone"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_build_step_copy_survives_a_redirected_cargo_target_dir() {
+    // First real run bug (PR #175, run 52608800859): the base build
+    // succeeded but `cp target/debug/sykli` failed — the runner user's
+    // ~/.cargo/config.toml redirects [build] target-dir to a shared cache,
+    // so the binary never landed at <base-worktree>/target/debug. Static
+    // pins cannot prove shell semantics (the round-4 look class), so this
+    // test executes the step's actual run script in the real two-directory
+    // layout: cwd = the PR-head checkout (where Actions starts a step),
+    // build dir = the base worktree the script cds into, and a stub cargo
+    // modeling cargo's real precedence — CARGO_TARGET_DIR env beats the
+    // config redirect; without it the binary goes to the shared cache.
+    use std::os::unix::fs::PermissionsExt;
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let steps = document["jobs"]["review-pr"]["steps"]
+        .as_sequence()
+        .expect("review-pr has steps");
+    let build = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Build the reviewing sykli"))
+        })
+        .expect("the build step exists");
+    let script = build["run"]
+        .as_str()
+        .expect("the build step has a run script");
+    assert!(
+        !script.contains("${{"),
+        "the build run script carries no unevaluated expressions, so executing it hermetically is faithful"
+    );
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("sykli-boundary-buildcopy-{nonce}"));
+    let checkout = root.join("checkout");
+    let runner_temp = root.join("runner-temp");
+    let bin = root.join("bin");
+    let shared = root.join("shared-target");
+    let home = root.join("home");
+    for dir in [&checkout, &runner_temp, &bin, &shared, &home] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    // A decoy config in the checkout: if the build ever ran there, the head
+    // would steer it — the trust boundary the base-only build exists for.
+    fs::create_dir_all(checkout.join(".cargo")).unwrap();
+    fs::write(
+        checkout.join(".cargo/config.toml"),
+        "[build]\ntarget-dir = \"/nonexistent/head-steered\"\n",
+    )
+    .unwrap();
+
+    let write_stub = |name: &str, body: &str| {
+        let path = bin.join(name);
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write_stub(
+        "git",
+        "#!/bin/sh\ncase \"$1\" in\n  cat-file) exit 0 ;;\n  worktree)\n    shift\n    [ \"$1\" = add ] && shift\n    [ \"$1\" = --detach ] && shift\n    mkdir -p \"$1\"\n    exit 0 ;;\n  *) exit 0 ;;\nesac\n",
+    );
+    write_stub(
+        "cargo",
+        "#!/bin/sh\n# Models cargo's precedence: CARGO_TARGET_DIR env beats the config\n# redirect; without it the binary goes to the shared cache.\nif [ -n \"$CARGO_TARGET_DIR\" ]; then\n  out=\"$CARGO_TARGET_DIR\"\nelse\n  out=\"$STUB_SHARED_TARGET\"\nfi\nmkdir -p \"$out/debug\"\nprintf 'stub-sykli-binary\\n' > \"$out/debug/sykli\"\necho '    Finished dev profile [unoptimized] target(s) in 0.01s'\n",
+    );
+    write_stub(
+        "gh",
+        "#!/bin/sh\necho 0000000000000000000000000000000000000000\n",
+    );
+
+    let script_path = root.join("build-step.sh");
+    fs::write(&script_path, script).unwrap();
+    let out = Command::new("sh")
+        .arg(&script_path)
+        .current_dir(&checkout)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.to_str().unwrap()))
+        .env("HOME", &home)
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("PR_BASE_SHA", "0000000000000000000000000000000000000000")
+        .env("PR_NUMBER", "175")
+        .env("GH_TOKEN", "stub")
+        .env("GH_REPO", "false-systems/sykli")
+        .env("STUB_SHARED_TARGET", &shared)
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "the build step must succeed in the two-directory layout with a redirected target dir: status {:?}, stderr {}",
+        out.status.code(),
+        text(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(runner_temp.join("sykli-review")).unwrap(),
+        "stub-sykli-binary\n",
+        "the reviewing binary is copied to $RUNNER_TEMP/sykli-review from wherever cargo actually put it"
+    );
+    assert!(
+        !checkout.join("target/debug/sykli").exists(),
+        "the build never runs in the pull request checkout"
+    );
+    assert!(
+        !shared.join("debug/sykli").exists(),
+        "with the target dir pinned by the step, CI does not write into the runner user's shared cache"
+    );
 }
 
 #[test]
