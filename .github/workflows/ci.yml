@@ -271,13 +271,16 @@ jobs:
       # existing installation on this Mac, on the explicit PATH above, and
       # authenticated through the runner user's existing `codex login`. The
       # auth check is the lightest honest one that burns no review: the auth
-      # file exists, is non-empty, and holds a tokens object with at least
-      # one non-empty string value (the subscription-login shape) — so `{}`,
-      # `null`, an empty tokens object, empty token values, and invalid JSON
-      # all fail closed. jq (Apple-bundled /usr/bin/jq, on the PATH above)
-      # performs the check: no inline program in any language, and no
-      # credential value is read into the log; no API is called, so the
-      # check burns no review. The command selects the first installed
+      # file exists, is non-empty, and holds a non-empty access_token string
+      # (the subscription-login credential; account metadata alone does not
+      # pass) — so `{}`, `null`, an empty or metadata-only tokens object,
+      # empty token values, and invalid JSON all fail closed. jq
+      # (Apple-bundled /usr/bin/jq, on the PATH above) performs the check: no
+      # inline program in any language, no credential value is read into the
+      # log, and no API is called, so the check burns no review. This is an
+      # early explicit gap-check, not a guarantee: actual authentication is
+      # proven by the review run itself, which fails closed (exit 2) if the
+      # login is unusable or expired. The command selects the first installed
       # reviewer whose profile allows review and who is not the change's
       # author; on this Mac that is codex (claude is not installed, and the
       # gemini/opencode/pi/vibe profiles cannot review — verified against
@@ -304,8 +307,8 @@ jobs:
             echo "review-pr: the codex auth file at $auth is empty (the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
             exit 2
           fi
-          if ! jq -e '(.tokens? // null) | if type == "object" then ([.[] | select(type == "string" and length > 0)] | length > 0) else false end' "$auth" > /dev/null 2>&1; then
-            echo "review-pr: the codex auth file at $auth holds no usable login tokens (a tokens object with at least one non-empty string; the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
+          if ! jq -e '(.tokens.access_token? // null) | type == "string" and length > 0' "$auth" > /dev/null 2>&1; then
+            echo "review-pr: the codex auth file at $auth holds no usable access_token (a non-empty string; the runner user needs an existing 'codex login'): failing closed (W-5)" >&2
             exit 2
           fi
           echo "review-pr: codex present and authenticated via the runner user's existing login"
