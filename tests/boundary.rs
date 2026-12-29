@@ -921,13 +921,19 @@ fn ci_review_job_runs_on_a_manual_dispatch_with_a_pr_number() {
     // produces a fresh note. A dispatch carries no pull request number, so
     // the workflow takes one as an input and the job validates it before
     // spending hosted minutes — a dispatch without a valid number fails
-    // visibly (W-5), never silently skips.
+    // visibly (W-5), never silently skips. The input is required by the
+    // owner's word 2026-12-29 (the fail-closed default over a visible
+    // failure on absence); the resolve step still validates the number.
     let ci =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
             .unwrap();
     assert!(
         ci.contains("pr_number:"),
         "workflow_dispatch declares the pr_number input"
+    );
+    assert!(
+        ci.contains("required: true"),
+        "the pr_number dispatch input is required (owner word 2026-12-29)"
     );
     let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
     let job = &document["jobs"]["review-pr"];

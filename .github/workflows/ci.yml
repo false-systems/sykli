@@ -13,9 +13,12 @@ on:
       # A manual dispatch carries no pull request number; this input names
       # the pull request the review-pr job re-reviews, so a dispatch re-run
       # produces a fresh note (WP-13 slice 1 acceptance, sykli#172).
+      # Required by the owner's word 2026-12-29 ("land now, secret after":
+      # the fail-closed default over a visible failure on absence); the
+      # resolve step still validates the number — defense in depth.
       pr_number:
         description: "Pull request number for the review-pr job; a dispatch re-run reviews it fresh"
-        required: false
+        required: true
         type: string
 
 permissions:
