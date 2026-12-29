@@ -83,9 +83,12 @@ jobs:
   # (sykli-verdict-comment.v1). The write permissions are scoped to this job
   # only; the gate and windows jobs keep the workflow's contents: read.
   #
-  # Trust model (review finding 2026-12-29): the reviewing binary is built
-  # from the BASE commit when the base carries the command, so the pull
-  # request's own code never runs with the write token this job holds. A
+  # Trust model (review finding 2026-12-29, blocking finding of this
+  # slice's review round 1): the reviewing binary is built from the BASE
+  # commit in a base worktree and from nothing else, so the pull request's
+  # own code never runs with the write token this job holds and never
+  # receives the reviewer credential; when the base cannot provide the
+  # command the job fails closed rather than building the head. A
   # same-repository PR author already holds write access to this repository,
   # so the token grants no new privilege. The review note carries the
   # reviewer's evidence, and per W-5 the CI note alone does not stop a
@@ -136,11 +139,19 @@ jobs:
       # The pull request number, from the event or the dispatch input,
       # validated before anything spends hosted minutes on it. Later steps
       # read it from GITHUB_OUTPUT through the environment, never
-      # interpolated into a script.
+      # interpolated into a script. On a pull_request event the head the
+      # event names must still be the pull request's current head: the
+      # command resolves the head afresh, so a re-run of an older run would
+      # otherwise attach its check to a commit it did not review (review
+      # finding, this slice's review round 1) — that fails closed here,
+      # visibly (W-5); re-run the latest run instead.
       - name: Resolve the pull request number
         id: pr
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -e
           case "$PR_NUMBER" in
@@ -149,6 +160,13 @@ jobs:
               exit 2
               ;;
           esac
+          if [ -n "$EVENT_HEAD_SHA" ]; then
+            current=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid)
+            if [ "$current" != "$EVENT_HEAD_SHA" ]; then
+              echo "review-pr: PR #$PR_NUMBER moved since this run was triggered (event head $EVENT_HEAD_SHA, current head $current): this run's check would attach to a commit the review did not see; failing closed (W-5) — re-run the latest run" >&2
+              exit 2
+            fi
+          fi
           echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
@@ -169,17 +187,20 @@ jobs:
       # preflight and review steps below.
       - name: Install the codex reviewer (pinned)
         run: npm install -g @openai/codex@0.180.0
-      # Trust boundary (review finding 2026-12-29): the reviewing binary is
-      # built from the BASE commit when the base already carries the review
-      # command, so the pull request's own code never runs with the write
-      # token this job holds. The build runs with the base worktree as the
-      # working directory, never the pull request checkout: Cargo reads its
-      # hierarchical configuration from the current directory upward, so
-      # building from the pull request checkout would let the head's own
-      # .cargo/config.toml steer the "trusted" build. Only the bootstrap
-      # pull request that introduced the command builds the head — that one
-      # run is the flagged exception, kept here for history; the command is
-      # on main now, so every pull request takes the base build.
+      # Trust boundary (review finding 2026-12-29, blocking finding of this
+      # slice's review round 1): the reviewing binary is built from the BASE
+      # commit, in a base worktree, and from nothing else — so the pull
+      # request's own code never runs with the write token this job holds
+      # and never receives the reviewer credential. The build runs with the
+      # base worktree as the working directory, never the pull request
+      # checkout: Cargo reads its hierarchical configuration from the
+      # current directory upward, so building from the pull request checkout
+      # would let the head's own .cargo/config.toml steer the "trusted"
+      # build. When the base cannot provide the command (it lacks src/pr.rs,
+      # or its object is not in this checkout), the job fails closed rather
+      # than falling back to building the head: the bootstrap exception —
+      # the one pull request that introduced the command built the head —
+      # is history, recorded here, and deliberately not a live path.
       - name: Build the reviewing sykli (from the base when it carries the command)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,23 +215,35 @@ jobs:
             # the trust boundary holds on that path too.
             base=$(gh pr view "$PR_NUMBER" --json baseRefOid --jq .baseRefOid)
           fi
-          if git cat-file -e "$base:src/pr.rs" 2>/dev/null; then
-            git worktree add --detach "$RUNNER_TEMP/base-sykli" "$base"
-            cd "$RUNNER_TEMP/base-sykli"
-            cargo build --locked
-            cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
-          else
-            # Bootstrap exception, kept for history: only the pull request
-            # that introduced src/pr.rs builds the head checkout.
-            cargo build --locked
-            cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
+          if ! git cat-file -e "$base:src/pr.rs" 2>/dev/null; then
+            echo "review-pr: the base commit $base does not carry src/pr.rs or is not in this checkout: no trusted reviewing binary can be built, and building the head is refused (the bootstrap exception is history, not a live path); failing closed (W-5)" >&2
+            exit 2
           fi
+          git worktree add --detach "$RUNNER_TEMP/base-sykli" "$base"
+          cd "$RUNNER_TEMP/base-sykli"
+          cargo build --locked
+          cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
       # git notes add commits, and a commit needs an identity (review finding
       # 2026-12-29: the hosted runner provisions none).
       - name: Git identity for the review note
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      # Earlier rounds (review finding, this slice's review round 1): a
+      # fresh hosted checkout carries no notes, so fetch the shared review
+      # ref before reviewing — without it every CI review would be a first
+      # round, losing the follows evidence and the earlier findings the
+      # command reads from this clone. Absent on the first review ever: said
+      # on the log, not a failure.
+      - name: Fetch the shared review notes for earlier rounds
+        run: |
+          set -e
+          if git ls-remote origin refs/notes/sykli/review | grep -q .; then
+            git fetch origin +refs/notes/sykli/review:refs/notes/sykli/review
+            echo "review-pr: fetched the shared review notes; earlier rounds are visible"
+          else
+            echo "review-pr: no shared review notes ref on origin yet; this review is a first round"
+          fi
       # Fail closed before any review work (W-5): the credential secret must
       # be present and the reviewer on PATH. The secret is read here only to
       # test presence — its value is never echoed — and it is scoped to this

@@ -986,6 +986,100 @@ fn ci_review_job_runs_on_a_manual_dispatch_with_a_pr_number() {
     );
 }
 
+#[test]
+fn ci_review_job_never_builds_the_pull_request_checkout() {
+    // Blocking finding of this slice's review round 1, kept as a gate check
+    // (the W-7 pattern): the reviewing binary must come from the base
+    // worktree and from nothing else — a fallback that builds the pull
+    // request checkout would run PR-controlled build scripts with the write
+    // token and hand the resulting binary the reviewer credential. When the
+    // base cannot provide the command, the job fails closed instead of
+    // building the head; the bootstrap exception is history, not a path.
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let job = &document["jobs"]["review-pr"];
+    let steps = job["steps"].as_sequence().expect("review-pr has steps");
+    let builds = steps
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .map(|run| run.matches("cargo build").count())
+        .sum::<usize>();
+    assert_eq!(
+        builds, 1,
+        "no step of the review job builds anything but the one base build"
+    );
+    let build = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Build the reviewing sykli"))
+        })
+        .expect("the build step exists");
+    let run = build["run"]
+        .as_str()
+        .expect("the build step has a run script");
+    let cd = run
+        .find("cd \"$RUNNER_TEMP/base-sykli\"")
+        .expect("the build cds into the base worktree");
+    let compile = run.find("cargo build").expect("the build compiles");
+    assert!(
+        compile > cd,
+        "the only cargo build runs inside the base worktree, never the pull request checkout"
+    );
+    assert!(
+        run.contains("exit 2"),
+        "a base that cannot provide the command fails closed, never falls back to building the head"
+    );
+}
+
+#[test]
+fn ci_review_job_reviews_the_head_its_check_names() {
+    // Look findings of this slice's review round 1, pinned so they stay
+    // fixed: a re-run of an older run must not attach its check to a commit
+    // the review did not see — the resolve step compares the event's head
+    // with the pull request's current head and fails closed on a mismatch —
+    // and the fresh hosted checkout must fetch the shared review notes, so
+    // a CI review sees earlier rounds instead of always starting first.
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let job = &document["jobs"]["review-pr"];
+    let steps = job["steps"].as_sequence().expect("review-pr has steps");
+    let resolve = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Resolve the pull request number"))
+        })
+        .expect("the resolve step exists");
+    let run = resolve["run"]
+        .as_str()
+        .expect("the resolve step has a run script");
+    assert!(
+        run.contains("headRefOid"),
+        "the resolve step reads the pull request's current head"
+    );
+    assert!(
+        run.contains("EVENT_HEAD_SHA"),
+        "the resolve step compares it with the head the event names"
+    );
+    assert!(run.contains("exit 2"), "a stale re-run fails closed");
+    let fetches_notes = steps.iter().any(|step| {
+        step["run"]
+            .as_str()
+            .is_some_and(|run| run.contains("git fetch") && run.contains("refs/notes/sykli/review"))
+    });
+    assert!(
+        fetches_notes,
+        "a step fetches the shared review notes so earlier rounds are visible"
+    );
+}
+
 /// The Action's verify step, run as the Action runs it, with this build.
 #[cfg(unix)]
 #[test]
