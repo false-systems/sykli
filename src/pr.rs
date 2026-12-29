@@ -370,9 +370,12 @@ fn enter(repository: &repo::Repository) -> Result<(), String> {
             &["config", "--get-regexp", "^remote\\..*\\.promisor$"],
         )
         .is_ok_and(|found| {
-            found
-                .lines()
-                .any(|line| line.rsplit(' ').next().is_some_and(git_boolean))
+            found.lines().any(|line| match line.split_once(' ') {
+                // "key value": the value decides, by git's boolean rules.
+                Some((_, value)) => git_boolean(value),
+                // A valueless key reads as true in git.
+                None => true,
+            })
         });
     if !partial {
         return Ok(());
@@ -496,6 +499,36 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
             ));
         }
         eprintln!("review: note published to {remote} (refs/notes/sykli/review)");
+        // The note on the head tree must still be THIS review's: the write
+        // lease and the publication lease are separate holds, so a
+        // concurrent review of the same tree can replace the note in
+        // between (review finding 2026-12-29). Delivering another review's
+        // verdict with this run's exit code would be a silent lie, so the
+        // note is read back byte for byte and compared with what this run
+        // wrote; anything else fails said, and no comment is posted.
+        let expected =
+            serde_json::to_string_pretty(&record).map_err(|error| error.to_string())? + "\n";
+        match review::read_note(root, review::NOTES, &record.tree) {
+            Ok(Some(bytes)) if bytes == expected.as_bytes() => {}
+            Ok(Some(_)) => {
+                return Err(format!(
+                    "the review note on {} was replaced during publication by another review: no comment posted; re-run",
+                    record.tree
+                ));
+            }
+            Ok(None) => {
+                return Err(format!(
+                    "the review note on {} is gone after publication: no comment posted; re-run",
+                    record.tree
+                ));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "the review note on {} cannot be read back after publication: {error}: no comment posted; re-run",
+                    record.tree
+                ));
+            }
+        }
         let status = status_document(repository, remote, number)?;
         // The PR must still be the head that was reviewed: a head that moved
         // to other content during the review gets no comment over this one.

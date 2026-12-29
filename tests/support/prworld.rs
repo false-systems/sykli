@@ -490,11 +490,37 @@ impl World {
     /// Plant a `git` wrapper that answers `git version` with `version` and
     /// delegates everything else to the real git, so a test can pin
     /// version-dependent behavior (review finding 2026-12-29: the no-lazy-
-    /// fetch guard is only honored by git 2.42+).
+    /// fetch guard is only honored by git 2.45+).
     pub fn plant_git_version(&self, version: &str) {
         let script = format!(
             "#!/bin/sh\nif [ \"$1\" = version ]; then\n  echo \"git version {version}\"\n  exit 0\nfi\nexec /usr/bin/git \"$@\"\n"
         );
+        fs::write(self.bin.join("git"), script).unwrap();
+        fs::set_permissions(self.bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Plant a `git` wrapper that simulates a concurrent review: when a
+    /// push publishing `refs/notes/sykli/review` happens, the wrapper first
+    /// replaces the local review note on the annotated tree with the same
+    /// record but the opposite verdict (`fine` becomes `blocking`), then
+    /// delegates the push to the real git. A run that does not read its note
+    /// back after publishing comments the other review's verdict while
+    /// returning its own exit code (review finding 2026-12-29).
+    pub fn plant_git_replacing_the_note_on_push(&self) {
+        let script = "#!/bin/sh\n\
+                      if [ \"$1\" = push ]; then\n\
+                      case \"$*\" in\n\
+                      *refs/notes/sykli/review*)\n\
+                      tree=$(/usr/bin/git notes --ref refs/notes/sykli/review list | awk 'NR==1 {print $2}')\n\
+                      if [ -n \"$tree\" ]; then\n\
+                      /usr/bin/git notes --ref refs/notes/sykli/review show \"$tree\" \\\n\
+                      | sed 's/\"level\": \"fine\"/\"level\": \"blocking\"/' \\\n\
+                      | /usr/bin/git notes --ref refs/notes/sykli/review add -f -F - \"$tree\"\n\
+                      fi\n\
+                      ;;\n\
+                      esac\n\
+                      fi\n\
+                      exec /usr/bin/git \"$@\"\n";
         fs::write(self.bin.join("git"), script).unwrap();
         fs::set_permissions(self.bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
     }

@@ -635,6 +635,22 @@ fn a_matching_pushurl_still_publishes() {
 }
 
 #[test]
+fn a_note_replaced_during_publication_posts_no_comment() {
+    let world = World::new("note-replaced");
+    // A concurrent review replaces this run's note on the head tree in the
+    // window between the write lease and the publication lease. The run
+    // must notice on read-back, post no comment over the other review's
+    // verdict, and fail said (review finding 2026-12-29).
+    world.plant_git_replacing_the_note_on_push();
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("replaced during publication"), "{said}");
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    world.done();
+}
+
+#[test]
 fn status_pr_in_a_partial_clone_writes_no_objects() {
     let world = World::new("partial");
     // A partial clone (promisor remote) missing the pull request head
@@ -710,6 +726,17 @@ fn status_pr_in_a_partial_clone_writes_no_objects() {
     };
     let packs_before = packs(&partial);
     let out = world.sykli_in(&partial, &["status", "--pr", "332", "--json"], &[]);
+    if !real_git_at_least_2_45() {
+        // Git older than 2.45 ignores GIT_NO_LAZY_FETCH, so the command
+        // refuses the clone instead of risking a lazy fetch (review
+        // finding 2026-12-29); the refusal is the correct behavior there.
+        exit(&out, 2);
+        let said = text(&out.stderr);
+        assert!(said.contains("partial"), "{said}");
+        assert!(said.contains("2.45"), "{said}");
+        world.done();
+        return;
+    }
     exit(&out, 0);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["schema"], "sykli-status-pr.v1", "{doc}");
@@ -894,6 +921,32 @@ fn a_partial_clone_marked_only_by_a_promisor_boolean_is_refused_on_old_git() {
         "{}",
         text(&out.stderr)
     );
+    world.done();
+}
+
+#[test]
+fn a_partial_clone_marked_by_a_valueless_promisor_key_is_refused_on_old_git() {
+    let world = World::new("partial-valueless");
+    // A valueless key in the config file reads as boolean true in git,
+    // and `git config --get-regexp` prints it with no value at all — the
+    // detector must not pass the key name itself to the boolean parse
+    // (review finding 2026-12-29).
+    let config = world.work.join(".git/config");
+    let mut contents = fs::read_to_string(&config).unwrap();
+    contents.push_str("\n[remote \"origin\"]\n\tpromisor\n");
+    fs::write(&config, contents).unwrap();
+    // Sanity: real git reads the key as true and prints it valueless.
+    let seen = prworld::git(
+        &world.work,
+        &["config", "--get-regexp", "^remote\\..*\\.promisor$"],
+    );
+    assert_eq!(seen.trim(), "remote.origin.promisor", "{seen:?}");
+    world.plant_git_version("2.44.0");
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("partial"), "{said}");
+    assert!(said.contains("2.45"), "{said}");
     world.done();
 }
 

@@ -1014,6 +1014,10 @@ fn refuse_clobber(root: &Path, refs: &[&'static str], head_tree: &str) -> Result
 /// and the SAME blob is git reorganizing an unchanged note into fanout
 /// directories as the ref grows: every note is preserved, so it is not a
 /// clobber and must not refuse publication (review finding 2026-12-29).
+///
+/// `#[cfg(unix)]` like its only caller `refuse_clobber`: on Windows the
+/// function would be dead code and the Windows clippy job denies warnings.
+#[cfg(unix)]
 fn check_notes_diff(diff: &str, head_tree: &str, notes: &str) -> Result<(), String> {
     let mut deleted: Vec<(String, String)> = Vec::new();
     let mut added: Vec<(String, String)> = Vec::new();
