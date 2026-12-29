@@ -294,6 +294,10 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -e
+          # Actions starts the step in the PR-head checkout; the git reads
+          # below (cat-file, prune, worktree add/remove) all run against
+          # that reused checkout, so name it once.
+          checkout_dir="$PWD"
           base="$PR_BASE_SHA"
           if [ -z "$base" ]; then
             # A manual dispatch carries no base sha: resolve it read-only so
@@ -304,19 +308,41 @@ jobs:
             echo "review-pr: the base commit $base does not carry src/pr.rs or is not in this checkout: no trusted reviewing binary can be built, and building the head is refused (the bootstrap exception is history, not a live path); failing closed (W-5)" >&2
             exit 2
           fi
-          git worktree add --detach "$RUNNER_TEMP/base-sykli" "$base"
-          cd "$RUNNER_TEMP/base-sykli"
-          # Pin the target dir and copy from an absolute path. The runner
-          # user's cargo config may redirect [build] target-dir (this Mac's
-          # ~/.cargo/config.toml points every build at a shared cache), and
-          # a relative cp then misses the binary — the first real run failed
-          # exactly there (PR #175, run 52608800859: build finished, then
-          # "cp: target/debug/sykli: No such file or directory"). The env var
-          # beats the config redirect, the absolute copy is independent of
-          # the working directory, and builds stay inside $RUNNER_TEMP so CI
-          # never writes into the runner user's dev cache.
-          CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" cargo build --locked
-          bin="$RUNNER_TEMP/base-target/debug/sykli"
+          # Per-run unique worktree dir. This self-hosted runner reuses its
+          # checkout and $RUNNER_TEMP across runs (no per-run GUID there),
+          # so a fixed path collides with the previous run's registration —
+          # the second real run failed exactly there (PR #178, run
+          # 52620109472: fatal: '.../_temp/base-sykli' is a missing but
+          # already registered worktree). GITHUB_RUN_ID +
+          # GITHUB_RUN_ATTEMPT are unique per run and per re-run attempt;
+          # the PID default keeps manual runs unique too.
+          base_dir="$RUNNER_TEMP/base-sykli-${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-$$}"
+          # Always drop our registration, on success and on failure, so
+          # registrations never accumulate on the reused checkout. The trap
+          # preserves the script's exit code.
+          cleanup() {
+            cd "$checkout_dir" 2>/dev/null || true
+            git worktree remove --force "$base_dir" 2>/dev/null || true
+            return 0
+          }
+          trap cleanup EXIT
+          # Drop stale registrations from earlier runs on the reused
+          # checkout: their temp dirs were cleaned but the .git/worktrees
+          # metadata persisted.
+          git worktree prune
+          git worktree add --detach "$base_dir" "$base"
+          cd "$base_dir"
+          # Pin the target dir inside the per-run worktree and copy from an
+          # absolute path. The runner user's cargo config may redirect
+          # [build] target-dir (this Mac's ~/.cargo/config.toml points every
+          # build at a shared cache), and a relative cp then misses the
+          # binary — the first real run failed exactly there (PR #175, run
+          # 52608800859). The env var beats the config redirect; the target
+          # dir lives inside the per-run worktree, so the cleanup trap
+          # removes it with the registration and CI never writes into the
+          # runner user's dev cache.
+          CARGO_TARGET_DIR="$base_dir/target" cargo build --locked
+          bin="$base_dir/target/debug/sykli"
           if [ ! -f "$bin" ]; then
             echo "review-pr: the build finished but produced no sykli binary at $bin: failing closed (W-5)" >&2
             exit 2

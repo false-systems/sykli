@@ -834,16 +834,16 @@ fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
     // would let the head's own .cargo/config.toml steer the "trusted"
     // build (review finding 2026-12-29).
     assert!(
-        ci.contains("cd \"$RUNNER_TEMP/base-sykli\""),
+        ci.contains("cd \"$base_dir\""),
         "the base build does not cd into the base worktree"
     );
     assert!(
-        !ci.contains("--manifest-path \"$RUNNER_TEMP/base-sykli/Cargo.toml\""),
+        !ci.contains("--manifest-path"),
         "the base build still runs from the pull request checkout"
     );
     assert!(
-        ci.contains("CARGO_TARGET_DIR=\"$RUNNER_TEMP/base-target\""),
-        "the build pins its target dir so a runner-user config redirect cannot move the binary (first real run bug, PR #175 run 52608800859)"
+        ci.contains("CARGO_TARGET_DIR=\"$base_dir/target\""),
+        "the build pins its target dir inside the per-run worktree so a runner-user config redirect cannot move the binary (first real run bug, PR #175 run 52608800859)"
     );
     assert!(
         ci.contains("cp \"$bin\" \"$RUNNER_TEMP/sykli-review\""),
@@ -853,21 +853,51 @@ fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
         !ci.contains("cp target/debug/sykli"),
         "the relative copy that failed the first real run is gone"
     );
+    assert!(
+        ci.contains(
+            "base_dir=\"$RUNNER_TEMP/base-sykli-${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-$$}\""
+        ),
+        "the worktree dir is unique per run and per re-run attempt (second real run bug, PR #178 run 52620109472)"
+    );
+    assert!(
+        ci.contains("git worktree prune"),
+        "the script prunes stale worktree registrations on the reused checkout before adding"
+    );
+    assert!(
+        ci.contains("trap cleanup EXIT"),
+        "the script always removes its worktree registration via an EXIT trap"
+    );
+    assert!(
+        ci.contains("git worktree remove --force \"$base_dir\""),
+        "the cleanup removes the per-run worktree with --force (build output is untracked)"
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn ci_build_step_copy_survives_a_redirected_cargo_target_dir() {
-    // First real run bug (PR #175, run 52608800859): the base build
-    // succeeded but `cp target/debug/sykli` failed — the runner user's
-    // ~/.cargo/config.toml redirects [build] target-dir to a shared cache,
-    // so the binary never landed at <base-worktree>/target/debug. Static
-    // pins cannot prove shell semantics (the round-4 look class), so this
-    // test executes the step's actual run script in the real two-directory
-    // layout: cwd = the PR-head checkout (where Actions starts a step),
-    // build dir = the base worktree the script cds into, and a stub cargo
-    // modeling cargo's real precedence — CARGO_TARGET_DIR env beats the
-    // config redirect; without it the binary goes to the shared cache.
+fn ci_build_step_survives_reused_checkout_and_redirected_target_dir() {
+    // Two real-run bugs, both from assuming a fresh hosted-style world on
+    // a self-hosted runner that REUSES its checkout and $RUNNER_TEMP:
+    // (1) PR #175 run 52608800859 — the base build succeeded but
+    //     `cp target/debug/sykli` failed: the runner user's
+    //     ~/.cargo/config.toml redirects [build] target-dir to a shared
+    //     cache, so the binary never landed at <base-worktree>/target.
+    // (2) PR #178 run 52620109472 — `git worktree add` at the FIXED path
+    //     $RUNNER_TEMP/base-sykli failed with exit 128: "missing but
+    //     already registered worktree" — the previous run's registration
+    //     persisted in the reused checkout's .git/worktrees after temp
+    //     cleanup deleted the directory.
+    // Static pins cannot prove shell semantics (the round-4 look class),
+    // so this test executes the step's actual run script against a stubbed
+    // world modeling both: a stub cargo with cargo's real precedence
+    // (CARGO_TARGET_DIR env beats the config redirect; without it the
+    // binary goes to the shared cache), and a stub git that keeps
+    // worktree-registration state (markers under $STUB_GIT_STATE), logs
+    // its argv to $STUB_LOG, and answers `worktree add` at an
+    // already-registered missing path with exit 128 and the exact
+    // production fatal message. The reused checkout is pre-seeded with a
+    // stale registration (marker present, directory missing) at the
+    // script's worktree path, modeling run #178.
     use std::os::unix::fs::PermissionsExt;
     let ci =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
@@ -914,6 +944,25 @@ fn ci_build_step_copy_survives_a_redirected_cargo_target_dir() {
     )
     .unwrap();
 
+    // The reused checkout's worktree-registration state (models
+    // .git/worktrees): a marker file per registered worktree, containing
+    // its path. Pre-seed a STALE registration — marker present, directory
+    // missing, exactly what temp cleanup leaves behind — at both the old
+    // fixed path and the per-run path the fixed script computes from the
+    // run env below.
+    let run_id = "52620109472";
+    let run_attempt = "2";
+    let state = checkout.join(".git").join("wtstate");
+    fs::create_dir_all(&state).unwrap();
+    let old_fixed = runner_temp.join("base-sykli");
+    let per_run = runner_temp.join(format!("base-sykli-{run_id}-{run_attempt}"));
+    fs::write(state.join("base-sykli"), old_fixed.to_str().unwrap()).unwrap();
+    fs::write(
+        state.join(format!("base-sykli-{run_id}-{run_attempt}")),
+        per_run.to_str().unwrap(),
+    )
+    .unwrap();
+
     let write_stub = |name: &str, body: &str| {
         let path = bin.join(name);
         fs::write(&path, body).unwrap();
@@ -921,11 +970,65 @@ fn ci_build_step_copy_survives_a_redirected_cargo_target_dir() {
     };
     write_stub(
         "git",
-        "#!/bin/sh\ncase \"$1\" in\n  cat-file) exit 0 ;;\n  worktree)\n    shift\n    [ \"$1\" = add ] && shift\n    [ \"$1\" = --detach ] && shift\n    mkdir -p \"$1\"\n    exit 0 ;;\n  *) exit 0 ;;\nesac\n",
+        r#"#!/bin/sh
+echo "git $*" >> "$STUB_LOG"
+state="$STUB_GIT_STATE"
+case "$1" in
+  cat-file)
+    exit 0
+    ;;
+  worktree)
+    sub="$2"
+    case "$sub" in
+      prune)
+        # Drop registrations whose worktree dir is missing (real prune).
+        for marker in "$state"/*; do
+          [ -f "$marker" ] || continue
+          dir=$(cat "$marker")
+          [ -d "$dir" ] || rm -f "$marker"
+        done
+        exit 0
+        ;;
+      add)
+        # add --detach DIR REV
+        dir="$4"
+        marker="$state/$(basename "$dir")"
+        if [ -f "$marker" ]; then
+          registered=$(cat "$marker")
+          if [ ! -d "$registered" ]; then
+            echo "fatal: '$registered' is a missing but already registered worktree" >&2
+            exit 128
+          fi
+          echo "fatal: '$dir' already exists" >&2
+          exit 128
+        fi
+        if [ -e "$dir" ]; then
+          echo "fatal: '$dir' already exists" >&2
+          exit 128
+        fi
+        mkdir -p "$dir"
+        echo "$dir" > "$marker"
+        exit 0
+        ;;
+      remove)
+        # remove --force DIR
+        dir="$4"
+        rm -rf "$dir"
+        rm -f "$state/$(basename "$dir")"
+        exit 0
+        ;;
+    esac
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+"#,
     );
     write_stub(
         "cargo",
-        "#!/bin/sh\n# Models cargo's precedence: CARGO_TARGET_DIR env beats the config\n# redirect; without it the binary goes to the shared cache.\nif [ -n \"$CARGO_TARGET_DIR\" ]; then\n  out=\"$CARGO_TARGET_DIR\"\nelse\n  out=\"$STUB_SHARED_TARGET\"\nfi\nmkdir -p \"$out/debug\"\nprintf 'stub-sykli-binary\\n' > \"$out/debug/sykli\"\necho '    Finished dev profile [unoptimized] target(s) in 0.01s'\n",
+        "#!/bin/sh\necho \"cargo $*\" >> \"$STUB_LOG\"\n# Models cargo's precedence: CARGO_TARGET_DIR env beats the config\n# redirect; without it the binary goes to the shared cache.\nif [ -n \"$CARGO_TARGET_DIR\" ]; then\n  out=\"$CARGO_TARGET_DIR\"\nelse\n  out=\"$STUB_SHARED_TARGET\"\nfi\nmkdir -p \"$out/debug\"\nprintf 'stub-sykli-binary\\n' > \"$out/debug/sykli\"\necho '    Finished dev profile [unoptimized] target(s) in 0.01s'\n",
     );
     write_stub(
         "gh",
@@ -934,6 +1037,8 @@ fn ci_build_step_copy_survives_a_redirected_cargo_target_dir() {
 
     let script_path = root.join("build-step.sh");
     fs::write(&script_path, script).unwrap();
+    let log = root.join("stub.log");
+    let base_sha = "0000000000000000000000000000000000000000";
     let out = Command::new("sh")
         .arg(&script_path)
         .current_dir(&checkout)
@@ -941,17 +1046,21 @@ fn ci_build_step_copy_survives_a_redirected_cargo_target_dir() {
         .env("PATH", format!("{}:/usr/bin:/bin", bin.to_str().unwrap()))
         .env("HOME", &home)
         .env("RUNNER_TEMP", &runner_temp)
-        .env("PR_BASE_SHA", "0000000000000000000000000000000000000000")
-        .env("PR_NUMBER", "175")
+        .env("PR_BASE_SHA", base_sha)
+        .env("PR_NUMBER", "178")
         .env("GH_TOKEN", "stub")
         .env("GH_REPO", "false-systems/sykli")
         .env("STUB_SHARED_TARGET", &shared)
+        .env("STUB_GIT_STATE", &state)
+        .env("STUB_LOG", &log)
+        .env("GITHUB_RUN_ID", run_id)
+        .env("GITHUB_RUN_ATTEMPT", run_attempt)
         .output()
         .unwrap();
 
     assert!(
         out.status.success(),
-        "the build step must succeed in the two-directory layout with a redirected target dir: status {:?}, stderr {}",
+        "the build step must succeed on a reused checkout with a stale worktree registration and a redirected target dir: status {:?}, stderr {}",
         out.status.code(),
         text(&out.stderr)
     );
@@ -959,6 +1068,40 @@ fn ci_build_step_copy_survives_a_redirected_cargo_target_dir() {
         fs::read_to_string(runner_temp.join("sykli-review")).unwrap(),
         "stub-sykli-binary\n",
         "the reviewing binary is copied to $RUNNER_TEMP/sykli-review from wherever cargo actually put it"
+    );
+    let log_text = fs::read_to_string(&log).unwrap();
+    assert!(
+        log_text.contains("git worktree prune"),
+        "the script prunes stale registrations on the reused checkout before adding: log was {log_text:?}"
+    );
+    assert!(
+        log_text.contains(&format!(
+            "git worktree add --detach {} {}",
+            per_run.display(),
+            base_sha
+        )),
+        "the worktree add uses the per-run unique dir, not the fixed path: log was {log_text:?}"
+    );
+    assert!(
+        log_text.contains(&format!(
+            "git worktree remove --force {}",
+            per_run.display()
+        )),
+        "the cleanup trap removes the per-run worktree registration: log was {log_text:?}"
+    );
+    assert!(
+        !per_run.exists(),
+        "the cleanup trap removed the per-run worktree directory"
+    );
+    assert!(
+        !state
+            .join(format!("base-sykli-{run_id}-{run_attempt}"))
+            .exists(),
+        "the cleanup trap removed the per-run registration marker"
+    );
+    assert!(
+        !state.join("base-sykli").exists(),
+        "the prune dropped the stale registration at the old fixed path"
     );
     assert!(
         !checkout.join("target/debug/sykli").exists(),
@@ -1353,7 +1496,7 @@ fn ci_review_job_never_builds_the_pull_request_checkout() {
         .as_str()
         .expect("the build step has a run script");
     let cd = run
-        .find("cd \"$RUNNER_TEMP/base-sykli\"")
+        .find("cd \"$base_dir\"")
         .expect("the build cds into the base worktree");
     let compile = run.find("cargo build").expect("the build compiles");
     assert!(
