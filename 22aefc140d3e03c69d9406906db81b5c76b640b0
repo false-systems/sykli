@@ -1,0 +1,38 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "22aefc140d3e03c69d9406906db81b5c76b640b0",
+  "head": "f1bb1580f88b320be0fcf3104cf7af055797ed74",
+  "base": "2817c9439075b701affc057bd8c2f41ccf5810ed",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:957 Releasing the write lease before acquiring the publication lease lets a concurrent review replace the same tree’s note during worktree cleanup, so this run can publish and comment another verdict while returning its own exit code."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:375 A bare `remote.origin.promisor` key is true in Git but the detector passes the key name to `git_boolean`, bypassing the old-Git refusal."
+    },
+    {
+      "level": "look",
+      "text": "tests/pr.rs:732 `status_pr_in_a_partial_clone_writes_no_objects` still unconditionally expects exit 0, so the suite fails on Git older than 2.45 where the command correctly refuses the clone."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798544022,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "fd4aee4298d4707fedfbcaa76532e994bf7b4db7"
+}
