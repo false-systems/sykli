@@ -215,8 +215,11 @@ impl World {
         world.stub("cargo", &cargo_stub());
         // The only real tools the scripts may reach: the plain utilities
         // the stubs and scripts invoke, linked into `bin` from wherever the
-        // host keeps them. `jq` is linked on demand by `with_jq`.
-        for tool in ["mkdir", "cat", "chmod", "cp", "printf", "pwd"] {
+        // host keeps them. `touch` is linked so the injection scenarios'
+        // sentinel files COULD be created if an injected command ever
+        // executed — without it those assertions would be vacuous. `jq` is
+        // linked on demand by `with_jq`.
+        for tool in ["mkdir", "cat", "chmod", "cp", "printf", "pwd", "touch"] {
             world.link_tool(tool);
         }
         world
