@@ -878,39 +878,50 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         vec!["self-hosted", "macOS", "ARM64", "sykli-review"],
         "runs-on names the Mac's self-hosted runner"
     );
-    // The LaunchDaemon environment is sparse: PATH is set explicitly at
-    // job level and names the existing installations — the homebrew tools
-    // (world-executable after provisioning) and syklirunner's own rustup.
+    // The LaunchAgent environment is sparse: PATH is set explicitly at
+    // job level and names the existing installations — yair's rustup
+    // cargo and the homebrew tools (codex, node, gh).
     let path = job["env"]["PATH"]
         .as_str()
-        .expect("the job sets PATH explicitly for the sparse LaunchDaemon environment");
+        .expect("the job sets PATH explicitly for the sparse LaunchAgent environment");
     assert!(
         path.contains("/opt/homebrew/bin"),
         "PATH names the existing homebrew tools (codex, node, gh)"
     );
     assert!(
-        path.contains("/Users/syklirunner/.cargo/bin"),
-        "PATH names syklirunner's own rustup cargo"
+        path.contains("/Users/yair/.cargo/bin"),
+        "PATH names yair's rustup cargo"
     );
     assert!(
-        !path.contains("/Users/yair"),
-        "PATH relies on nothing of yair's (no yair .cargo or .rustup)"
+        !ci.contains("syklirunner"),
+        "no isolated-user references remain (final owner decision 2026-12-29: runner as yair)"
     );
-    // Blast radius, stated honestly (owner decision 2026-12-29, isolated
-    // runner user): the isolation bounds file, keychain and
-    // git-credential access to syklirunner, NOT the codex login token the
-    // runner user holds for the owner's account.
+    // Accepted residual, pinned (owner's final decision 2026-12-29:
+    // non-manual trigger, runner as yair with the existing codex login;
+    // the owner accepts the residual knowingly).
     assert!(
-        ci.contains("no access to yair's home or keychain"),
-        "the comments state the runner user's isolation from yair"
-    );
-    assert!(
-        ci.contains("NOT the codex login token"),
-        "the comments state the isolation does not bound the codex token"
+        ci.contains("already execute code on this Mac locally"),
+        "the comments state same-repo authors already execute code locally"
     );
     assert!(
-        ci.contains("abuse the review quota or exfiltrate"),
-        "the comments record the residual token risk honestly"
+        ci.contains("only GitHub-triggered timing"),
+        "the comments state the new element is only GitHub-triggered timing"
+    );
+    assert!(
+        ci.contains("can drop the environment line"),
+        "the comments state a same-repo PR can drop the environment line"
+    );
+    assert!(
+        ci.contains("ACCEPTED by the owner 2026-12-29"),
+        "the comments record the owner's acceptance of that residual"
+    );
+    assert!(
+        ci.contains("no new credential class"),
+        "the comments state the codex token is no new credential class"
+    );
+    assert!(
+        ci.contains("never executed by the review itself"),
+        "the comments state PR code is read, never executed by the review"
     );
     let steps = job["steps"].as_sequence().expect("review-pr has steps");
     for step in steps {
@@ -979,19 +990,21 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         !run.contains("printenv") && !run.contains("cat \"$auth\""),
         "the preflight never reads a credential value into the log"
     );
-    // Fork semantics, stated precisely (owner word 2026-12-29): a fork
-    // run of the job as defined on main waits for the owner's approval in
-    // the Actions UI (the sykli-review Environment), and GitHub
-    // additionally gates fork pull request runs on this public repository
-    // per its Actions approval settings; the retired secret-withheld path
-    // is gone.
+    // Fork semantics, stated precisely (owner word 2026-12-29, final
+    // decision: fork PRs are approval-gated by GitHub before any run
+    // touches the self-hosted runner on this public repository); the
+    // retired secret-withheld path is gone.
     assert!(
         ci.contains("waits for the owner's approval in the Actions UI"),
         "the job states the fork-PR approval gate in the Actions UI"
     );
     assert!(
-        ci.contains("additionally gates fork pull request runs behind owner approval"),
-        "the job states GitHub's own fork-run gate on this public repository"
+        ci.contains("fork PRs are approval-gated"),
+        "the job states fork PRs are approval-gated by GitHub"
+    );
+    assert!(
+        ci.contains("before any run touches the self-hosted runner"),
+        "the job states the fork gate applies before any run touches the runner"
     );
     assert!(
         !ci.contains("withholds repository secrets"),
@@ -1012,10 +1025,10 @@ fn ci_review_job_carries_the_owner_approval_gate_with_its_scope_stated() {
     // drop the environment line or add another self-hosted job — GitHub
     // has no repo-wide rule forcing self-hosted jobs through an
     // Environment. The comments must state both the gate and its limit
-    // (W-7: no text may overclaim what the mechanism guarantees). Owner
-    // decision 2026-12-29 (isolated runner user syklirunner) bounds that
-    // residual to the runner user's own reach; the blast-radius pins live
-    // in ci_review_job_uses_the_runner_login_and_no_secret.
+    // (W-7: no text may overclaim what the mechanism guarantees). The
+    // owner's final decision 2026-12-29 (runner as yair, residual
+    // accepted knowingly) is pinned in
+    // ci_review_job_uses_the_runner_login_and_no_secret.
     // Verified 2026-12-29 via read-only gh api: the Environment exists
     // with a required_reviewers rule (reviewer yairfalse,
     // prevent_self_review false).
