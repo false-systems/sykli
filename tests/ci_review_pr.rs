@@ -10,12 +10,13 @@
 //! (`bash --noprofile --norc -eo pipefail`) against a stubbed world: fake
 //! `git`, `gh`, `cargo` and `codex` on `PATH` log their argv to `$STUB_LOG`
 //! and answer from `FAKE_*` environment variables, and the reviewing binary
-//! is a fake that logs and exits with `$FAKE_REVIEW_EXIT`. The stub `PATH`
-//! is exactly `bin:/usr/bin:/bin` — no homebrew, no user paths — so no real
-//! machine tool leaks in; the one real tool used is `jq` (Apple-bundled
-//! /usr/bin/jq, on the runner images), which the preflight's auth check
-//! runs against test-written auth files. Nothing here touches the network,
-//! a real repository or a real credential.
+//! is a fake that logs and exits with `$FAKE_REVIEW_EXIT`. The `PATH` is
+//! exactly the world's own `bin` — the stubs plus the few real tools the
+//! scripts invoke (plain utilities and, for the auth check, `jq`), each
+//! symlinked in from wherever the host keeps it — so no real machine tool
+//! (a system `codex`, `git` or `gh`) can leak in, and the auth check runs
+//! the same `jq` filter the runner runs against test-written auth files.
+//! Nothing here touches the network, a real repository or a real credential.
 //!
 //! Each scenario mutates the world around the script — an injected pull
 //! request number, a head that moved, a failed lookup, a missing or broken
@@ -121,13 +122,17 @@ baseRefOid)
 esac
 "#;
 
-/// The `cargo` stub: logs argv and "builds" the fake reviewing binary into
-/// `target/debug/sykli` of the current directory (the base worktree), so
-/// the build step's real `cp` has something to copy.
+/// The `cargo` stub: logs argv and its working directory, and "builds" the
+/// fake reviewing binary into `target/debug/sykli` of the current directory,
+/// so the build step's real `cp` has something to copy. The cwd line is what
+/// pins the workflow's `cd` into the base worktree functionally: without it
+/// the stub would build in whatever directory it inherited and the relative
+/// `cp` would still succeed.
 fn cargo_stub() -> String {
     format!(
         r#"#!/bin/sh
 echo "cargo $*" >> "$STUB_LOG"
+echo "cwd $(pwd)" >> "$STUB_LOG"
 if [ "${{FAKE_CARGO_EXIT:-0}}" != "0" ]; then
   exit "$FAKE_CARGO_EXIT"
 fi
@@ -158,10 +163,11 @@ case "$1" in
 esac
 "#;
 
-/// A stubbed world: a temporary directory holding the fake tools on `PATH`,
-/// a `$RUNNER_TEMP`, `$GITHUB_OUTPUT` and `$GITHUB_ENV` files, a `$HOME`
-/// for the auth-file scenarios, and the `$STUB_LOG` every stub appends to.
-/// Each scenario builds its own, so no state leaks between them.
+/// A stubbed world: a temporary directory holding the fake tools on `PATH`
+/// (plus the few linked real tools), a `$RUNNER_TEMP`, `$GITHUB_OUTPUT` and
+/// `$GITHUB_ENV` files, a `$HOME` for the auth-file scenarios, and the
+/// `$STUB_LOG` every stub appends to. Each scenario builds its own, so no
+/// state leaks between them.
 struct World {
     root: PathBuf,
     bin: PathBuf,
@@ -207,7 +213,50 @@ impl World {
         world.stub("git", GIT_STUB);
         world.stub("gh", GH_STUB);
         world.stub("cargo", &cargo_stub());
+        // The only real tools the scripts may reach: the plain utilities
+        // the stubs and scripts invoke, linked into `bin` from wherever the
+        // host keeps them. `jq` is linked on demand by `with_jq`.
+        for tool in ["mkdir", "cat", "chmod", "cp", "printf", "pwd"] {
+            world.link_tool(tool);
+        }
         world
+    }
+
+    /// Resolve a real tool on the inherited `PATH` and symlink it into the
+    /// world's `bin`, so the restricted `PATH` (exactly `bin`, nothing else)
+    /// can run it while nothing else from the host leaks in. Panics loudly
+    /// where the tool is absent altogether — every Unix host has these.
+    fn link_tool(&self, tool: &str) {
+        let path_var = std::env::var_os("PATH").unwrap_or_default();
+        for directory in std::env::split_paths(&path_var) {
+            let candidate = directory.join(tool);
+            let Ok(meta) = fs::metadata(&candidate) else {
+                continue;
+            };
+            if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+                continue;
+            }
+            let Ok(resolved) = fs::canonicalize(&candidate) else {
+                continue;
+            };
+            let link = self.bin.join(tool);
+            if link.exists() {
+                return;
+            }
+            if std::os::unix::fs::symlink(&resolved, &link).is_ok() {
+                return;
+            }
+        }
+        panic!("required tool {tool:?} not found on PATH: this test needs it");
+    }
+
+    /// Link the real `jq` into the world's `bin` for the preflight's auth
+    /// check. The check runs the same filter the runner runs, against
+    /// test-written auth files; linking it into the restricted `PATH` (as
+    /// opposed to merely finding it on the developer's own `PATH`) is what
+    /// keeps the scenario honest on any provisioned host.
+    fn with_jq(&self) {
+        self.link_tool("jq");
     }
 
     /// Write an executable stub into the world's `bin`.
@@ -244,9 +293,10 @@ impl World {
 
     /// Run one step's `run` script the way GitHub runs it on a runner
     /// — `bash --noprofile --norc -eo pipefail` — with a cleared
-    /// environment: only the stub `PATH` (exactly `bin:/usr/bin:/bin`, so
-    /// no real machine tool leaks in), the runner variables and the
-    /// scenario's own `envs` exist.
+    /// environment: the `PATH` is exactly the world's `bin` (stubs plus the
+    /// few linked real tools, so no real machine tool — a system `codex`,
+    /// `git` or `gh` — can leak in), plus the runner variables and the
+    /// scenario's own `envs`.
     fn run(&self, script: &str, envs: &[(&str, &str)]) -> Output {
         let path = self.root.join("step.sh");
         fs::write(&path, script).unwrap();
@@ -256,7 +306,7 @@ impl World {
             .arg(&path)
             .current_dir(&self.work)
             .env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
+            .env("PATH", &self.bin)
             .env("HOME", &self.home)
             .env("TMPDIR", &self.tmp)
             .env("STUB_LOG", &self.log)
@@ -323,22 +373,6 @@ fn text(bytes: &[u8]) -> String {
 
 fn code(output: &Output) -> i32 {
     output.status.code().unwrap_or(-1)
-}
-
-/// The preflight's auth check runs the real `jq` (Apple-bundled
-/// /usr/bin/jq, present on the runner images) against test-written auth
-/// files; refuse loudly where it is absent rather than pass vacuously.
-fn require_jq() {
-    let available = Command::new("jq")
-        .arg("--version")
-        .output()
-        .map(|out| out.status.success())
-        .unwrap_or(false);
-    assert!(
-        available,
-        "jq is required by the review-pr preflight's auth check: install it \
-         (Apple-bundled /usr/bin/jq on macOS, preinstalled on the runner images)"
-    );
 }
 
 #[test]
@@ -538,6 +572,10 @@ fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
         "{log}"
     );
     assert!(log.contains("cargo build --locked"), "{log}");
+    assert!(
+        log.contains(&format!("cwd {}", base_worktree.display())),
+        "the build runs inside the base worktree, not the checkout: {log}"
+    );
     let binary = world.runner_temp.join("sykli-review");
     assert!(
         binary.exists(),
@@ -562,6 +600,13 @@ fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
             world.runner_temp.join("base-sykli").display()
         )),
         "{log}"
+    );
+    assert!(
+        log.contains(&format!(
+            "cwd {}",
+            world.runner_temp.join("base-sykli").display()
+        )),
+        "the dispatch build also runs inside the base worktree: {log}"
     );
 }
 
@@ -684,11 +729,15 @@ fn preflight_fails_closed_when_the_reviewer_is_missing_or_broken() {
 
 #[test]
 fn preflight_fails_closed_without_a_usable_login() {
-    require_jq();
     let script = run_script("Preflight");
+    // `jq` is linked into every world below on purpose: without it the
+    // unusable-login scenarios would pass vacuously (command not found
+    // reads the same as the filter rejecting the file), and only the real
+    // filter running against the real file proves the check.
     // No auth file at all: the runner user needs an existing `codex login`.
     let world = World::new("no-auth-file");
     world.with_codex();
+    world.with_jq();
     let out = world.run(&script, &[]);
     assert_eq!(code(&out), 2, "{}", text(&out.stderr));
     let expected_path = world.home.join(".codex/auth.json");
@@ -706,6 +755,7 @@ fn preflight_fails_closed_without_a_usable_login() {
     // An empty auth file is not a login.
     let world = World::new("empty-auth-file");
     world.with_codex();
+    world.with_jq();
     world.with_auth("");
     let out = world.run(&script, &[]);
     assert_eq!(code(&out), 2, "{}", text(&out.stderr));
@@ -729,6 +779,7 @@ fn preflight_fails_closed_without_a_usable_login() {
     ] {
         let world = World::new(name);
         world.with_codex();
+        world.with_jq();
         world.with_auth(content);
         let out = world.run(&script, &[]);
         assert_eq!(code(&out), 2, "{name}: {}", text(&out.stderr));
@@ -743,6 +794,7 @@ fn preflight_fails_closed_without_a_usable_login() {
     // there is named with that path.
     let world = World::new("codex-home-missing");
     world.with_codex();
+    world.with_jq();
     let codex_home = world.root.join("codex-home");
     let out = world.run(&script, &[("CODEX_HOME", codex_home.to_str().unwrap())]);
     assert_eq!(code(&out), 2, "{}", text(&out.stderr));
@@ -755,14 +807,16 @@ fn preflight_fails_closed_without_a_usable_login() {
 
 #[test]
 fn preflight_passes_with_a_usable_login_and_never_echoes_it() {
-    require_jq();
     let script = run_script("Preflight");
     // A usable access_token passes; the token value is a canary that must
     // never appear in any output — the check reads no credential into the
-    // log and calls no API.
+    // log and calls no API. This scenario is the one that truly requires
+    // the real `jq`: without it the check would fail closed on a usable
+    // login too.
     let canary = "CANARY-token-value-9f27b";
     let world = World::new("usable-login");
     world.with_codex();
+    world.with_jq();
     world.with_auth(&format!(r#"{{"tokens":{{"access_token":"{canary}"}}}}"#));
     let out = world.run(&script, &[]);
     assert_eq!(code(&out), 0, "{}", text(&out.stderr));
@@ -777,6 +831,7 @@ fn preflight_passes_with_a_usable_login_and_never_echoes_it() {
     // The same through a `CODEX_HOME` override.
     let world = World::new("usable-login-codex-home");
     world.with_codex();
+    world.with_jq();
     let codex_home = world.root.join("codex-home");
     fs::create_dir_all(&codex_home).unwrap();
     fs::write(
