@@ -2815,6 +2815,79 @@ fn cl02_s_proof_snapshot_sanitizes_task_names_and_names_all_evidence() {
     );
 }
 
+/// CL-02-S S-6: the cache key behind the shadow gate (`SYKLI_PROOF_ENVELOPES`).
+/// Gate off, the key is the legacy form; gate on, the v2 form — so a legacy
+/// entry MISSES under the gate (no dual-read, no migration), and the gated key
+/// is deterministic (a second gated run hits). The gate is set per command, so
+/// a suite run with the feature enabled in the environment still exercises the
+/// default-off case. Observed through how many times the task actually ran.
+#[test]
+fn cl02_s_cache_key_gate_legacy_entries_miss_and_the_gated_key_is_deterministic() {
+    let f = Fixture::new("cl02s6cache", "one\n", one_task);
+    f.unlatch();
+    let cache = f.repo.join(".sykli/cache");
+    // Cache entries are named by the bare 64-hex key; count only those, so
+    // temp files and any bookkeeping are not mistaken for entries.
+    let entries = |cache: &Path| {
+        fs::read_dir(cache)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    let run = |gate: Option<&str>| {
+        let mut command = f.sykli(&["run", "sykli.json", "--json"]);
+        command.env_remove("SYKLI_PROOF_ENVELOPES");
+        if let Some(value) = gate {
+            command.env("SYKLI_PROOF_ENVELOPES", value);
+        }
+        let out = command.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    };
+
+    // Gate off: the task runs and stores one entry under the legacy key.
+    run(None);
+    assert_eq!(f.count("t"), 1, "gate off: the task ran once");
+    assert_eq!(entries(&cache), 1, "gate off: one legacy cache entry");
+
+    // Gate on: the v2 key differs from the legacy key, so the legacy entry
+    // MISSES and the task runs again, storing a second entry under the v2 key.
+    run(Some("1"));
+    assert_eq!(
+        f.count("t"),
+        2,
+        "gate on: the legacy entry missed, so the task re-ran"
+    );
+    assert_eq!(entries(&cache), 2, "gate on: a second, v2 cache entry");
+
+    // Gate on again: the same v2 key, so the entry HITS and the task does not
+    // re-run — the gated key is deterministic.
+    run(Some("1"));
+    assert_eq!(
+        f.count("t"),
+        2,
+        "gate on again: the v2 entry hit, no re-run"
+    );
+    assert_eq!(entries(&cache), 2, "gate on again: still two entries");
+
+    // Gate off again: the legacy key, whose entry is still there — a hit, so
+    // the gate genuinely switches the key form rather than invalidating all.
+    run(None);
+    assert_eq!(
+        f.count("t"),
+        2,
+        "gate off again: the legacy entry hit, no re-run"
+    );
+    assert_eq!(entries(&cache), 2, "gate off again: still two entries");
+}
+
 /// WP-02 D characterization vector: with a current-affecting gap the
 /// shadow v2 projector EMITS the document — verdict `unknown` and the
 /// structured `evidence_gaps` — where the default v1 projector refuses
