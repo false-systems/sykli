@@ -621,15 +621,43 @@ fn proof_tombstones(common: &Path) -> PathBuf {
 /// Write the tombstone of the proof in `path`, about to be evicted (S-3),
 /// mirroring `note_pruned` for runs: what the proof said (its subject,
 /// verdict and recording time) is read from the file; an unreadable proof
-/// leaves an `unreadable` note saying so. The first note stands.
+/// leaves an `unreadable` note saying so. The first note stands — but only
+/// a real, readable tombstone of this proof counts (review fix): a
+/// directory, a symbolic link, or an unrelated file at the path means no
+/// valid eviction record exists, so the write fails and retention keeps
+/// the proof rather than destroying evidence silently.
 fn note_pruned_proof(common: &Path, path: &Path) -> Result<(), String> {
     let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
         return Ok(());
     };
     let directory = verified_directory(common, &["sykli", "proofs", "pruned"], true)?;
     let tombstone = directory.join(format!("{stem}.json"));
-    if tombstone.exists() {
-        return Ok(());
+    let id = format!("sha256:{stem}");
+    match fs::symlink_metadata(&tombstone) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+            return Err(format!(
+                "{} is not a regular file; not replacing it",
+                tombstone.display()
+            ));
+        }
+        Ok(_) => {
+            let valid = fs::read(&tombstone)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|note| {
+                    note["schema"].as_str() == Some(TOMBSTONE_SCHEMA)
+                        && note["id"].as_str() == Some(id.as_str())
+                });
+            if valid {
+                return Ok(());
+            }
+            return Err(format!(
+                "{} is not a tombstone of this proof; not replacing it",
+                tombstone.display()
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(err(error)),
     }
     let note = match fs::read(path)
         .ok()
@@ -637,7 +665,7 @@ fn note_pruned_proof(common: &Path, path: &Path) -> Result<(), String> {
     {
         Some(proof) => serde_json::json!({
             "schema": TOMBSTONE_SCHEMA,
-            "id": format!("sha256:{stem}"),
+            "id": id,
             "pruned_at_ms": crate::canonical::now(),
             "subject": proof["subject"],
             "verdict": proof["payload"]["verdict"],
@@ -645,7 +673,7 @@ fn note_pruned_proof(common: &Path, path: &Path) -> Result<(), String> {
         }),
         None => serde_json::json!({
             "schema": TOMBSTONE_SCHEMA,
-            "id": format!("sha256:{stem}"),
+            "id": id,
             "pruned_at_ms": crate::canonical::now(),
             "state": "unreadable",
             "subject": Value::Null,
@@ -1263,6 +1291,81 @@ mod tests {
             2,
             "the proof is kept when its tombstone cannot be written: {ids:?}"
         );
+    }
+
+    #[test]
+    fn an_unrelated_file_at_the_tombstone_path_keeps_the_proof() {
+        // Review fix: only a real, readable tombstone of this proof counts
+        // as the first note standing. An unrelated file — or a directory —
+        // at the tombstone path is not a valid eviction record, so the
+        // proof is kept.
+        let common = Common::new("tombstone-unrelated");
+        let ids = (1..=2u8)
+            .map(|marker| publish(&common, marker))
+            .collect::<Vec<_>>();
+        let pruned = proof_tombstones(&common.0);
+        fs::create_dir_all(&pruned).unwrap();
+        fs::write(pruned.join(proof_file_name(&ids[0])), b"{}").unwrap();
+        prune_proofs(&common.0, 1).unwrap();
+        assert_eq!(
+            kept_proofs(&common).len(),
+            2,
+            "an unrelated file is not a tombstone: {ids:?}"
+        );
+        // A directory at the path is not one either.
+        let common = Common::new("tombstone-directory");
+        let ids = (1..=2u8)
+            .map(|marker| publish(&common, marker))
+            .collect::<Vec<_>>();
+        let pruned = proof_tombstones(&common.0);
+        fs::create_dir_all(pruned.join(proof_file_name(&ids[0]))).unwrap();
+        prune_proofs(&common.0, 1).unwrap();
+        assert_eq!(
+            kept_proofs(&common).len(),
+            2,
+            "a directory is not a tombstone: {ids:?}"
+        );
+        // A valid tombstone of the same proof does stand: re-publishing the
+        // same proof (identical bytes, same id) and evicting it again keeps
+        // the first note, un rewritten.
+        let common = Common::new("tombstone-stands");
+        let first = publish(&common, 1);
+        publish(&common, 2);
+        prune_proofs(&common.0, 1).unwrap();
+        assert_eq!(kept_proofs(&common).len(), 1);
+        let note = proof_tombstones(&common.0).join(proof_file_name(&first));
+        let before = fs::read(&note).unwrap();
+        publish(&common, 1);
+        prune_proofs(&common.0, 1).unwrap();
+        assert_eq!(kept_proofs(&common).len(), 1);
+        let after = fs::read(&note).unwrap();
+        assert_eq!(before, after, "the first note stands, un rewritten");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_at_the_tombstone_path_keeps_the_proof() {
+        // Review fix: a link at the tombstone path is not a valid eviction
+        // record; the proof is kept and the link's target is never written
+        // through.
+        use std::os::unix::fs::symlink;
+        let common = Common::new("tombstone-link");
+        let victim = Common::new("tombstone-link-victim");
+        let ids = (1..=2u8)
+            .map(|marker| publish(&common, marker))
+            .collect::<Vec<_>>();
+        let pruned = proof_tombstones(&common.0);
+        fs::create_dir_all(&pruned).unwrap();
+        let target = victim.0.join("unrelated.json");
+        fs::write(&target, b"{}").unwrap();
+        symlink(&target, pruned.join(proof_file_name(&ids[0]))).unwrap();
+        prune_proofs(&common.0, 1).unwrap();
+        assert_eq!(
+            kept_proofs(&common).len(),
+            2,
+            "a link is not a tombstone: {ids:?}"
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"{}", "the target is untouched");
     }
 
     #[cfg(unix)]
