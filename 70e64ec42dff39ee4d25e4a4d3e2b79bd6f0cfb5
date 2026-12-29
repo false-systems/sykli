@@ -1,0 +1,33 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "70e64ec42dff39ee4d25e4a4d3e2b79bd6f0cfb5",
+  "head": "effd5a03768d832d88ada214f67f9d49a7245a62",
+  "base": "79398c4fe2e95280191c0951acc012fa510ad040",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/main.rs:5612 The gated key uses the semantic evaluator, but cache publication still records `VERSION` at line 6343 and inspection rejects any other build at line 6121, so every binary update still invalidates gated entries and defeats S-4."
+    },
+    {
+      "level": "look",
+      "text": "src/status.rs:490 The purportedly pure evaluator still reads live journals and receipts through lazy capture methods and publishes proofs through `emit_proof`, so the frozen tests do not establish that production evaluation depends solely on captured inputs."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798515919,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
