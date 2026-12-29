@@ -316,9 +316,44 @@ pub(crate) fn snapshot_value(snapshot: &InputSnapshot) -> Result<Value, String> 
 /// The snapshot's identity (S-1): the CL-01 domain-separated hash under
 /// `sykli-input-snapshot.v1` — the one identity the cache key (S-6) and the
 /// proof envelope (S-2) share.
-#[allow(dead_code)] // wired into the cache key by the S-6 commit of this slice
 pub(crate) fn snapshot_identity(snapshot: &InputSnapshot) -> Result<String, String> {
     envelope_identity(SNAPSHOT_SCHEMA, &snapshot_value(snapshot)?)
+}
+
+/// Whether the shadow gate (S-7) is on: `SYKLI_PROOF_ENVELOPES=1`, default
+/// off. Read fresh on every call — never cached — so the gate can be toggled
+/// between runs and a test controls it through the process environment.
+pub(crate) fn gate_on() -> bool {
+    std::env::var_os(PROOF_GATE).is_some_and(|value| value == "1")
+}
+
+/// The cache-key domain separator (S-6): the identity domain of the v2 cache
+/// key, distinct from the snapshot's and the proof envelope's domains.
+pub(crate) const CACHE_KEY_DOMAIN: &str = "sykli-cache-key.v1";
+
+/// The S-6 cache key: `sha256("sykli-cache-key.v1" ‖ 0x00 ‖ snapshot_identity
+/// ‖ 0x00 ‖ canonical(task) ‖ 0x00 ‖ canonical(after-keys))`, returned as BARE
+/// 64-hex — it names a cache directory, so it carries no `sha256:` prefix and
+/// no ':'. `snapshot` is the per-task input snapshot (S-1), `task` the FULL
+/// canonical task (a changed run command still changes the key, as the legacy
+/// key serialized the whole task) and `after` the after-keys map, both as
+/// values to canonicalize. Pure: no file system, no git, no clock, no
+/// environment — the gate state is the caller's, carried in the snapshot's
+/// construction, so this is unit-testable directly.
+pub(crate) fn cache_key(
+    snapshot: &InputSnapshot,
+    task: &Value,
+    after: &Value,
+) -> Result<String, String> {
+    let identity = snapshot_identity(snapshot)?;
+    let mut bytes = CACHE_KEY_DOMAIN.as_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend(identity.as_bytes());
+    bytes.push(0);
+    bytes.extend(canonical_value(task)?);
+    bytes.push(0);
+    bytes.extend(canonical_value(after)?);
+    Ok(crate::sha256(&bytes))
 }
 
 /// What the proof envelope records of one evaluation (S-2), bundled so the
@@ -1031,6 +1066,157 @@ mod tests {
                 .get("inputs")
                 .is_none()
         );
+    }
+
+    // ---- the S-6 cache key ------------------------------------------------
+
+    fn cache_task() -> Value {
+        json!({"name": "test", "run": "cargo test", "inputs": ["src/lib.rs"]})
+    }
+
+    fn cache_after() -> Value {
+        json!({"build": "k".repeat(64)})
+    }
+
+    #[test]
+    fn the_cache_key_is_deterministic_and_bare_hex() {
+        let one = cache_key(&snapshot(), &cache_task(), &cache_after()).unwrap();
+        assert_eq!(
+            cache_key(&snapshot(), &cache_task(), &cache_after()).unwrap(),
+            one,
+            "the same inputs always key the same"
+        );
+        // Bare 64-hex: the key names a cache directory, so it carries no
+        // `sha256:` prefix and no ':' (unlike the envelope id form).
+        assert_eq!(one.len(), 64);
+        assert!(
+            one.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "lowercase hex only: {one}"
+        );
+        assert!(!one.contains(':'));
+    }
+
+    #[test]
+    fn the_cache_key_bytes_are_the_ratified_form() {
+        // Pins the exact S-6 byte structure — domain ‖ 0x00 ‖ snapshot_identity
+        // ‖ 0x00 ‖ canonical(task) ‖ 0x00 ‖ canonical(after-keys) — by
+        // recomputing it independently. Dropping the domain separator, a 0x00,
+        // or reordering the components changes the key and fails here.
+        let snapshot = snapshot();
+        let task = cache_task();
+        let after = cache_after();
+        let identity = snapshot_identity(&snapshot).unwrap();
+        let mut bytes = CACHE_KEY_DOMAIN.as_bytes().to_vec();
+        bytes.push(0);
+        bytes.extend(identity.as_bytes());
+        bytes.push(0);
+        bytes.extend(canonical_value(&task).unwrap());
+        bytes.push(0);
+        bytes.extend(canonical_value(&after).unwrap());
+        assert_eq!(
+            cache_key(&snapshot, &task, &after).unwrap(),
+            crate::sha256(&bytes)
+        );
+        assert_eq!(CACHE_KEY_DOMAIN, "sykli-cache-key.v1");
+    }
+
+    #[test]
+    fn the_cache_key_is_domain_separated_from_the_snapshot_identity() {
+        // The key is not the snapshot identity it is built on: a different
+        // domain and a bare-hex form, so a snapshot id never names a cache
+        // directory and vice versa.
+        let key = cache_key(&snapshot(), &cache_task(), &cache_after()).unwrap();
+        let identity = snapshot_identity(&snapshot()).unwrap();
+        assert_ne!(key, identity);
+        assert_ne!(key, identity.trim_start_matches("sha256:"));
+    }
+
+    #[test]
+    fn every_cache_key_input_changes_the_key() {
+        let one = cache_key(&snapshot(), &cache_task(), &cache_after()).unwrap();
+
+        let mut changed = snapshot();
+        changed.contract.hash = "0".repeat(64);
+        assert_ne!(
+            cache_key(&changed, &cache_task(), &cache_after()).unwrap(),
+            one,
+            "the contract hash changes the key"
+        );
+
+        let mut changed = snapshot();
+        changed.contract.lock_digest = None;
+        assert_ne!(
+            cache_key(&changed, &cache_task(), &cache_after()).unwrap(),
+            one,
+            "the lock digest changes the key"
+        );
+
+        let mut changed = snapshot();
+        changed.runtime_fingerprint = Some("shell:sha256:0".to_owned());
+        assert_ne!(
+            cache_key(&changed, &cache_task(), &cache_after()).unwrap(),
+            one,
+            "the runtime fingerprint changes the key"
+        );
+
+        let mut changed = snapshot();
+        changed.tasks[0]
+            .inputs
+            .insert("Cargo.toml".to_owned(), "0".repeat(64));
+        assert_ne!(
+            cache_key(&changed, &cache_task(), &cache_after()).unwrap(),
+            one,
+            "a task input digest changes the key"
+        );
+
+        // The full task: a changed run command changes the key.
+        let mut task = cache_task();
+        task["run"] = Value::String("cargo build".to_owned());
+        assert_ne!(
+            cache_key(&snapshot(), &task, &cache_after()).unwrap(),
+            one,
+            "the task changes the key"
+        );
+
+        // The after-keys.
+        let mut after = cache_after();
+        after["build"] = Value::String("0".repeat(64));
+        assert_ne!(
+            cache_key(&snapshot(), &cache_task(), &after).unwrap(),
+            one,
+            "the after-keys change the key"
+        );
+    }
+
+    #[test]
+    fn the_cache_key_uses_the_full_task_not_just_its_name() {
+        // Mutation pin: keying on the task name alone would let a changed run
+        // command reuse a cached pass. Two tasks with the same name but
+        // different commands must key differently.
+        let a = json!({"name": "test", "run": "cargo test"});
+        let b = json!({"name": "test", "run": "cargo build"});
+        assert_ne!(
+            cache_key(&snapshot(), &a, &cache_after()).unwrap(),
+            cache_key(&snapshot(), &b, &cache_after()).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_cache_key_binds_the_semantic_evaluator_not_the_binary_version() {
+        // Mutation pin (S-4): swapping the evaluator back to the binary
+        // VERSION would invalidate every entry on each release, destroying the
+        // hit rate. The evaluator rides inside the snapshot identity, so the
+        // key changes with it.
+        let one = cache_key(&snapshot(), &cache_task(), &cache_after()).unwrap();
+        let mut changed = snapshot();
+        changed.evaluator = crate::VERSION.to_owned();
+        assert_ne!(
+            cache_key(&changed, &cache_task(), &cache_after()).unwrap(),
+            one,
+            "the evaluator changes the key"
+        );
+        assert_ne!(EVALUATOR, crate::VERSION);
     }
 
     // ---- the proof envelope (S-2, S-8) ------------------------------------

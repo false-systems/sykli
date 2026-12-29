@@ -1828,6 +1828,9 @@ fn view(directory: &Path, history: &History) -> Result<Value, String> {
 }
 
 /// What this clone knows of a run a receipt names.
+/// `Clone` so the status capture adapter (CL-02-S S-5) can memoize the
+/// read and hand the caller its own copy.
+#[derive(Clone)]
 pub(crate) enum Known {
     /// A run it keeps: its status, or why its journal does not load.
     Kept(Result<Value, String>),

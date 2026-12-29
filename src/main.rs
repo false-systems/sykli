@@ -2106,6 +2106,7 @@ fn explain_plan(
     changed: &[PathBuf],
     selected: &[String],
     accepted: bool,
+    ctx: &CacheKeyCtx,
 ) -> Result<Vec<TaskExplanation>, String> {
     let repository = git(&["rev-parse", "--show-toplevel"])
         .map_err(|_| "plan --explain requires a git repository".to_string())?;
@@ -2173,7 +2174,7 @@ fn explain_plan(
             };
             match unkeyed.and_then(|unkeyed| {
                 (!unkeyed)
-                    .then(|| cache_key(task, runtime, &after, contract_inputs))
+                    .then(|| cache_key(task, runtime, &after, contract_inputs, ctx))
                     .transpose()
             }) {
                 Ok(None) => CacheExplanation::Missing {
@@ -2709,8 +2710,27 @@ fn main() -> ExitCode {
                 let matches_lock = pinned_hash.as_ref() == Some(&hash);
                 let accepted = !preview || matches_lock;
                 let mut explanations = if explain {
+                    // CL-02-S S-6: the cache-key context, threaded identically
+                    // to the run path so `plan --explain` predicts the run's
+                    // keys. The contract hash is the same `ValidContract::parse`
+                    // hash the run records (never a serde round-trip of the
+                    // contract). The lock file's own digest is read only when
+                    // the gate is on — the v2 key is its only consumer — via the
+                    // same `read_lock_digest` the run path uses, so both agree
+                    // on the value; gate off, nothing extra is read.
+                    let proof_gate = crate::proof::gate_on();
+                    let lock_digest = if proof_gate {
+                        read_lock_digest(&contract)?.1
+                    } else {
+                        None
+                    };
+                    let ctx = CacheKeyCtx {
+                        contract_hash: hash.as_str(),
+                        lock_digest: lock_digest.as_deref(),
+                        proof_gate,
+                    };
                     Some(explain_plan(
-                        &loaded, &contract, &levels, &changed, &tasks, accepted,
+                        &loaded, &contract, &levels, &changed, &tasks, accepted, &ctx,
                     )?)
                 } else {
                     None
@@ -3904,6 +3924,13 @@ struct LocalCache {
     /// it without touching the environment: `set_var` is process-global and
     /// unsound beside the rest of a threaded test binary.
     receipt_budget: usize,
+    /// The evaluator identity a cache entry is bound to (D-06): the binary
+    /// `VERSION` normally, but the semantic `EVALUATOR` (S-4) when the
+    /// SYKLI_PROOF_ENVELOPES gate is on — the same identity the S-6 gated key
+    /// carries, so the key and the entry provenance agree and a release that
+    /// leaves the evaluation's semantics unchanged does not invalidate entries.
+    /// Read once here so a test can set it directly.
+    evaluator: &'static str,
 }
 
 /// Default cache budget: 1 GiB.
@@ -3934,6 +3961,20 @@ fn receipt_budget() -> usize {
         .ok()
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(DEFAULT_RECEIPT_BUDGET)
+}
+
+/// The evaluator identity a cache entry is bound to (D-06): the binary
+/// `VERSION` normally, but the semantic `EVALUATOR` (S-4) when the
+/// SYKLI_PROOF_ENVELOPES gate is on. This must agree with the identity the
+/// cache key carries — the legacy key binds `VERSION`, the S-6 gated key binds
+/// `EVALUATOR` — so the entry provenance and the key never disagree about
+/// which evaluator wrote an entry.
+fn cache_evaluator() -> &'static str {
+    if crate::proof::gate_on() {
+        crate::proof::EVALUATOR
+    } else {
+        VERSION
+    }
 }
 
 /// Receipt filenames any surviving cache entry still cites.
@@ -4191,8 +4232,13 @@ fn run(
         let undecided = std::iter::repeat_with(|| None)
             .take(contract.tasks.len())
             .collect();
+        let ctx = CacheKeyCtx {
+            contract_hash: contract_hash.as_str(),
+            lock_digest: lock_digest.as_deref(),
+            proof_gate: crate::proof::gate_on(),
+        };
         let tasks = execute(
-            contract, levels, &runtime, &cache, progress, None, &subject, undecided,
+            contract, levels, &runtime, &cache, progress, None, &subject, &ctx, undecided,
         )?
         .into_iter()
         .map(|record| record.ok_or("a task was left undecided"))
@@ -4237,6 +4283,13 @@ fn coordinate(
     runs::handle_signals();
     let request = coordinator.request();
     let subject = request.subject();
+    // CL-02-S S-6: the cache-key context, read once here and threaded to
+    // every task's key so the run and `plan --explain` agree on them.
+    let ctx = CacheKeyCtx {
+        contract_hash: request.contract_hash.as_str(),
+        lock_digest: request.lock_digest.as_deref(),
+        proof_gate: crate::proof::gate_on(),
+    };
     let decided = execute(
         contract,
         levels,
@@ -4245,6 +4298,7 @@ fn coordinate(
         progress,
         Some(coordinator),
         &subject,
+        &ctx,
         coordinator.decided()?,
     )?;
     // A run that was signalled stops, even when every task got decided:
@@ -4408,6 +4462,7 @@ fn execute(
     progress: Progress,
     coordinator: Option<&runs::Coordinator>,
     subject: &Subject,
+    ctx: &CacheKeyCtx,
     mut decided: Vec<Option<TaskReceipt>>,
 ) -> Result<Vec<Option<TaskReceipt>>, String> {
     let names: HashMap<_, _> = contract
@@ -4475,7 +4530,7 @@ fn execute(
                 decided[index] = Some(settle(errored(&changed, "input_changed"), None)?);
                 continue;
             }
-            match cache_key(task, runtime, &after, &subject.contract_inputs) {
+            match cache_key(task, runtime, &after, &subject.contract_inputs, ctx) {
                 Ok(key) => {
                     // A task that forbids reuse runs whatever the cache holds.
                     let restored = task
@@ -5454,6 +5509,19 @@ fn unix_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The S-6 cache-key context (CL-02-S, sykli#168): the contract identity and
+/// the shadow-gate state, threaded identically to both `cache_key` call sites
+/// so `plan --explain` predicts the run's keys. `proof_gate` is read once at
+/// the surface (via `proof::gate_on()`) and carried here so a test sets it
+/// directly instead of touching the process environment (`set_var` is
+/// process-global and unsound beside a threaded test binary).
+#[derive(Clone, Copy)]
+struct CacheKeyCtx<'a> {
+    contract_hash: &'a str,
+    lock_digest: Option<&'a str>,
+    proof_gate: bool,
+}
+
 /// The cache key of a task: a digest of the pure-evaluation input snapshot —
 /// the task's declaration, its declared and contract inputs, the runtime
 /// identity (which for a Cargo graph includes what the tools report under
@@ -5463,6 +5531,15 @@ fn unix_time_ms() -> u64 {
 /// for the evaluator that wrote it, so a cache directory copied from another
 /// input's key, or one written by another sykli, misses and recomputes rather
 /// than restoring.
+///
+/// CL-02-S S-6: behind the same shadow gate as the proof envelope (S-7,
+/// `SYKLI_PROOF_ENVELOPES=1`, default off), the key is instead the S-6 form —
+/// `sha256("sykli-cache-key.v1" ‖ 0x00 ‖ snapshot_identity ‖ 0x00 ‖
+/// canonical(task) ‖ 0x00 ‖ canonical(after-keys))` over a per-task input
+/// snapshot (S-1) bound to the semantic evaluator identity (S-4), still BARE
+/// 64-hex because it names a cache directory. Gate off, the legacy key above
+/// is byte-identical (X-1/X-2); gate on, only the new key is written and
+/// legacy entries simply miss (no dual-read, no migration).
 ///
 /// Scope of "snapshot" (known limitation, owner review pending): tool
 /// identity is bound by what the tools *report* (`-vV`/`-V` output, status),
@@ -5474,6 +5551,7 @@ fn cache_key(
     runtime: &ShellRuntime,
     after: &BTreeMap<&str, &str>,
     contract_inputs: &InputRecords,
+    ctx: &CacheKeyCtx,
 ) -> Result<String, String> {
     #[derive(Serialize)]
     struct Key<'a> {
@@ -5518,13 +5596,50 @@ fn cache_key(
             })?;
         declared.insert(input.as_str(), record.digest()?);
     }
+    let inherited = inherited_keyed_digests(task)?;
+
+    // CL-02-S S-6: the v2 key, behind the same shadow gate as the proof
+    // envelope. Gate off -> the legacy key below, byte-identical; gate on ->
+    // the new key only, and legacy entries simply miss.
+    if ctx.proof_gate {
+        let snapshot = crate::proof::InputSnapshot::new(
+            crate::proof::SnapshotContract {
+                path: None,
+                hash: ctx.contract_hash.to_owned(),
+                lock_digest: ctx.lock_digest.map(str::to_owned),
+            },
+            // tree_oid is None (flagged interpretation, owner review): a tree
+            // oid here would invalidate every entry on ANY tree change,
+            // destroying the hit rate S-4 intends, and plan --explain reads no
+            // tree without new git calls.
+            None,
+            vec![crate::proof::SnapshotTask {
+                name: task.name.clone(),
+                inputs: inputs
+                    .iter()
+                    .map(|(key, digest)| (key.to_string(), digest.clone()))
+                    .collect(),
+                inherited: inherited.clone(),
+                contract_inputs: declared
+                    .iter()
+                    .map(|(key, digest)| (key.to_string(), digest.clone()))
+                    .collect(),
+            }],
+            Some(runtime.fingerprint.clone()),
+            Vec::new(),
+        );
+        let task_value = serde_json::to_value(task).map_err(|error| error.to_string())?;
+        let after_value = serde_json::to_value(after).map_err(|error| error.to_string())?;
+        return crate::proof::cache_key(&snapshot, &task_value, &after_value);
+    }
+
     let bytes = serde_json::to_vec(&Key {
         task,
         inputs,
         runtime: &runtime.fingerprint,
         evaluator: VERSION,
         after,
-        inherited: inherited_keyed_digests(task)?
+        inherited: inherited
             .iter()
             .map(|(name, digest)| (name.as_str(), digest.clone()))
             .collect(),
@@ -5852,6 +5967,7 @@ impl LocalCache {
             receipts: repository.join(".sykli/receipts"),
             budget: cache_budget(),
             receipt_budget: receipt_budget(),
+            evaluator: cache_evaluator(),
         }
     }
 
@@ -6023,8 +6139,10 @@ impl LocalCache {
         // D-06: the entry must be bound to the key it is read under and to
         // the evaluator that wrote it. An entry without complete provenance
         // (a legacy one, which does not decode above) or one copied from
-        // another key misses and the task recomputes; nothing is deleted.
-        if entry.key != key || entry.evaluator != VERSION {
+        // another key misses and the task recomputes; nothing is deleted. The
+        // evaluator identity is the one the key carries (CL-02-S S-4/S-6):
+        // `VERSION` normally, the semantic `EVALUATOR` under the gate.
+        if entry.key != key || entry.evaluator != self.evaluator {
             return Err(CacheMiss::ProvenanceInvalid);
         }
         if entry.outputs.len() != task.outputs.len()
@@ -6246,7 +6364,7 @@ impl Cache for LocalCache {
                 receipt: receipt.into(),
                 outputs,
                 key: key.clone(),
-                evaluator: VERSION.into(),
+                evaluator: self.evaluator.into(),
                 witnessed_at_ms: record.started_at_ms,
             })
             .map_err(|error| error.to_string())?;
@@ -6958,6 +7076,9 @@ fn record_contradiction(record: &TaskSummary, task: &Task) -> Option<String> {
     }
 }
 
+/// `Clone` so the status capture adapter (CL-02-S S-5) can memoize a
+/// receipt's judgement and hand the caller its own copy.
+#[derive(Clone)]
 struct Check {
     name: &'static str,
     expected: String,
@@ -8954,6 +9075,13 @@ mod tests {
         let undecided = std::iter::repeat_with(|| None)
             .take(contract.tasks.len())
             .collect();
+        // CL-02-S S-6: a test sets the gate directly (proof_gate: false)
+        // rather than touching the process environment.
+        let ctx = CacheKeyCtx {
+            contract_hash: "",
+            lock_digest: None,
+            proof_gate: false,
+        };
         execute(
             contract,
             levels,
@@ -8962,6 +9090,7 @@ mod tests {
             Progress::Json,
             None,
             &subject,
+            &ctx,
             undecided,
         )
         .unwrap()
@@ -9271,9 +9400,111 @@ mod tests {
             after: &after,
             inherited: BTreeMap::new(),
         };
+        // CL-02-S S-6: the gate is set directly (proof_gate: false), so this
+        // pins the legacy key shape whatever the process environment holds.
+        let ctx = CacheKeyCtx {
+            contract_hash: "",
+            lock_digest: None,
+            proof_gate: false,
+        };
         assert_eq!(
-            cache_key(&task, &runtime, &after, &InputRecords::new()).unwrap(),
+            cache_key(&task, &runtime, &after, &InputRecords::new(), &ctx).unwrap(),
             sha256(&serde_json::to_vec(&shape).unwrap())
+        );
+    }
+
+    /// CL-02-S S-6: the gate switches the key between the legacy form and the
+    /// v2 form. The gate is set directly on the context (never via the process
+    /// environment), so this is deterministic; the legacy form is pinned
+    /// byte-identical by the shape test above.
+    #[test]
+    fn the_cache_key_gate_switches_between_the_legacy_and_v2_forms() {
+        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let task: Task = serde_json::from_value(serde_json::json!({
+            "name": "t", "run": "true", "inputs": [manifest],
+        }))
+        .unwrap();
+        let runtime = ShellRuntime {
+            path: PathBuf::from("sh"),
+            fingerprint: "shell".into(),
+            environment: Vec::new(),
+        };
+        let after = BTreeMap::from([("u", "k")]);
+        let hash = "a".repeat(64);
+        let lock = "b".repeat(64);
+        let records = InputRecords::new();
+
+        let off = CacheKeyCtx {
+            contract_hash: &hash,
+            lock_digest: None,
+            proof_gate: false,
+        };
+        let on = CacheKeyCtx {
+            contract_hash: &hash,
+            lock_digest: Some(&lock),
+            proof_gate: true,
+        };
+        let legacy = cache_key(&task, &runtime, &after, &records, &off).unwrap();
+        let v2 = cache_key(&task, &runtime, &after, &records, &on).unwrap();
+
+        // The gate switches the form.
+        assert_ne!(v2, legacy, "the gate switches the key form");
+        // The v2 key is deterministic and bare 64-hex (it names a cache dir).
+        assert_eq!(
+            cache_key(&task, &runtime, &after, &records, &on).unwrap(),
+            v2,
+            "the v2 key is deterministic"
+        );
+        assert_eq!(v2.len(), 64);
+        assert!(!v2.contains(':'));
+        // The v2 key tracks the contract identity threaded to both call sites,
+        // so `plan --explain` and the run agree when they agree on the context.
+        let hash2 = "c".repeat(64);
+        let on2 = CacheKeyCtx {
+            contract_hash: &hash2,
+            lock_digest: Some(&lock),
+            proof_gate: true,
+        };
+        assert_ne!(
+            cache_key(&task, &runtime, &after, &records, &on2).unwrap(),
+            v2,
+            "the contract hash changes the v2 key"
+        );
+        let on3 = CacheKeyCtx {
+            contract_hash: &hash,
+            lock_digest: None,
+            proof_gate: true,
+        };
+        assert_ne!(
+            cache_key(&task, &runtime, &after, &records, &on3).unwrap(),
+            v2,
+            "the lock digest changes the v2 key"
+        );
+        // Gate off ignores the contract identity entirely: the legacy key is
+        // byte-identical whatever the context carries (X-1).
+        let off2 = CacheKeyCtx {
+            contract_hash: &hash2,
+            lock_digest: Some(&lock),
+            proof_gate: false,
+        };
+        assert_eq!(
+            cache_key(&task, &runtime, &after, &records, &off2).unwrap(),
+            legacy,
+            "gate off ignores the contract identity"
+        );
+
+        // Mutation pin: the v2 key uses the FULL task, not just its name — two
+        // tasks with the same name but different commands key differently
+        // through this call site, so a changed run command never reuses a pass.
+        let other: Task = serde_json::from_value(serde_json::json!({
+            "name": "t", "run": "false", "inputs": [manifest],
+        }))
+        .unwrap();
+        assert_eq!(other.name, task.name, "same name");
+        assert_ne!(
+            cache_key(&other, &runtime, &after, &records, &on).unwrap(),
+            v2,
+            "a changed run command changes the v2 key through this call site"
         );
     }
 
