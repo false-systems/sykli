@@ -116,16 +116,18 @@ jobs:
   # subscription-login codex in CI automation may sit outside OpenAI's
   # intended use for ChatGPT-login credentials.
   #
-  # Fork pull requests (W-4, pivot 2026-12-29): GitHub gates fork pull request
-  # runs on self-hosted runners behind owner approval in the Actions UI —
-  # nothing from a fork executes on this Mac until a person approves the run.
+  # Fork pull requests (W-4, pivot 2026-12-29): every run of this job waits
+  # for owner approval in the Actions UI before any step executes on this
+  # Mac — the sykli-review Environment's required reviewers (see the
+  # environment line below). Fork pull request runs are additionally gated
+  # by GitHub itself on self-hosted runners, so a fork needs both approvals.
   # An approved fork run receives a read-only token, so
   # the command itself keeps the review advisory-only: no verdict comment,
   # no note publication, the note kept under
   # refs/notes/sykli/review-advisory, and a blocking verdict still exits
   # non-zero (a visible failed check). The review itself runs with the
   # runner user's login. Same-repository pull requests get the comment and
-  # the published note.
+  # the published note once approved.
   #
   # Runs on this Mac's self-hosted runner (label sykli-review, agent
   # False-Systems-sykli-review-1) — the gate and windows jobs stay on
@@ -134,7 +136,9 @@ jobs:
   # provisioned here: the Mac already has codex, node, gh, git and rustup
   # with the repository's pinned toolchain, and on a shared development
   # Mac no install or toolchain action may run — it must not mutate the
-  # user's rustup default or install anything.
+  # user's rustup default or install anything. Recorded cost of the
+  # approval gate (owner decision 2026-12-29, option A): one owner approval
+  # click per run in the Actions UI — the first real run included.
   review-pr:
     name: Review (pull request)
     # pull_request events (opened, synchronize, reopened) carry the pull
@@ -143,6 +147,19 @@ jobs:
     # main carry no pull request and skip this job.
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, macOS, ARM64, sykli-review]
+    # Approval gate (owner decision 2026-12-29, option A, answering the
+    # pivot review's blocking runner-security finding): a pull_request runs
+    # the workflow from the PR's merge ref, so without a gate a PR-modified
+    # workflow would execute on this Mac unattended. This Environment
+    # requires reviewers: every run of this job (same-repo PR, fork PR,
+    # manual dispatch) waits for the owner's approval in the Actions UI
+    # before any step executes on the Mac. GitHub's recommended hardening
+    # for self-hosted runners; fork runs are additionally gated by GitHub
+    # itself. Verified 2026-12-29 via read-only gh api: the sykli-review
+    # Environment exists on false-systems/sykli with a required_reviewers
+    # rule (reviewer yairfalse, prevent_self_review false, admins cannot
+    # bypass).
+    environment: sykli-review
     # The runner is a LaunchAgent on this Mac: its environment is sparse,
     # so name every tool the job needs — the existing installations.
     # codex is a node script, so node must be on PATH too; both live in

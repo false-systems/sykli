@@ -972,6 +972,35 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
 }
 
 #[test]
+fn ci_review_job_waits_for_owner_approval_before_executing_on_the_mac() {
+    // Owner decision 2026-12-29 (option A, answering the pivot review's
+    // blocking runner-security finding): a pull_request runs the workflow
+    // from the PR's merge ref, so without a gate a PR-modified workflow
+    // would execute on the self-hosted Mac unattended. The job names the
+    // sykli-review Environment, whose required reviewers hold every run —
+    // same-repo PR, fork PR, manual dispatch — until the owner approves it
+    // in the Actions UI before any step executes on the Mac (GitHub's
+    // recommended self-hosted hardening). Fork runs are additionally gated
+    // by GitHub itself. Verified 2026-12-29 via read-only gh api: the
+    // Environment exists with a required_reviewers rule (reviewer
+    // yairfalse, prevent_self_review false).
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let job = &document["jobs"]["review-pr"];
+    assert_eq!(
+        job["environment"].as_str(),
+        Some("sykli-review"),
+        "the review-pr job names the sykli-review Environment (required reviewers = owner)"
+    );
+    assert!(
+        ci.contains("waits for the owner's approval in the Actions UI"),
+        "the job comments state that every run waits for owner approval before executing on the Mac"
+    );
+}
+
+#[test]
 fn ci_review_job_runs_on_a_manual_dispatch_with_a_pr_number() {
     // WP-13 slice 1 acceptance (sykli#172): a workflow_dispatch re-run
     // produces a fresh note. A dispatch carries no pull request number, so
