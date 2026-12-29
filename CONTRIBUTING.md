@@ -21,6 +21,14 @@ after: an integration test in `tests/` or a unit test beside the code. A new
 test file goes into the `inputs` of the `fmt`, `clippy` and `test` tasks in
 `sykli.json`, followed by `cargo run --quiet -- lock sykli.json`.
 
+The Unix test suite needs one host tool beyond cargo and the standard
+utilities: `jq`. `tests/ci_review_pr.rs` executes the CI workflow's run
+scripts hermetically and symlinks the real `jq` into its stubbed `PATH` for
+the review job's auth check, so `jq` must be installed on the host running
+the tests (Apple-bundled `/usr/bin/jq` on macOS, preinstalled on the GitHub
+hosted runner images); the test fails loudly, naming the missing tool, when
+it is absent.
+
 ## Pull requests
 
 - Branch from `main`, one concern per pull request, targeting `main`.

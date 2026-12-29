@@ -299,7 +299,9 @@ impl World {
     /// check. The check runs the same filter the runner runs, against
     /// test-written auth files; linking it into the restricted `PATH` (as
     /// opposed to merely finding it on the developer's own `PATH`) is what
-    /// keeps the scenario honest on any provisioned host.
+    /// keeps the scenario honest on any provisioned host. `jq` is a host
+    /// prerequisite of the Unix test suite, documented in CONTRIBUTING.md;
+    /// `link_tool` fails loudly, naming the tool, when it is absent.
     fn with_jq(&self) {
         self.link_tool("jq");
     }
@@ -425,6 +427,21 @@ fn code(output: &Output) -> i32 {
 fn position(log: &str, needle: &str) -> usize {
     log.find(needle)
         .unwrap_or_else(|| panic!("{needle:?} not in log:\n{log}"))
+}
+
+/// The worktree paths from every `git worktree add --detach` line in the
+/// stub log. The base sha is the last whitespace-separated token; the path
+/// before it may itself contain spaces (a TMPDIR with spaces), so the split
+/// is at the LAST space — never a whitespace split of the whole line, which
+/// would break on such hosts even though the workflow quotes the path.
+fn add_paths(log: &str) -> Vec<String> {
+    log.lines()
+        .filter_map(|line| line.strip_prefix("git worktree add --detach "))
+        .map(|rest| match rest.rsplit_once(' ') {
+            Some((path, _base)) => path.to_string(),
+            None => rest.to_string(),
+        })
+        .collect()
 }
 
 /// The per-run worktree directory the build step names for the given run
@@ -729,29 +746,38 @@ fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
     assert!(!base_dir.exists(), "the trap removed the per-run worktree");
 
     // With no run id or attempt in the environment, the directory defaults
-    // to the shell's PID (twice) — still unique per run.
+    // to the shell's PID — unique per run. Two runs in one world must name
+    // different directories: a fixed-number default would collide on the
+    // reused runner, the exact failure PR #178 fixed. (Asserting the two
+    // PID parts are merely equal numerics would not catch that.)
     let world = World::new("run-id-default");
-    let out = world.run(&script, &[("PR_NUMBER", "332"), ("PR_BASE_SHA", "bbbb")]);
-    assert_eq!(code(&out), 0, "{}", text(&out.stderr));
+    for _ in 0..2 {
+        let out = world.run(&script, &[("PR_NUMBER", "332"), ("PR_BASE_SHA", "bbbb")]);
+        assert_eq!(code(&out), 0, "{}", text(&out.stderr));
+    }
     let log = world.log();
-    let add = position(&log, "git worktree add --detach ");
-    let path = log[add + "git worktree add --detach ".len()..]
-        .split_whitespace()
-        .next()
-        .unwrap_or_else(|| panic!("no path after the add in:\n{log}"));
+    let paths = add_paths(&log);
+    assert_eq!(paths.len(), 2, "two adds logged:\n{log}");
     let prefix = format!("{}/base-sykli-", world.runner_temp.display());
-    let suffix = path
-        .strip_prefix(&prefix)
-        .unwrap_or_else(|| panic!("unexpected worktree path {path:?} in:\n{log}"));
-    let mut parts = suffix.split('-');
-    let first = parts.next().unwrap_or("");
-    let second = parts.next().unwrap_or("");
-    assert!(
-        !first.is_empty()
-            && first.chars().all(|c| c.is_ascii_digit())
-            && first == second
-            && parts.next().is_none(),
-        "the default dir is base-sykli-<pid>-<pid>, got {path:?} in:\n{log}"
+    for path in &paths {
+        let suffix = path
+            .strip_prefix(&prefix)
+            .unwrap_or_else(|| panic!("unexpected worktree path {path:?} in:\n{log}"));
+        let mut parts = suffix.split('-');
+        let first = parts.next().unwrap_or("");
+        let second = parts.next().unwrap_or("");
+        assert!(
+            !first.is_empty()
+                && first.chars().all(|c| c.is_ascii_digit())
+                && !second.is_empty()
+                && second.chars().all(|c| c.is_ascii_digit())
+                && parts.next().is_none(),
+            "the default dir is base-sykli-<pid>-<pid>, got {path:?} in:\n{log}"
+        );
+    }
+    assert_ne!(
+        paths[0], paths[1],
+        "two runs must name different worktree dirs — a fixed default would collide on the reused runner:\n{log}"
     );
 
     // The build itself fails: the EXIT trap still removes the per-run
