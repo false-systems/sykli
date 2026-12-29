@@ -94,8 +94,10 @@ jobs:
   # slice's review round 1): the reviewing binary is built from the BASE
   # commit in a base worktree and from nothing else, so the pull request's
   # own code never runs with the write token this job holds. PR-authored
-  # code is read, never executed — this is the property that makes an
-  # owner-approved fork run safe on this Mac. When the base cannot provide
+  # code is read, never executed by this job as defined on main — the
+  # property that makes an approved run safe on this Mac; the
+  # workflow-definition residual is stated at the environment line below.
+  # When the base cannot provide
   # the command the job fails closed rather than building the head. A
   # same-repository PR author already holds write access to this repository,
   # so the token grants no new privilege. The review note carries the
@@ -116,13 +118,14 @@ jobs:
   # subscription-login codex in CI automation may sit outside OpenAI's
   # intended use for ChatGPT-login credentials.
   #
-  # Fork pull requests (W-4, pivot 2026-12-29): every run of this job waits
-  # for owner approval in the Actions UI before any step executes on this
-  # Mac — the sykli-review Environment's required reviewers (see the
-  # environment line below). Fork pull request runs are additionally gated
-  # by GitHub itself on self-hosted runners, so a fork needs both approvals.
-  # An approved fork run receives a read-only token, so
-  # the command itself keeps the review advisory-only: no verdict comment,
+  # Fork pull requests (W-4, pivot 2026-12-29): a fork run of this job as
+  # defined on main waits for the owner's approval in the Actions UI (the
+  # sykli-review Environment — its scope and its limit are stated at the
+  # environment line below), and on this public repository GitHub
+  # additionally gates fork pull request runs behind owner approval in
+  # the Actions UI per the repository's Actions approval settings. An
+  # approved fork run receives a read-only token, so the command itself
+  # keeps the review advisory-only: no verdict comment,
   # no note publication, the note kept under
   # refs/notes/sykli/review-advisory, and a blocking verdict still exits
   # non-zero (a visible failed check). The review itself runs with the
@@ -137,8 +140,9 @@ jobs:
   # with the repository's pinned toolchain, and on a shared development
   # Mac no install or toolchain action may run — it must not mutate the
   # user's rustup default or install anything. Recorded cost of the
-  # approval gate (owner decision 2026-12-29, option A): one owner approval
-  # click per run in the Actions UI — the first real run included.
+  # approval gate (owner decision 2026-12-29, option A): one owner
+  # approval click per run of the job as defined on main, in the Actions
+  # UI — the first real run included.
   review-pr:
     name: Review (pull request)
     # pull_request events (opened, synchronize, reopened) carry the pull
@@ -148,17 +152,24 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, macOS, ARM64, sykli-review]
     # Approval gate (owner decision 2026-12-29, option A, answering the
-    # pivot review's blocking runner-security finding): a pull_request runs
-    # the workflow from the PR's merge ref, so without a gate a PR-modified
-    # workflow would execute on this Mac unattended. This Environment
-    # requires reviewers: every run of this job (same-repo PR, fork PR,
-    # manual dispatch) waits for the owner's approval in the Actions UI
-    # before any step executes on the Mac. GitHub's recommended hardening
-    # for self-hosted runners; fork runs are additionally gated by GitHub
-    # itself. Verified 2026-12-29 via read-only gh api: the sykli-review
-    # Environment exists on false-systems/sykli with a required_reviewers
-    # rule (reviewer yairfalse, prevent_self_review false, admins cannot
-    # bypass).
+    # pivot review's blocking runner-security finding): this Environment
+    # requires reviewers, so every run of this job as defined on main
+    # waits for the owner's approval in the Actions UI before any step
+    # executes on the Mac — same-repo PR, fork PR, manual dispatch.
+    # Scope of that guarantee, stated precisely after the option-A review
+    # round (blocking finding, 2026-12-29): a pull_request event runs the
+    # workflow from the PR's merge ref, so a pull request that modifies
+    # this file runs its own definition — it can drop this environment
+    # line or add another job targeting the Mac, and GitHub has no
+    # repo-wide rule forcing self-hosted jobs through an Environment.
+    # The gate binds the job as main defines it; it cannot stop
+    # PR-modified workflow definitions from executing on this Mac as the
+    # runner user. That residual is the recorded risk of the ratified
+    # W-2 + W-4 design on a public repository; the owner's decision on
+    # it is recorded on sykli#172. Verified 2026-12-29 via read-only
+    # gh api: the sykli-review Environment exists on false-systems/sykli
+    # with a required_reviewers rule (reviewer yairfalse,
+    # prevent_self_review false, admins cannot bypass).
     environment: sykli-review
     # The runner is a LaunchAgent on this Mac: its environment is sparse,
     # so name every tool the job needs — the existing installations.
@@ -215,8 +226,9 @@ jobs:
       # first slice's review round 1): the reviewing binary is built from
       # the BASE commit, in a base worktree, and from nothing else — so the
       # pull request's own code never runs with the write token this job
-      # holds; it is read, never executed. The build runs with the base
-      # worktree as the working directory, never the pull request checkout:
+      # holds; it is read, never executed by this job as defined. The
+      # build runs with the base worktree as the working directory, never
+      # the pull request checkout:
       # Cargo reads its hierarchical configuration from the current
       # directory upward, so building from the pull request checkout would
       # let the head's own .cargo/config.toml steer the "trusted" build.

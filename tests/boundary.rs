@@ -958,12 +958,19 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         !run.contains("printenv") && !run.contains("cat \"$auth\""),
         "the preflight never reads a credential value into the log"
     );
-    // Fork semantics, stated precisely (owner word 2026-12-29): GitHub
-    // gates fork runs on self-hosted runners behind owner approval in the
-    // Actions UI; the retired secret-withheld path is gone.
+    // Fork semantics, stated precisely (owner word 2026-12-29): a fork
+    // run of the job as defined on main waits for the owner's approval in
+    // the Actions UI (the sykli-review Environment), and GitHub
+    // additionally gates fork pull request runs on this public repository
+    // per its Actions approval settings; the retired secret-withheld path
+    // is gone.
     assert!(
-        ci.contains("owner approval in the Actions UI"),
-        "the job states the fork-PR approval gate for self-hosted runners"
+        ci.contains("waits for the owner's approval in the Actions UI"),
+        "the job states the fork-PR approval gate in the Actions UI"
+    );
+    assert!(
+        ci.contains("additionally gates fork pull request runs behind owner approval"),
+        "the job states GitHub's own fork-run gate on this public repository"
     );
     assert!(
         !ci.contains("withholds repository secrets"),
@@ -972,18 +979,22 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
 }
 
 #[test]
-fn ci_review_job_waits_for_owner_approval_before_executing_on_the_mac() {
+fn ci_review_job_carries_the_owner_approval_gate_with_its_scope_stated() {
     // Owner decision 2026-12-29 (option A, answering the pivot review's
-    // blocking runner-security finding): a pull_request runs the workflow
-    // from the PR's merge ref, so without a gate a PR-modified workflow
-    // would execute on the self-hosted Mac unattended. The job names the
-    // sykli-review Environment, whose required reviewers hold every run —
-    // same-repo PR, fork PR, manual dispatch — until the owner approves it
-    // in the Actions UI before any step executes on the Mac (GitHub's
-    // recommended self-hosted hardening). Fork runs are additionally gated
-    // by GitHub itself. Verified 2026-12-29 via read-only gh api: the
-    // Environment exists with a required_reviewers rule (reviewer
-    // yairfalse, prevent_self_review false).
+    // blocking runner-security finding): the job names the sykli-review
+    // Environment, whose required reviewers hold every run of the job as
+    // defined on main until the owner approves it in the Actions UI
+    // before any step executes on the Mac. The option-A review round
+    // (blocking finding, 2026-12-29) established the gate's limit: a
+    // pull_request event runs the workflow from the PR's merge ref, so a
+    // pull request that modifies ci.yml runs its own definition and can
+    // drop the environment line or add another self-hosted job — GitHub
+    // has no repo-wide rule forcing self-hosted jobs through an
+    // Environment. The comments must state both the gate and its limit
+    // (W-7: no text may overclaim what the mechanism guarantees).
+    // Verified 2026-12-29 via read-only gh api: the Environment exists
+    // with a required_reviewers rule (reviewer yairfalse,
+    // prevent_self_review false).
     let ci =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
             .unwrap();
@@ -995,8 +1006,20 @@ fn ci_review_job_waits_for_owner_approval_before_executing_on_the_mac() {
         "the review-pr job names the sykli-review Environment (required reviewers = owner)"
     );
     assert!(
+        ci.contains("every run of this job as defined on main"),
+        "the comments scope the approval gate to the job as defined on main"
+    );
+    assert!(
         ci.contains("waits for the owner's approval in the Actions UI"),
-        "the job comments state that every run waits for owner approval before executing on the Mac"
+        "the comments state the owner approval wait in the Actions UI"
+    );
+    assert!(
+        ci.contains("The gate binds the job as main defines it"),
+        "the comments state what the gate binds"
+    );
+    assert!(
+        ci.contains("repo-wide rule forcing self-hosted jobs"),
+        "the comments state that GitHub cannot enforce the gate repo-wide"
     );
 }
 
