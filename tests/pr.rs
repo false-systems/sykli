@@ -579,6 +579,205 @@ fn a_rename_shaped_clobber_is_refused() {
 }
 
 #[test]
+fn a_divergent_pushurl_is_refused_before_any_publication() {
+    let world = World::new("pushurl");
+    // Publication pushes to the remote NAME, which git resolves through
+    // pushurl: without the check the notes would go to another repository
+    // while the command reported delivery on this PR (review finding
+    // 2026-12-29). The other repository is rewritten to the local bare repo
+    // as well (--add: a second insteadOf value), so even a regression never
+    // touches the network.
+    let origin = world.origin();
+    prworld::git(
+        &world.work,
+        &[
+            "config",
+            "remote.origin.pushurl",
+            "https://github.com/other/repo",
+        ],
+    );
+    prworld::git(
+        &world.work,
+        &[
+            "config",
+            "--add",
+            &format!("url.{}.insteadOf", origin.display()),
+            "https://github.com/other/repo",
+        ],
+    );
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("pushurl"), "{said}");
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    assert_eq!(world.remote_notes(), "");
+    // Refused before the review ran: no local note either.
+    assert!(world.local_note(&world.head_tree()).is_none());
+    world.done();
+}
+
+#[test]
+fn a_matching_pushurl_still_publishes() {
+    let world = World::new("pushurl-ok");
+    prworld::git(
+        &world.work,
+        &[
+            "config",
+            "remote.origin.pushurl",
+            "https://github.com/false-systems/sykli",
+        ],
+    );
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 0);
+    assert!(world.local_note(&world.head_tree()).is_some());
+    assert!(world.remote_notes().contains(REVIEWS));
+    world.done();
+}
+
+#[test]
+fn status_pr_in_a_partial_clone_writes_no_objects() {
+    let world = World::new("partial");
+    // A partial clone (promisor remote) missing the pull request head
+    // commit: a read must not lazily fetch it into the object database —
+    // the command's contract is read-only (review finding 2026-12-29).
+    // Built by hand from the origin's loose objects minus the head commit.
+    let head = prworld::git(&world.origin(), &["rev-parse", "refs/pull/332/head"]);
+    let head = head.trim().to_string();
+    let partial = world.dir.join("partial");
+    prworld::git(&world.dir, &["init", "--quiet", "partial"]);
+    let objects = world.origin().join("objects");
+    for entry in fs::read_dir(&objects).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        let name = name.to_str().unwrap().to_string();
+        if name.len() != 2 {
+            continue; // info, pack
+        }
+        let target = partial.join(".git/objects").join(&name);
+        fs::create_dir_all(&target).unwrap();
+        for object in fs::read_dir(entry.path()).unwrap() {
+            let object = object.unwrap();
+            let oid = format!("{}{}", name, object.file_name().to_str().unwrap());
+            if oid == head {
+                continue;
+            }
+            fs::copy(object.path(), target.join(object.file_name())).unwrap();
+        }
+    }
+    let main_oid = prworld::git(&world.origin(), &["rev-parse", "main"]);
+    fs::create_dir_all(partial.join(".git/refs/heads")).unwrap();
+    fs::write(
+        partial.join(".git/refs/heads/main"),
+        format!("{}\n", main_oid.trim()),
+    )
+    .unwrap();
+    fs::write(partial.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let origin = world.origin();
+    prworld::git(
+        &partial,
+        &[
+            "config",
+            "remote.origin.url",
+            "https://github.com/false-systems/sykli",
+        ],
+    );
+    prworld::git(
+        &partial,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", origin.display()),
+            "https://github.com/false-systems/sykli",
+        ],
+    );
+    prworld::git(&partial, &["config", "remote.origin.promisor", "true"]);
+    prworld::git(
+        &partial,
+        &["config", "remote.origin.partialclonefilter", "blob:none"],
+    );
+    let packs = |root: &std::path::Path| {
+        fs::read_dir(root.join(".git/objects/pack"))
+            .map(|entries| {
+                entries
+                    .filter(|entry| {
+                        entry
+                            .as_ref()
+                            .map(|entry| entry.path().extension().is_some_and(|ext| ext == "pack"))
+                            .unwrap_or(false)
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    let packs_before = packs(&partial);
+    let out = world.sykli_in(&partial, &["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schema"], "sykli-status-pr.v1", "{doc}");
+    // The head tree came from the bounded gh api read, not from a lazy
+    // fetch: no pack was written and the missing object is still missing.
+    assert_eq!(packs(&partial), packs_before, "a lazy fetch wrote a pack");
+    let head_object = partial
+        .join(".git/objects")
+        .join(&head[..2])
+        .join(&head[2..]);
+    assert!(!head_object.exists(), "a lazy fetch wrote the head commit");
+    // Fail-closed visibility: what cannot be read locally is said.
+    assert!(
+        !doc["warnings"].as_array().unwrap().is_empty(),
+        "expected warnings for what the partial clone cannot read: {doc}"
+    );
+    world.done();
+}
+
+#[test]
+fn status_pr_from_a_subdirectory_judges_the_root_contract() {
+    let world = World::new("subdir");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    // Invoked from a subdirectory, the command must judge the same root
+    // contract as from the root: resolve_contract checks existence relative
+    // to the cwd and would miss a root sykli.json (review finding
+    // 2026-12-29).
+    let subdir = world.work.join("sub");
+    fs::create_dir_all(&subdir).unwrap();
+    let out = world.sykli_in(&subdir, &["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["gate"]["state"], "proven", "{doc}");
+    assert!(
+        !doc["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("gate")),
+        "{doc}"
+    );
+    world.done();
+}
+
+#[test]
+fn a_remote_url_with_embedded_credentials_is_never_echoed() {
+    let world = World::new("credentials");
+    // A configured URL can carry embedded credentials; refusal messages must
+    // not echo it into terminal or CI logs (review finding 2026-12-29).
+    prworld::git(
+        &world.work,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://user:secret-token@github.com/false-systems/sykli",
+        ],
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("not a recognized GitHub URL"), "{said}");
+    assert!(!said.contains("secret-token"), "{said}");
+    assert!(!said.contains("user:"), "{said}");
+    world.done();
+}
+
+#[test]
 fn status_pr_reads_the_ci_states() {
     let world = World::new("status-ci");
     exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);

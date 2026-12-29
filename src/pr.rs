@@ -118,32 +118,20 @@ fn gh_no_repo(root: &Path, args: &[&str]) -> Result<String, String> {
         .to_string())
 }
 
-/// The GitHub repository a remote's URL names (`owner/name`), parsed as
-/// `tend` parses it. A URL that is not a recognized GitHub form (a local
-/// path, an SSH alias, another host) is refused, not fallen back from:
-/// letting `gh` pick the repository itself can answer another repository's
-/// pull request (review finding 2026-12-29).
-fn github_slug(root: &Path, remote: &str) -> Result<String, String> {
-    let url = review::git_identity(root, &["config", "--get", &format!("remote.{remote}.url")])
-        .map_err(|error| format!("remote {remote:?} has no URL: {error}"))?;
+/// The `owner/name` a GitHub URL names, parsed as `tend` parses it; None
+/// when the URL is not a recognized GitHub form. The URL itself is never
+/// echoed in a message: a configured URL can carry embedded credentials
+/// (review finding 2026-12-29).
+fn slug_of_url(url: &str) -> Option<String> {
     let path = [
         "https://github.com/",
         "git@github.com:",
         "ssh://git@github.com/",
     ]
     .iter()
-    .find_map(|prefix| url.strip_prefix(prefix))
-    .ok_or_else(|| {
-        format!(
-            "remote {remote:?} is not a recognized GitHub URL ({url:?}): refusing to let gh pick the repository itself"
-        )
-    })?;
+    .find_map(|prefix| url.strip_prefix(prefix))?;
     let path = path.trim_end_matches('/');
-    let (owner, name) = path
-        .strip_suffix(".git")
-        .unwrap_or(path)
-        .split_once('/')
-        .ok_or_else(|| format!("remote {remote:?} names no GitHub repository: {url:?}"))?;
+    let (owner, name) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
     let valid = |part: &str| {
         !part.is_empty()
             && part != "."
@@ -152,12 +140,44 @@ fn github_slug(root: &Path, remote: &str) -> Result<String, String> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
     };
-    if !valid(owner) || !valid(name) {
-        return Err(format!(
-            "remote {remote:?} names no GitHub repository: {url:?}"
-        ));
+    (valid(owner) && valid(name)).then(|| format!("{owner}/{name}"))
+}
+
+/// The GitHub repository a remote's fetch URL names (`owner/name`). A URL
+/// that is not a recognized GitHub form (a local path, an SSH alias,
+/// another host) is refused, not fallen back from: letting `gh` pick the
+/// repository itself can answer another repository's pull request (review
+/// finding 2026-12-29).
+fn github_slug(root: &Path, remote: &str) -> Result<String, String> {
+    let url = review::git_identity(root, &["config", "--get", &format!("remote.{remote}.url")])
+        .map_err(|error| format!("remote {remote:?} has no URL: {error}"))?;
+    slug_of_url(&url).ok_or_else(|| {
+        format!("remote {remote:?} is not a recognized GitHub URL: refusing to let gh pick the repository itself")
+    })
+}
+
+/// Publication pushes to the remote NAME, which git resolves through
+/// `remote.<name>.pushurl` when one is set: a pushurl naming another
+/// repository would send the review notes there while the command reports
+/// delivery on the pull request's own repository (review finding
+/// 2026-12-29). Refuse when a pushurl is set and does not name the same
+/// repository as the fetch URL the slug was pinned from. An unset pushurl
+/// is not an error — git then pushes to the fetch URL; the fetch URL was
+/// read successfully above, so a read error here means the key is absent.
+fn verify_push_url(root: &Path, remote: &str, slug: &str) -> Result<(), String> {
+    let push = match review::git_identity(
+        root,
+        &["config", "--get", &format!("remote.{remote}.pushurl")],
+    ) {
+        Ok(push) => push,
+        Err(_) => return Ok(()),
+    };
+    match slug_of_url(&push) {
+        Some(push_slug) if push_slug == slug => Ok(()),
+        _ => Err(format!(
+            "remote {remote:?} has a pushurl that does not name the same repository as its fetch URL: refusing to publish the review notes there"
+        )),
     }
-    Ok(format!("{owner}/{name}"))
 }
 
 /// A bounded git call at `root` with its own deadline (a fetch, a worktree
@@ -283,9 +303,42 @@ fn fetch_pr(root: &Path, remote: &str, view: &PrView) -> Result<Fetched, String>
 /// `sykli review --pr N [--remote NAME]`: review the pull request's head
 /// and deliver the verdict. Exit 0 fine or look, 1 blocking, 2 no review or
 /// no delivery happened — never a silent pass.
+/// No implicit lazy fetch for the pull request commands. In a partial
+/// clone, a git read of a missing object would otherwise fetch it from the
+/// promisor remote and write it into the object database — a silent network
+/// write inside a command whose contract is read-only (`status --pr`) or
+/// whose only writes are the declared ones (`review --pr`). Git honouring
+/// GIT_NO_LAZY_FETCH (2.42+; older gits ignore the variable) turns such a
+/// read into a said error instead; explicit fetches and pushes are
+/// unaffected. Set at command entry, before any child process or thread
+/// exists in this process.
+fn forbid_lazy_fetch() {
+    // SAFETY: called at command entry, before this process has spawned any
+    // child or thread, so no concurrent environment access can occur.
+    unsafe { std::env::set_var("GIT_NO_LAZY_FETCH", "1") };
+}
+
+/// Enter the repository root before any work. The contract and its
+/// declared inputs are resolved against the working directory, so a command
+/// invoked from a subdirectory would otherwise select a different contract
+/// and judge kept receipts against the wrong input paths (review finding
+/// 2026-12-29). The repository is discovered from the invocation directory
+/// first, so `--remote` and the pull request mean the same repository
+/// wherever the command is invoked from.
+fn enter_root(repository: &repo::Repository) -> Result<(), String> {
+    std::env::set_current_dir(&repository.root).map_err(|error| {
+        format!(
+            "cannot enter the repository at {}: {error}",
+            repository.root.display()
+        )
+    })
+}
+
 pub(crate) fn review_command(remote: &str, number: u64) -> ExitCode {
+    forbid_lazy_fetch();
     let outcome = repo::repository()
         .map_err(|_| "not inside a git repository".to_string())
+        .and_then(|repository| enter_root(repository).map(|()| repository))
         .and_then(|repository| review_pr(repository, remote, number));
     ExitCode::from(outcome.unwrap_or_else(|error| {
         eprintln!("review: no review happened: {error}");
@@ -304,6 +357,12 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
     // token can neither comment nor publish — and fork-ness that cannot be
     // determined counts as fork.
     let fork = view.cross_repository.unwrap_or(true);
+    if !fork {
+        // Publication pushes to the remote name; a divergent pushurl must
+        // be refused before any review work happens (review finding
+        // 2026-12-29).
+        verify_push_url(root, remote, &slug)?;
+    }
     if fork {
         eprintln!(
             "review: PR #{number} is a cross-repository (fork) PR, or its fork-ness could not be determined: advisory only — no verdict comment, no note publication (WP-13 W-4)"
@@ -363,9 +422,10 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         // failure and no comment is posted over it. The guarded share
         // refuses to overwrite a remote review of any tree but the one just
         // reviewed (review finding 2026-12-29).
-        let kept = hook::share_notes_review(root, remote, &[review::NOTES], &record.tree).map_err(
-            |error| format!("the review note could not be published to {remote}: {error}"),
-        )?;
+        let kept = hook::share_notes_review(repository, remote, &[review::NOTES], &record.tree)
+            .map_err(|error| {
+                format!("the review note could not be published to {remote}: {error}")
+            })?;
         if !kept.contains(&review::NOTES) {
             return Err(format!(
                 "the review note was not among the notes shared to {remote}"
@@ -517,8 +577,10 @@ impl StatusPr {
 /// when it is emitted (work may be unfinished — the `missing` list says
 /// what), 2 when the PR cannot be resolved at all.
 pub(crate) fn status_command(remote: &str, number: u64) -> ExitCode {
+    forbid_lazy_fetch();
     let outcome = repo::repository()
         .map_err(|_| "not inside a git repository".to_string())
+        .and_then(|repository| enter_root(repository).map(|()| repository))
         .and_then(|repository| status_document(repository, remote, number));
     match outcome {
         Ok(status) => {
@@ -717,6 +779,20 @@ fn deciding_receipt(current: &serde_json::Value) -> Option<String> {
     decider.and_then(|entry| entry["digest"].as_str().map(str::to_string))
 }
 
+/// The repository's own contract name, resolved against the repository
+/// ROOT, not the caller's working directory: `resolve_contract` checks
+/// existence relative to the cwd, so a command invoked from a subdirectory
+/// would miss a root `sykli.json` and judge the wrong contract (review
+/// finding 2026-12-29). The name is repo-relative, as `git show REV:PATH`
+/// and the commit-status machinery expect.
+fn contract_name(root: &Path) -> &'static str {
+    if !root.join("sykli.rs").exists() && root.join("sykli.json").exists() {
+        "sykli.json"
+    } else {
+        "sykli.rs"
+    }
+}
+
 /// The gate state for the head commit, judged from this clone's kept
 /// receipts as `sykli status --commit` judges them. A head commit this
 /// clone does not have cannot be judged: unknown, with a warning.
@@ -738,7 +814,11 @@ fn gate(root: &Path, view: &PrView, warnings: &mut Vec<String>) -> (&'static str
             return ("unknown", None);
         }
     }
-    let contract = crate::resolve_contract(PathBuf::from("sykli.rs"));
+    // Absolute, anchored at the repository root: the commit-status
+    // machinery resolves a relative contract path against the caller's
+    // working directory, which would judge a subdirectory's contract (review
+    // finding 2026-12-29).
+    let contract = root.join(contract_name(root));
     // Read-only, whatever the environment says: the shadow projectors
     // (v2 document, proof envelopes) are off, so no proof file is
     // published and the document keeps its stable v1 shape (review
@@ -897,7 +977,7 @@ fn owner_word_missing(
             }
         }
     }
-    let contract_path = crate::resolve_contract(PathBuf::from("sykli.rs"));
+    let contract_path = PathBuf::from(contract_name(root));
     let Some(path) = contract_path.to_str() else {
         return unjudgeable("the contract path is not UTF-8".to_string(), warnings);
     };

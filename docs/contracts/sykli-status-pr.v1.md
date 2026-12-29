@@ -26,7 +26,11 @@ and one bounded `gh` read can tell?**
   `gh api repos/OWNER/REPO/git/commits/HEAD` read, owner and repository built from the
   pinned slug below, never from an answer `gh` gave). CI is one bounded
   `gh api …/check-runs` read. `gh api` takes no `--repo` (the installed gh
-  rejects the flag); the repository is named in the endpoint instead.
+  rejects the flag); the repository is named in the endpoint instead. Git reads run with
+  `GIT_NO_LAZY_FETCH=1`, so a partial clone cannot silently fetch missing objects into its
+  object database on a read: what is not local reads `unknown` or fails said, never fetched.
+- The command enters the repository root before reading, so it judges the same contract and
+  the same receipts from any subdirectory it is invoked from.
 - The review is read from this clone's `refs/notes/sykli/review` **and from no other ref**
   (sykli-review.v1 rule 5), as last fetched: a clone that has not fetched notes reads
   `unknown`, never `unreviewed`. Fetch notes first to see reviews published since.

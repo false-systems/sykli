@@ -936,14 +936,25 @@ pub(crate) fn share_notes(
 /// local note that would clobber a newer remote review of an unrelated tree
 /// when this clone holds conflicting local notes (review finding
 /// 2026-12-29). `head_tree` is the one tree this clone may overwrite.
+///
+/// The whole check-and-publish runs under the same common-directory lease
+/// the pre-push hook takes for its share, so a concurrent review or push of
+/// this clone cannot change the shared notes refs between the clobber check
+/// and the push (review finding 2026-12-29).
 #[cfg(unix)]
 pub(crate) fn share_notes_review(
-    root: &Path,
+    repository: &repo::Repository,
     destination: &str,
     refs: &[&'static str],
     head_tree: &str,
 ) -> Result<Vec<&'static str>, String> {
     use crate::review;
+    let root = repository.root.as_path();
+    // One publication of this clone at a time, on the common git directory
+    // itself, so nothing is written for the lock (review finding 2026-12-29:
+    // the check and the push must be atomic against other sharing processes).
+    let _alone = crate::journal::Lease::alone_within(&repository.common_dir, SHARE_WAIT)
+        .map_err(|error| format!("another process of this clone is sharing its notes: {error}"))?;
     let kept = take_in(root, destination, refs)?;
     if kept.is_empty() {
         return Err("no sykli notes here to share: nothing was written".to_string());
@@ -974,6 +985,11 @@ pub(crate) fn share_notes_review(
 /// shared ref grows; and with rename detection on, a deleted remote note
 /// paired with a similar added local note reports as `R<score>` and
 /// bypasses an M/D-only check).
+///
+/// A deletion paired with an addition of the SAME object and the SAME blob
+/// is git reorganizing an unchanged note into fanout directories as the ref
+/// grows — every note is preserved, so it is not a clobber and must not
+/// refuse publication (review finding 2026-12-29).
 #[cfg(unix)]
 fn refuse_clobber(root: &Path, refs: &[&'static str], head_tree: &str) -> Result<(), String> {
     use crate::review;
@@ -984,22 +1000,61 @@ fn refuse_clobber(root: &Path, refs: &[&'static str], head_tree: &str) -> Result
             continue;
         }
         let diff = review::git_identity(root, &["diff", "--raw", "--no-renames", &fetched, notes])?;
-        for line in diff.lines() {
-            // ":100644 100644 <old> <new> M\t<path>"; the status letter is
-            // the last field before the tab, the path the annotated object
-            // (a fanout path concatenates to it).
-            let Some((meta, path)) = line.split_once('\t') else {
-                continue;
-            };
-            let status = meta.rsplit(' ').next().unwrap_or("");
-            let object = path.replace('/', "");
-            let allowed = status == "A" || (status == "M" && object == head_tree);
-            if !allowed {
+        check_notes_diff(&diff, head_tree, notes)?;
+    }
+    Ok(())
+}
+
+/// The verdict of one notes diff (pure: no git, no files). Only an added
+/// note (sharing a local-only note) or a modified note of the tree just
+/// reviewed (its re-review) may publish; anything else — a modified or
+/// deleted note of another tree, a rename, a typechange, an unreadable
+/// entry — refuses. A deletion paired with an addition of the SAME object
+/// and the SAME blob is git reorganizing an unchanged note into fanout
+/// directories as the ref grows: every note is preserved, so it is not a
+/// clobber and must not refuse publication (review finding 2026-12-29).
+fn check_notes_diff(diff: &str, head_tree: &str, notes: &str) -> Result<(), String> {
+    let mut deleted: Vec<(String, String)> = Vec::new();
+    let mut added: Vec<(String, String)> = Vec::new();
+    for line in diff.lines() {
+        // ":100644 100644 <old> <new> M\t<path>"; the status letter is
+        // the last field before the tab, the path the annotated object
+        // (a fanout path concatenates to it).
+        let Some((meta, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let fields: Vec<&str> = meta
+            .strip_prefix(':')
+            .unwrap_or(meta)
+            .split_whitespace()
+            .collect();
+        if fields.len() != 5 {
+            return Err(format!(
+                "refusing to publish {notes}: an unreadable diff entry"
+            ));
+        }
+        let (old_blob, new_blob, status) = (fields[2], fields[3], fields[4]);
+        let object = path.replace('/', "");
+        match status {
+            "A" => added.push((object, new_blob.to_string())),
+            "D" => deleted.push((object, old_blob.to_string())),
+            "M" if object == head_tree => {}
+            _ => {
                 return Err(format!(
                     "refusing to publish {notes}: this clone's ref would overwrite the remote's review of tree {object} (status {status})"
                 ));
             }
         }
+    }
+    for (object, blob) in &deleted {
+        // Same object, same blob, new path layout: a fanout
+        // reorganisation of an unchanged note, not a clobber.
+        if added.contains(&(object.clone(), blob.clone())) {
+            continue;
+        }
+        return Err(format!(
+            "refusing to publish {notes}: this clone's ref would erase the remote's review of tree {object}"
+        ));
     }
     Ok(())
 }
@@ -1980,6 +2035,57 @@ fn executable(_: &Path) -> std::io::Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    const TREE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const BLOB: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    const NOTES_REF: &str = "refs/notes/sykli/review";
+
+    #[test]
+    fn a_fanout_reorganisation_of_an_unchanged_note_is_not_a_clobber() {
+        // The same note at a flat path in the fetched ref and at a fanout
+        // path in the local ref: git reorganizing the notes tree as it
+        // grows must not refuse publication (review finding 2026-12-29).
+        let diff = format!(
+            ":100644 000000 {BLOB} 0000000000000000000000000000000000000000 D\t{TREE}\n:000000 100644 0000000000000000000000000000000000000000 {BLOB} A\t{aa}/{rest}\n",
+            aa = &TREE[..2],
+            rest = &TREE[2..]
+        );
+        assert!(check_notes_diff(&diff, OTHER, NOTES_REF).is_ok());
+    }
+
+    #[test]
+    fn a_deleted_remote_note_without_a_matching_addition_is_refused() {
+        let diff =
+            format!(":100644 000000 {BLOB} 0000000000000000000000000000000000000000 D\t{TREE}\n");
+        assert!(check_notes_diff(&diff, OTHER, NOTES_REF).is_err());
+        // ...unless the deletion is paired with the same note re-added at
+        // another path with a DIFFERENT blob: that is a clobber.
+        let diff = format!(
+            ":100644 000000 {BLOB} 0000000000000000000000000000000000000000 D\t{TREE}\n:000000 100644 0000000000000000000000000000000000000000 dddddddddddddddddddddddddddddddddddddddd A\t{TREE}\n"
+        );
+        assert!(check_notes_diff(&diff, OTHER, NOTES_REF).is_err());
+    }
+
+    #[test]
+    fn only_additions_and_the_reviewed_trees_modification_may_publish() {
+        let head = TREE;
+        let added =
+            format!(":000000 100644 0000000000000000000000000000000000000000 {BLOB} A\t{OTHER}\n");
+        assert!(check_notes_diff(&added, head, NOTES_REF).is_ok());
+        let modified_head =
+            format!(":100644 100644 {BLOB} dddddddddddddddddddddddddddddddddddddddd M\t{head}\n");
+        assert!(check_notes_diff(&modified_head, head, NOTES_REF).is_ok());
+        let modified_other =
+            format!(":100644 100644 {BLOB} dddddddddddddddddddddddddddddddddddddddd M\t{OTHER}\n");
+        assert!(check_notes_diff(&modified_other, head, NOTES_REF).is_err());
+        // A rename or any unknown status refuses, even at the head tree.
+        let renamed = format!(":100644 100644 {BLOB} {BLOB} R100\t{OTHER}\t{head}\n");
+        assert!(check_notes_diff(&renamed, head, NOTES_REF).is_err());
+        assert!(check_notes_diff("garbage\n", head, NOTES_REF).is_ok()); // no tab: not an entry
+        let unreadable = format!(":100644 100644 {BLOB} M\t{OTHER}\n");
+        assert!(check_notes_diff(&unreadable, head, NOTES_REF).is_err());
+    }
 
     #[test]
     fn pre_push_refuses_malformed_object_ids() {
