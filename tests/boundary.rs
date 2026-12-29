@@ -863,9 +863,10 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
     );
     let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
     let job = &document["jobs"]["review-pr"];
-    // The Mac's self-hosted runner, named by its labels (agent
-    // False-Systems-sykli-review-1 registers self-hosted/macOS/ARM64 plus
-    // the custom sykli-review label).
+    // Any machine registered with the custom sykli-review label (this
+    // Mac now, a Linux box later): only self-hosted plus the custom
+    // label, no OS-specific labels, so GitHub load-balances across
+    // online runners with matching labels.
     let runs_on = job["runs-on"]
         .as_sequence()
         .expect("review-pr runs on a label list");
@@ -875,26 +876,47 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         .collect::<Vec<_>>();
     assert_eq!(
         labels,
-        vec!["self-hosted", "macOS", "ARM64", "sykli-review"],
-        "runs-on names the Mac's self-hosted runner"
+        vec!["self-hosted", "sykli-review"],
+        "runs-on names only the self-hosted and sykli-review labels (any OS)"
     );
-    // The LaunchAgent environment is sparse: PATH is set explicitly at
-    // job level and names the existing installations — yair's rustup
-    // cargo and the homebrew tools (codex, node, gh).
-    let path = job["env"]["PATH"]
+    // The portable PATH: the first step writes it to GITHUB_ENV, built
+    // from the runner user's HOME — no absolute user paths anywhere in
+    // the workflow, so the same file runs on macOS and Linux.
+    let steps = job["steps"].as_sequence().expect("review-pr has steps");
+    let path_step = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("portable PATH"))
+        })
+        .expect("the portable PATH step exists");
+    let path_run = path_step["run"]
         .as_str()
-        .expect("the job sets PATH explicitly for the sparse LaunchAgent environment");
+        .expect("the PATH step has a run script");
     assert!(
-        path.contains("/opt/homebrew/bin"),
-        "PATH names the existing homebrew tools (codex, node, gh)"
+        path_run.contains(">> \"$GITHUB_ENV\""),
+        "the PATH step writes PATH to GITHUB_ENV for every later step"
     );
     assert!(
-        path.contains("/Users/yair/.cargo/bin"),
-        "PATH names yair's rustup cargo"
+        path_run.contains("$HOME/.cargo/bin") && path_run.contains("$HOME/.local/bin"),
+        "PATH is built from the runner user's HOME (rustup cargo, user-local tools)"
+    );
+    assert!(
+        path_run.contains("/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin"),
+        "PATH ends with the system paths and /opt/homebrew/bin last as the Mac extra"
+    );
+    assert!(
+        !ci.contains("/Users/"),
+        "no absolute user paths anywhere in the workflow (portable across OS)"
     );
     assert!(
         !ci.contains("syklirunner"),
         "no isolated-user references remain (final owner decision 2026-12-29: runner as yair)"
+    );
+    assert!(
+        ci.contains("Provisioning requirement per OS"),
+        "the comments state the per-OS runner provisioning requirement"
     );
     // Accepted residual: the factual mechanics are pinned; the owner's
     // acceptance itself is recorded on sykli#172 and in the PR body, not
@@ -925,7 +947,6 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         ci.contains("never executed by the review itself"),
         "the comments state PR code is read, never executed by the review"
     );
-    let steps = job["steps"].as_sequence().expect("review-pr has steps");
     for step in steps {
         if let Some(env) = step["env"].as_mapping() {
             for (key, value) in env {
@@ -1029,7 +1050,8 @@ fn ci_review_job_carries_the_owner_approval_gate_with_its_scope_stated() {
     // Environment. The comments must state both the gate and its limit
     // (W-7: no text may overclaim what the mechanism guarantees). The
     // owner's final decision 2026-12-29 (runner as yair, residual
-    // accepted knowingly) is pinned in
+    // accepted knowingly) is recorded on sykli#172 and in the PR body;
+    // the residual's factual mechanics are pinned in
     // ci_review_job_uses_the_runner_login_and_no_secret.
     // Verified 2026-12-29 via read-only gh api: the Environment exists
     // with a required_reviewers rule (reviewer yairfalse,
