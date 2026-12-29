@@ -1,0 +1,34 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "3191ef19e28e0481cf0e45eb029d6a885152188d",
+  "head": "8ea9cc9ef3498e0d510b8c5d6c2aad055716cc50",
+  "base": "0e02bf8600825cf891119bc5c230b6bec590628e",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "tests/boundary.rs:1031 The earlier working-directory finding remains unresolved because the Cargo stub writes to the pinned target directory regardless of its working directory, allowing a build from the PR checkout to pass."
+    },
+    {
+      "level": "look",
+      "text": "tests/boundary.rs:1062 The cleanup test exercises only a successful build, leaving the new EXIT trap’s cleanup and exit-code preservation on build failure unverified."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798581583,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "c06096fde79bc2631bd433976ecebb1f3a36fd8c"
+}
