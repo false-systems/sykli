@@ -149,6 +149,20 @@ jobs:
   # existing homebrew and ~/.cargo installations; on Linux provisioning
   # installs them for the runner user. The job itself installs nothing —
   # no toolchain action runs and nothing mutates any rustup default.
+  # Linux runner registration (owner decision 2026-12-29, "portable +
+  # docs now": no Linux machine is provisioned today — the Mac runner
+  # serves; any Linux box joins later with one command). On any Linux
+  # machine with gh auth and codex installed + logged in: download the
+  # linux-x64 (or arm64) runner tarball from the actions/runner
+  # releases, extract it, then run
+  #   ./config.sh --url https://github.com/false-systems/sykli \
+  #     --token "$(gh api --method POST repos/false-systems/sykli/actions/runners/registration-token --jq .token)" \
+  #     --name <unique-name> --labels sykli-review --unattended
+  # and ./run.sh (or install it as a systemd service via svc.sh). The
+  # job is OS-portable — label-only runs-on, HOME-based PATH — so
+  # the same workflow file serves macOS and Linux runners with the
+  # sykli-review label. Each runner machine needs codex installed +
+  # logged in (its own login) plus rustup with the pinned toolchain.
   # Owner decision 2026-12-29 (final: non-manual trigger, runner as yair
   # with the existing codex login; the owner accepts the residual
   # knowingly — recorded on sykli#172 and in the PR body, not an

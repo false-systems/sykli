@@ -918,6 +918,34 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         ci.contains("Provisioning requirement per OS"),
         "the comments state the per-OS runner provisioning requirement"
     );
+    // Linux runner registration, documented (owner decision 2026-12-29,
+    // "portable + docs now": no Linux machine today, any Linux box joins
+    // later with one command) — the registration command and the
+    // portability statements are pinned.
+    assert!(
+        ci.contains("./config.sh --url https://github.com/false-systems/sykli"),
+        "the comments document the one-command Linux runner registration"
+    );
+    assert!(
+        ci.contains("--labels sykli-review"),
+        "the registration command registers the sykli-review label"
+    );
+    assert!(
+        ci.contains("registration-token"),
+        "the registration command fetches a registration token via gh api"
+    );
+    assert!(
+        ci.contains("OS-portable") && ci.contains("label-only runs-on, HOME-based PATH"),
+        "the comments state the job is OS-portable (label-only runs-on, HOME-based PATH)"
+    );
+    assert!(
+        ci.contains("the same workflow file serves macOS and Linux runners"),
+        "the comments state the same workflow file serves macOS and Linux runners"
+    );
+    assert!(
+        ci.contains("codex installed + logged in"),
+        "the comments state each runner machine needs codex installed and logged in"
+    );
     // Accepted residual: the factual mechanics are pinned; the owner's
     // acceptance itself is recorded on sykli#172 and in the PR body, not
     // enshrined as a pinned declaration in the workflow (review finding
