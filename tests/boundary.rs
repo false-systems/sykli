@@ -942,6 +942,14 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         "the preflight checks the existing login's auth file"
     );
     assert!(
+        run.contains("jq -e") && run.contains("tokens"),
+        "the preflight requires usable login tokens via jq, not just any JSON"
+    );
+    assert!(
+        !run.contains("node -e"),
+        "no inline program in any language performs the auth check"
+    );
+    assert!(
         run.contains("exit 2"),
         "the preflight fails closed, naming what is missing"
     );
