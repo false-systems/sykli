@@ -2592,6 +2592,229 @@ fn wp02_d_shadow_v2_is_opt_in_and_emits_the_ratified_envelope() {
     );
 }
 
+/// CL-02-S characterization vector (S-2/S-7, ratified 2026-12-28): the
+/// shadow proof envelope projector is OPT-IN and DEFAULT OFF. Unset or any
+/// value but `1` publishes nothing and leaves the status document
+/// byte-identical (X-2); `1` publishes a content-addressed `sykli-proof.v1`
+/// envelope under `<common>/sykli/proofs/` from the same evaluation,
+/// carrying the input snapshot (S-1), the semantic evaluator identity (S-4)
+/// beside the binary version, and safe identifiers only (X-6).
+#[test]
+fn cl02_s_shadow_proof_envelope_is_opt_in_and_content_addressed() {
+    let f = Fixture::new("cl02sproof", "one\n", one_task);
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let proofs = f.repo.join(".git/sykli/proofs");
+    let args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    // Default off: unset, and any value but `1`, publish nothing and keep
+    // the v1 document byte-identical. The variable is cleared explicitly,
+    // so a suite run with the feature enabled in the environment still
+    // exercises the default-off case.
+    let mut baseline_command = f.sykli(&args);
+    baseline_command.env_remove("SYKLI_PROOF_ENVELOPES");
+    let baseline = baseline_command.output().unwrap();
+    assert_eq!(
+        baseline.status.code(),
+        Some(0),
+        "{}",
+        text(&baseline.stderr)
+    );
+    for value in [None, Some("0")] {
+        let mut command = f.sykli(&args);
+        command.env_remove("SYKLI_PROOF_ENVELOPES");
+        if let Some(value) = value {
+            command.env("SYKLI_PROOF_ENVELOPES", value);
+        }
+        let out = command.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert_eq!(
+            out.stdout, baseline.stdout,
+            "value {value:?}: the gate changed the default surface"
+        );
+        assert!(
+            !proofs.exists(),
+            "value {value:?}: a proof was published with the gate off"
+        );
+    }
+    // Opted in: one content-addressed proof envelope, and the status
+    // document is still byte-identical (X-2/X-7: the shadow adds an
+    // artifact, it does not change the surface). The branch surface never
+    // emits, gate or no gate: proofs come from the --commit surface only.
+    let out = f
+        .sykli(&["status", "--json"])
+        .env("SYKLI_PROOF_ENVELOPES", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !proofs.exists(),
+        "the branch surface published a proof with the gate on"
+    );
+    let out = f
+        .sykli(&args)
+        .env("SYKLI_PROOF_ENVELOPES", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(out.stdout, baseline.stdout);
+    let published = fs::read_dir(&proofs)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    assert_eq!(published.len(), 1, "{published:?}");
+    let bytes = fs::read(&published[0]).unwrap();
+    let proof: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(proof["schema"], "sykli-proof.v1", "{proof}");
+    assert_eq!(proof["subject"]["type"], "commit", "{proof}");
+    assert_eq!(proof["payload"]["verdict"], "proven", "{proof}");
+    // S-4: the semantic evaluator identity, beside the binary version in
+    // the producer instance.
+    assert_eq!(
+        proof["payload"]["evaluator"], "sykli-proof-evaluator.v1",
+        "{proof}"
+    );
+    assert!(
+        proof["producer"]["instance"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("sykli/"),
+        "{proof}"
+    );
+    assert_eq!(proof["coverage"]["state"], "complete", "{proof}");
+    assert_eq!(proof["coverage"]["gaps"], json!([]), "{proof}");
+    // S-1: the input snapshot names the contract, tree, tasks and evidence.
+    let snapshot = &proof["input_snapshot"];
+    assert_eq!(snapshot["schema"], "sykli-input-snapshot.v1", "{proof}");
+    assert_eq!(snapshot["contract"]["path"], "sykli.json", "{proof}");
+    assert_eq!(
+        snapshot["contract"]["hash"], proof["payload"]["contract"]["hash"],
+        "{proof}"
+    );
+    assert_eq!(
+        snapshot["contract"]["lock_digest"].as_str().map(str::len),
+        Some(64),
+        "{proof}"
+    );
+    assert_eq!(snapshot["tree_oid"], proof["payload"]["tree"], "{proof}");
+    assert_eq!(
+        snapshot["tree_oid"].as_str().map(str::len),
+        Some(40),
+        "{proof}"
+    );
+    assert_eq!(snapshot["tasks"][0]["name"], "t", "{proof}");
+    assert_eq!(
+        snapshot["tasks"][0]["inputs"]["file.txt"]
+            .as_str()
+            .map(str::len),
+        Some(64),
+        "{proof}"
+    );
+    // The evidence references name the receipt and the run (review fix:
+    // every piece of evidence the evaluation read, not only receipts).
+    let evidence = snapshot["evidence"].as_array().unwrap();
+    assert_eq!(evidence.len(), 2, "{proof}");
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("receipt:")),
+        "{proof}"
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("run:")),
+        "{proof}"
+    );
+    // Content-addressed: the file name is the id's bare digest.
+    let id = proof["id"].as_str().unwrap();
+    assert!(id.starts_with("sha256:"), "{id}");
+    assert_eq!(
+        published[0].file_name().unwrap().to_str().unwrap(),
+        format!("{}.json", &id["sha256:".len()..]),
+        "{proof}"
+    );
+    // X-6: no absolute private path anywhere in the envelope.
+    let said = text(&bytes);
+    let private = f.base.to_str().unwrap();
+    assert!(
+        !said.contains(private),
+        "the proof envelope leaked an absolute private path: {said}"
+    );
+}
+
+/// CL-02-S review fix: the proof snapshot sanitizes task names like the v2
+/// projector does — a contract whose task name is an absolute path must not
+/// smuggle it into the proof envelope (X-6) — and the evidence references
+/// name the runs as well as the receipts, so two evaluations that produced
+/// different verdicts never share a snapshot identity.
+#[test]
+fn cl02_s_proof_snapshot_sanitizes_task_names_and_names_all_evidence() {
+    let f = Fixture::new("cl02sproofnames", "one\n", |base| {
+        vec![(
+            format!("{}/secret-task", base.join("repo").display()),
+            "cat file.txt > /dev/null".into(),
+            vec![],
+        )]
+    });
+    f.unlatch();
+    let out = f.output(&["run", "sykli.json", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let args = [
+        "status",
+        "--commit",
+        "HEAD",
+        "--contract",
+        "sykli.json",
+        "--json",
+    ];
+    let out = f
+        .sykli(&args)
+        .env("SYKLI_PROOF_ENVELOPES", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let proofs = f.repo.join(".git/sykli/proofs");
+    let published = fs::read_dir(&proofs)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    assert_eq!(published.len(), 1, "{published:?}");
+    let bytes = fs::read(&published[0]).unwrap();
+    let said = text(&bytes);
+    let private = f.base.to_str().unwrap();
+    assert!(
+        !said.contains(private),
+        "the proof envelope leaked an absolute private path: {said}"
+    );
+    let proof: Value = serde_json::from_slice(&bytes).unwrap();
+    let tasks = proof["input_snapshot"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1, "{proof}");
+    assert_eq!(tasks[0]["name"], "secret-task", "{proof}");
+    let evidence = proof["input_snapshot"]["evidence"].as_array().unwrap();
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("receipt:")),
+        "{proof}"
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").starts_with("run:")),
+        "{proof}"
+    );
+}
+
 /// WP-02 D characterization vector: with a current-affecting gap the
 /// shadow v2 projector EMITS the document — verdict `unknown` and the
 /// structured `evidence_gaps` — where the default v1 projector refuses
