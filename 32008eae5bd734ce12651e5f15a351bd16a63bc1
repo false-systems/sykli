@@ -1,0 +1,30 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "32008eae5bd734ce12651e5f15a351bd16a63bc1",
+  "head": "9b84ba2cf61bc081c5b4f6c76584824f056d43bb",
+  "base": "a9320ce708fe9929e5fb0e5a53c45c7090affdfd",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:162 The earlier runner-security blocker remains because a same-repository PR can remove `environment: sykli-review` or add another job targeting the Mac, bypassing owner approval and exposing local credentials under [GitHub’s job-level environment rules](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idenvironment)."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798550787,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "a77d78843001534461bdb7ef6a0322207a7fa329"
+}
