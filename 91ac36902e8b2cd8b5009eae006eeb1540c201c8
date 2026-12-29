@@ -1,0 +1,49 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "91ac36902e8b2cd8b5009eae006eeb1540c201c8",
+  "head": "fc4fa504aa1cc05253a47d0ae48e18f973c7353a",
+  "base": "2817c9439075b701affc057bd8c2f41ccf5810ed",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:366 The repository is pinned using its fetch URL, but publication uses the remote name, so a separate `pushurl` can send review notes to another repository while the command reports successful delivery on the original PR."
+    },
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:947 PR publication bypasses the common-directory lease used by the pre-push hook, allowing concurrent reviews or pushes to change the shared notes refs between the clobber check and publication."
+    },
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:996 Git can reorganize existing notes into fanout directories as the ref grows, and the guard treats those path changes as deletions even when every existing note is preserved, preventing publication across the transition."
+    },
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:746 In a partial clone, the gate's Git object reads can lazily fetch missing blobs and write them into the object database, violating the explicit read-only and no-fetch contract."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:900 Contract selection depends on the caller's working directory, so invoking the command from a subdirectory of a repository with a root `sykli.json` can incorrectly report the owner's word as missing and the gate as unknown."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:138 The rejection message prints the complete configured remote URL, which can expose embedded credentials in terminal or CI logs."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798541591,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
