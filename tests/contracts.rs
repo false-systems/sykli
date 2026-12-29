@@ -532,9 +532,252 @@ fn the_run_status_fixture_matches_its_spec() {
     check_run_status(&fixture("sykli-run-status.v1.fixture.json"));
 }
 
+#[cfg(unix)]
+#[path = "support/prworld.rs"]
+mod prworld;
+
+/// A `sykli-status-pr.v1` document, per `docs/contracts/sykli-status-pr.v1.md`.
+fn check_status_pr(doc: &serde_json::Value) {
+    assert_eq!(doc["schema"], "sykli-status-pr.v1");
+    assert_keys(
+        doc,
+        &[
+            "schema",
+            "pr",
+            "head",
+            "base",
+            "head_tree",
+            "review",
+            "gate",
+            "ci",
+            "missing",
+            "warnings",
+        ],
+        "top level",
+    );
+    assert!(doc["pr"].is_number());
+    for field in ["head", "base", "head_tree"] {
+        let oid = doc[field].as_str().unwrap_or("");
+        assert!(
+            matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{field} is no object id: {oid:?}"
+        );
+    }
+    assert_keys(
+        &doc["review"],
+        &["state", "level", "findings", "note_tree", "at", "overruled"],
+        "review",
+    );
+    let state = doc["review"]["state"].as_str().unwrap();
+    assert!(
+        [
+            "fresh",
+            "stale",
+            "unreviewed",
+            "unreadable",
+            "no-evidence",
+            "unknown"
+        ]
+        .contains(&state),
+        "review.state: {state}"
+    );
+    if !doc["review"]["level"].is_null() {
+        let level = doc["review"]["level"].as_str().unwrap();
+        assert!(
+            ["fine", "look", "blocking"].contains(&level),
+            "review.level: {level}"
+        );
+    }
+    assert_keys(
+        &doc["review"]["findings"],
+        &["blocking", "look"],
+        "review.findings",
+    );
+    assert!(doc["review"]["findings"]["blocking"].is_number());
+    assert!(doc["review"]["findings"]["look"].is_number());
+    if !doc["review"]["note_tree"].is_null() {
+        assert!(doc["review"]["note_tree"].is_string());
+    }
+    if !doc["review"]["at"].is_null() {
+        assert!(doc["review"]["at"].is_number());
+    }
+    if !doc["review"]["overruled"].is_null() {
+        assert!(doc["review"]["overruled"].is_boolean());
+    }
+    assert_keys(&doc["gate"], &["state", "receipt"], "gate");
+    let gate = doc["gate"]["state"].as_str().unwrap();
+    assert!(
+        ["proven", "unproven", "unknown"].contains(&gate),
+        "gate.state: {gate}"
+    );
+    if gate == "proven" {
+        assert!(
+            doc["gate"]["receipt"]
+                .as_str()
+                .is_some_and(|receipt| receipt.starts_with("rcpt_")),
+            "a proven gate names its receipt: {}",
+            doc["gate"]
+        );
+    }
+    assert_keys(&doc["ci"], &["state"], "ci");
+    let ci = doc["ci"]["state"].as_str().unwrap();
+    assert!(
+        ["green", "failing", "pending", "unknown"].contains(&ci),
+        "ci.state: {ci}"
+    );
+    let missing = doc["missing"].as_array().unwrap();
+    let order = ["owner-word", "re-review", "gate", "ci"];
+    let mut at = 0;
+    for token in missing {
+        let token = token.as_str().unwrap();
+        let position = order.iter().position(|known| *known == token);
+        assert!(position.is_some(), "unknown missing token {token:?}");
+        assert!(
+            position.unwrap() >= at,
+            "missing tokens out of canonical order: {missing:?}"
+        );
+        at = position.unwrap();
+    }
+    assert!(doc["warnings"].is_array());
+}
+
+/// A `sykli-verdict-comment.v1` comment body, per
+/// `docs/contracts/sykli-verdict-comment.v1.md`: one block between exact
+/// marker lines, five lines in order, every token validated.
+fn check_verdict_comment(body: &str) {
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.first(), Some(&"<!-- sykli-verdict:v1 -->"), "{body}");
+    assert_eq!(lines.last(), Some(&"<!-- /sykli-verdict:v1 -->"), "{body}");
+    assert_eq!(
+        lines.len(),
+        7,
+        "the comment is a marker pair and five lines: {body}"
+    );
+    let level = lines[1]
+        .strip_prefix("## sykli review: ")
+        .expect("level line");
+    assert!(
+        ["fine", "look", "blocking"].contains(&level),
+        "level: {level}"
+    );
+    let head_base = lines[2].strip_prefix("head: ").expect("head/base line");
+    let (head, rest) = head_base.split_once(" base: ").expect("base");
+    let (base, freshness) = rest
+        .split_once(" (")
+        .and_then(|(base, rest)| rest.strip_suffix(')').map(|f| (base, f)))
+        .expect("freshness");
+    for oid in [head, base] {
+        assert!(
+            oid.len() == 12 && oid.bytes().all(|b| b.is_ascii_hexdigit()),
+            "short oid: {oid:?}"
+        );
+    }
+    assert!(
+        ["fresh", "stale"].contains(&freshness),
+        "freshness: {freshness}"
+    );
+    let findings = lines[3].strip_prefix("findings: ").expect("findings line");
+    let (blocking, look) = findings
+        .split_once(" blocking · ")
+        .and_then(|(b, rest)| rest.strip_suffix(" look").map(|l| (b, l)))
+        .expect("findings counts");
+    assert!(
+        blocking.parse::<u64>().is_ok(),
+        "blocking count: {blocking}"
+    );
+    assert!(look.parse::<u64>().is_ok(), "look count: {look}");
+    let gate_ci = lines[4].strip_prefix("gate: ").expect("gate/CI line");
+    let (gate, ci) = gate_ci.split_once(" · CI: ").expect("CI state");
+    assert!(
+        ["proven", "unproven", "unknown"].contains(&gate),
+        "gate: {gate}"
+    );
+    assert!(
+        ["green", "failing", "pending", "unknown"].contains(&ci),
+        "ci: {ci}"
+    );
+    let missing = lines[5].strip_prefix("missing: ").expect("missing line");
+    if missing != "none" {
+        let order = ["owner-word", "re-review", "gate", "ci"];
+        let mut at = 0;
+        for token in missing.split(", ") {
+            let position = order.iter().position(|known| *known == token);
+            assert!(position.is_some(), "unknown missing token {token:?}");
+            assert!(position.unwrap() >= at, "missing tokens out of order");
+            at = position.unwrap();
+        }
+    }
+}
+
 #[test]
 fn the_review_fixture_matches_its_spec() {
     check_review(&fixture("sykli-review.v1.fixture.json"));
+}
+
+#[test]
+fn the_status_pr_fixture_matches_its_spec() {
+    check_status_pr(&fixture("sykli-status-pr.v1.fixture.json"));
+}
+
+#[test]
+fn the_verdict_comment_fixture_matches_its_spec() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join("sykli-verdict-comment.v1.fixture.txt");
+    let body = fs::read_to_string(&path).unwrap();
+    check_verdict_comment(&body);
+}
+
+/// The pull request emitters still emit the fixture shape: the same
+/// documents captured into the fixtures, checked against the specs and
+/// compared key path by key path (the status document) and line by line (the
+/// comment). A field added, renamed or dropped, a token respelled, on either
+/// side, fails here. Hermetic: a bare origin, a fake `gh`, a fake reviewer —
+/// no real GitHub is touched.
+#[cfg(unix)]
+#[test]
+fn the_pr_emitters_still_emit_the_fixture_shape() {
+    let (world, document, comment) = prworld::happy_path("drift");
+    check_status_pr(&document);
+    assert_eq!(
+        shape_of(&document),
+        shape_of(&fixture("sykli-status-pr.v1.fixture.json")),
+        "status-pr drift"
+    );
+    check_verdict_comment(&comment);
+    let fixture_comment = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("sykli-verdict-comment.v1.fixture.txt"),
+    )
+    .unwrap();
+    let emitted: Vec<&str> = comment.lines().collect();
+    let captured: Vec<&str> = fixture_comment.lines().collect();
+    assert_eq!(emitted.len(), captured.len(), "comment line count drift");
+    // The static skeleton of each line — with the variable values (short
+    // oids, counts, the missing list) masked — must not drift.
+    let mask = |line: &str| {
+        let mut masked = String::new();
+        let mut rest = line;
+        while let Some(at) = rest.find(|c: char| c.is_ascii_hexdigit() || c.is_ascii_digit()) {
+            masked.push_str(&rest[..at]);
+            let run = rest[at..]
+                .find(|c: char| !(c.is_ascii_hexdigit() || c.is_ascii_digit()))
+                .unwrap_or(rest.len() - at);
+            masked.push_str(if run == 12 { "OID" } else { "N" });
+            rest = &rest[at + run..];
+        }
+        masked.push_str(rest);
+        masked
+    };
+    for (emitted, captured) in emitted.iter().zip(captured.iter()) {
+        assert_eq!(
+            mask(emitted),
+            mask(captured),
+            "comment line drift: {emitted:?} vs {captured:?}"
+        );
+    }
+    world.done();
 }
 
 /// A scratch repository mirroring the fixture captures: a contract of two

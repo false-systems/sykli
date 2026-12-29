@@ -1,0 +1,483 @@
+//! Hermetic tests for `sykli review --pr N` and `sykli status --pr N --json`
+//! (WP-13 slice 1): a bare origin in a temporary directory, a pull request
+//! ref pushed to it, a fake `gh` on PATH that logs its argv and answers
+//! canned JSON, and a fake `codex` reviewer outside every temporary
+//! directory. No real GitHub and no real pull request is ever touched.
+#![cfg(unix)]
+
+#[path = "support/prworld.rs"]
+mod prworld;
+
+use prworld::{REVIEWS, World, exit, text};
+use std::fs;
+
+fn note_level(note: &str) -> String {
+    let note: serde_json::Value = serde_json::from_str(note).unwrap();
+    note["level"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn review_pr_publishes_the_note_and_posts_one_parseable_comment() {
+    let world = World::new("happy");
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 0);
+
+    // The note is on the head tree, here and published to the shared ref.
+    let local = world.local_note(&world.head_tree()).expect("a local note");
+    let record: serde_json::Value = serde_json::from_str(&local).unwrap();
+    assert_eq!(record["schema"], "sykli-review.v1");
+    assert_eq!(record["level"], "fine");
+    assert_eq!(record["head"], serde_json::json!(world.head()));
+    assert_eq!(record["base"], serde_json::json!(world.base()));
+    assert_eq!(record["tree"], serde_json::json!(world.head_tree()));
+    let remote = world
+        .remote_note(&world.head_tree())
+        .expect("a published note");
+    assert_eq!(note_level(&remote), "fine");
+    assert!(
+        world.remote_notes().contains(REVIEWS),
+        "remote notes: {}",
+        world.remote_notes()
+    );
+
+    // One verdict comment, posted through gh with the parseable block.
+    let log = world.gh_log();
+    assert_eq!(log.matches("pr comment").count(), 1, "{log}");
+    let comment = world.last_comment();
+    assert!(
+        comment.starts_with("<!-- sykli-verdict:v1 -->\n"),
+        "{comment}"
+    );
+    assert!(comment.contains("## sykli review: fine\n"), "{comment}");
+    assert!(
+        comment.contains(&format!(
+            "head: {} base: {} (fresh)\n",
+            &world.head()[..12],
+            &world.base()[..12]
+        )),
+        "{comment}"
+    );
+    assert!(
+        comment.contains("findings: 0 blocking · 0 look\n"),
+        "{comment}"
+    );
+    assert!(
+        comment.ends_with("<!-- /sykli-verdict:v1 -->\n"),
+        "{comment}"
+    );
+
+    // The review ran in a worktree of its own, removed after: the clone
+    // lists only its own worktree, and the PR head ref was fetched.
+    let worktrees = prworld::git(&world.work, &["worktree", "list", "--porcelain"]);
+    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    let fetched = prworld::git(&world.work, &["rev-parse", "refs/sykli/pr/332/head"]);
+    assert_eq!(fetched, world.head());
+    assert_eq!(world.reviews(), 1);
+    world.done();
+}
+
+#[test]
+fn a_blocking_review_exits_1_and_comments_blocking() {
+    let world = World::new("blocking");
+    let out = world.sykli(
+        &["review", "--pr", "332"],
+        &[(
+            "FAKE_REPLY",
+            "- [blocking] file.txt:1: wrong.\nREVIEW: blocking",
+        )],
+    );
+    exit(&out, 1);
+    let comment = world.last_comment();
+    assert!(comment.contains("## sykli review: blocking\n"), "{comment}");
+    assert!(
+        comment.contains("findings: 1 blocking · 0 look\n"),
+        "{comment}"
+    );
+    // A blocking review still blocks landing: re-review is missing, and the
+    // gate is unproven in this clone (no run of the head yet).
+    assert!(comment.contains("missing: re-review, gate\n"), "{comment}");
+    let remote = world
+        .remote_note(&world.head_tree())
+        .expect("a published note");
+    assert_eq!(note_level(&remote), "blocking");
+    world.done();
+}
+
+#[test]
+fn a_fork_pr_is_advisory_only() {
+    let world = World::new("fork");
+    world.set_cross(true);
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 0);
+    let said = text(&out.stderr);
+    assert!(said.contains("advisory only"), "{said}");
+    assert!(said.contains("skipped"), "{said}");
+    // No comment, no publication.
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    assert_eq!(world.remote_notes(), "");
+    assert!(
+        world.local_note(&world.head_tree()).is_some(),
+        "the note is kept locally"
+    );
+
+    // A blocking verdict on a fork still fails the workflow check.
+    let world = World::new("fork-blocking");
+    world.set_cross(true);
+    let out = world.sykli(
+        &["review", "--pr", "332"],
+        &[(
+            "FAKE_REPLY",
+            "- [blocking] file.txt:1: wrong.\nREVIEW: blocking",
+        )],
+    );
+    exit(&out, 1);
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    assert_eq!(world.remote_notes(), "");
+    world.done();
+}
+
+#[test]
+fn an_unresolvable_pr_exits_2_without_writing_anything() {
+    let world = World::new("unresolvable");
+    let out = world.sykli(&["review", "--pr", "332"], &[("FAKE_GH_VIEW_EXIT", "1")]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("no review happened"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(world.local_note(&world.head_tree()).is_none());
+    assert_eq!(world.remote_notes(), "");
+    assert!(!world.gh_log().contains("pr comment"));
+    // The fetch never ran: no PR ref was created.
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", "refs/sykli/pr/332/head"])
+        .current_dir(&world.work)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "the PR ref should not exist");
+    world.done();
+}
+
+#[test]
+fn a_pr_that_moved_during_resolution_is_refused() {
+    let world = World::new("moved");
+    // gh reports a head that is not what refs/pull/332/head resolves to.
+    let view = serde_json::json!({
+        "number": 332, "state": "open", "baseRefName": "main",
+        "baseRefOid": world.base(), "headRefOid": world.base(),
+        "isCrossRepository": false,
+        "url": "https://github.com/false-systems/sykli/pull/332",
+    });
+    fs::write(
+        world.gh_dir.join("pr-view.json"),
+        serde_json::to_string(&view).unwrap(),
+    )
+    .unwrap();
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("moved during resolution"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(world.local_note(&world.head_tree()).is_none());
+    assert!(!world.gh_log().contains("pr comment"));
+    world.done();
+}
+
+#[test]
+fn a_failed_comment_is_a_visible_failure() {
+    let world = World::new("comment-fails");
+    let out = world.sykli(&["review", "--pr", "332"], &[("FAKE_GH_COMMENT_EXIT", "1")]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("verdict comment could not be posted"),
+        "{}",
+        text(&out.stderr)
+    );
+    // The note was published before the comment was attempted.
+    assert!(world.remote_note(&world.head_tree()).is_some());
+    world.done();
+}
+
+#[test]
+fn a_failed_publication_posts_no_comment() {
+    let world = World::new("publish-fails");
+    // The remote refuses writes (recursively: git writes into its
+    // subdirectories): fetches still read, the push of the notes fails.
+    let origin = world.origin();
+    let readonly = std::process::Command::new("chmod")
+        .args(["-R", "a-w"])
+        .arg(&origin)
+        .output()
+        .unwrap();
+    assert!(readonly.status.success());
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    let said = text(&out.stderr);
+    assert!(said.contains("could not be published"), "{said}");
+    assert!(!world.gh_log().contains("pr comment"), "{}", world.gh_log());
+    let restore = std::process::Command::new("chmod")
+        .args(["-R", "u+w"])
+        .arg(&origin)
+        .output()
+        .unwrap();
+    assert!(restore.status.success());
+    world.done();
+}
+
+#[test]
+fn every_run_reviews_fresh() {
+    // A CI re-run (workflow_dispatch) must produce a fresh note: the kept
+    // note does not answer, the reviewer starts again, a second comment is
+    // posted.
+    let world = World::new("rerun");
+    let first = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&first, 0);
+    let first_note = world.local_note(&world.head_tree()).unwrap();
+    let second = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&second, 0);
+    assert_eq!(world.reviews(), 2, "the kept note must not answer a re-run");
+    assert_eq!(world.gh_log().matches("pr comment").count(), 2);
+    let second_note = world.local_note(&world.head_tree()).unwrap();
+    let first: serde_json::Value = serde_json::from_str(&first_note).unwrap();
+    let second: serde_json::Value = serde_json::from_str(&second_note).unwrap();
+    assert_eq!(first["head"], second["head"]);
+    assert!(
+        second["at"].as_u64().unwrap() >= first["at"].as_u64().unwrap(),
+        "a fresh note is recorded no earlier than the one it replaces"
+    );
+    world.done();
+}
+
+#[test]
+fn status_pr_reports_a_fresh_review_gate_and_ci() {
+    let world = World::new("status-happy");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schema"], "sykli-status-pr.v1");
+    assert_eq!(doc["pr"], 332);
+    assert_eq!(doc["head"], serde_json::json!(world.head()));
+    assert_eq!(doc["base"], serde_json::json!(world.base()));
+    assert_eq!(doc["head_tree"], serde_json::json!(world.head_tree()));
+    assert_eq!(doc["review"]["state"], "fresh");
+    assert_eq!(doc["review"]["level"], "fine");
+    assert_eq!(doc["review"]["findings"]["blocking"], 0);
+    assert_eq!(doc["review"]["findings"]["look"], 0);
+    assert_eq!(
+        doc["review"]["note_tree"],
+        serde_json::json!(world.head_tree())
+    );
+    assert!(doc["review"]["at"].as_u64().unwrap() > 0);
+    assert_eq!(doc["review"]["overruled"], false);
+    assert_eq!(doc["gate"]["state"], "proven");
+    assert!(
+        doc["gate"]["receipt"]
+            .as_str()
+            .is_some_and(|receipt| receipt.starts_with("rcpt_")),
+        "{}",
+        doc["gate"]
+    );
+    assert_eq!(doc["ci"]["state"], "green");
+    assert_eq!(doc["missing"], serde_json::json!([]));
+    assert_eq!(doc["warnings"], serde_json::json!([]));
+    world.done();
+}
+
+#[test]
+fn status_pr_reads_stale_when_the_base_moved() {
+    let world = World::new("status-stale");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+    // The base branch moves ahead; gh reports the new tip.
+    prworld::git(&world.work, &["checkout", "--quiet", "main"]);
+    fs::write(world.work.join("file.txt"), "ok one\nok base\n").unwrap();
+    prworld::commit(&world.work, "base moves");
+    prworld::git(&world.work, &["push", "--quiet", "origin", "main"]);
+    prworld::git(&world.work, &["checkout", "--quiet", "pr-work"]);
+    world.refresh();
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["review"]["state"], "stale", "{doc}");
+    assert_eq!(doc["review"]["level"], "fine");
+    assert!(
+        doc["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("re-review")),
+        "{doc}"
+    );
+    world.done();
+}
+
+#[test]
+fn status_pr_reads_unknown_unreviewed_and_unreadable() {
+    let world = World::new("status-states");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+
+    // A clone that has not fetched notes cannot see the review: unknown.
+    let other = world.clone("other");
+    let out = world.sykli_in(&other, &["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["review"]["state"], "unknown", "{doc}");
+    assert!(doc["review"]["level"].is_null());
+    assert!(
+        doc["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap_or("").contains("not fetched")),
+        "{doc}"
+    );
+
+    // The notes ref here, but no note on the head tree: unreviewed.
+    prworld::git(
+        &world.work,
+        &["notes", "--ref", REVIEWS, "remove", &world.head_tree()],
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["review"]["state"], "unreviewed", "{doc}");
+    assert!(doc["review"]["level"].is_null());
+
+    // A note that is not a review: unreadable, never fine.
+    prworld::git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-f",
+            "-m",
+            "not json",
+            &world.head_tree(),
+        ],
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["review"]["state"], "unreadable", "{doc}");
+    assert!(doc["review"]["level"].is_null());
+    assert!(
+        doc["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("re-review")),
+        "{doc}"
+    );
+    world.done();
+}
+
+#[test]
+fn status_pr_reads_the_ci_states() {
+    let world = World::new("status-ci");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+
+    world.set_check_runs(
+        r#"{"total_count":1,"check_runs":[{"name":"Gate","status":"completed","conclusion":"failure"}]}"#,
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["ci"]["state"], "failing", "{doc}");
+    assert!(
+        doc["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("ci"))
+    );
+
+    world.set_check_runs(
+        r#"{"total_count":1,"check_runs":[{"name":"Gate","status":"in_progress","conclusion":null}]}"#,
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["ci"]["state"], "pending", "{doc}");
+
+    // An unread answer is unknown with a warning, never green.
+    let out = world.sykli(
+        &["status", "--pr", "332", "--json"],
+        &[("FAKE_GH_API_EXIT", "1")],
+    );
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["ci"]["state"], "unknown", "{doc}");
+    assert!(
+        doc["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap_or("").contains("CI checks")),
+        "{doc}"
+    );
+    world.done();
+}
+
+#[test]
+fn status_pr_judges_the_owner_word() {
+    let world = World::with("status-person", prworld::CONTRACT_PERSON, "ok two\n");
+    exit(&world.sykli(&["review", "--pr", "332"], &[]), 0);
+    // The change touches file.txt, which land.person covers, and no
+    // approval note answers: the owner's word is missing.
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        doc["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("owner-word")),
+        "{doc}"
+    );
+    // A person's approval of the head tree against this base answers it.
+    world.approve_as_a_person(&world.base());
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        !doc["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("owner-word")),
+        "{doc}"
+    );
+    world.done();
+}
+
+#[test]
+fn status_pr_outside_a_repository_exits_2() {
+    let world = World::new("status-norepo");
+    let out = world.sykli_in(Path::new("/"), &["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 2);
+    world.done();
+}
+
+use std::path::Path;
+
+/// Capture the contract fixtures from the happy path. Ignored: it writes
+/// into the repository, so it runs only on demand
+/// (`cargo test --test pr -- --ignored capture_the_fixtures`), when the
+/// emitter's output is meant to become the wire example.
+#[test]
+#[ignore]
+fn capture_the_fixtures() {
+    let (world, document, comment) = prworld::happy_path("capture");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::write(
+        root.join("fixtures/sykli-status-pr.v1.fixture.json"),
+        serde_json::to_string_pretty(&document).unwrap() + "\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("fixtures/sykli-verdict-comment.v1.fixture.txt"),
+        comment,
+    )
+    .unwrap();
+    world.done();
+}

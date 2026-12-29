@@ -63,3 +63,44 @@ jobs:
           components: clippy, rustfmt
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  # WP-13 (W-2…W-5, ratified 2026-12-29): review every pull request without
+  # manual action. The job runs `sykli review --pr N`, which fetches
+  # refs/pull/N/head, reviews base…head exactly like a local review in a
+  # detached worktree at the head, publishes the sykli-review.v1 note on the
+  # head tree to the shared refs/notes/sykli/review, and posts the verdict as
+  # one parseable comment (sykli-verdict-comment.v1). The write permissions
+  # are scoped to this job only; the gate and windows jobs keep the
+  # workflow's contents: read.
+  #
+  # The runner needs a reviewer agent on PATH (`codex` or `claude`, as
+  # `sykli review` finds them): without one the command fails closed —
+  # exit 2, a failed check, said on the log — rather than passing silently.
+  # Fork pull requests are advisory-only by design (W-4): the command skips
+  # the comment and the note publication with log lines, and a blocking
+  # verdict still exits 1 so the check fails visibly.
+  review-pr:
+    name: Review (pull request)
+    # Only pull request events carry a PR number. A re-run of a pull request
+    # run keeps the event, so it reviews fresh again (a fresh note); pushes
+    # to main and manual dispatches have no PR and skip this job.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # publish the review note to refs/notes/sykli/review
+      pull-requests: write # post the single verdict comment
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The pull request's head, as every checkout in this workflow
+          # names it (tests/boundary.rs pins the expression).
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85"
+      - run: cargo build --locked
+      - name: sykli review --pr
+        run: ./target/debug/sykli review --pr ${{ github.event.pull_request.number }}
+        env:
+          GH_TOKEN: ${{ github.token }}

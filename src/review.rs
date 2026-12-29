@@ -62,9 +62,9 @@ const EARLIER_LIMIT: usize = 200;
 /// Where reviews are kept: one note per tree.
 pub(crate) const NOTES: &str = "refs/notes/sykli/review";
 
-const FINE: u8 = 0;
-const BLOCKING: u8 = 1;
-const NO_REVIEW: u8 = 2;
+pub(crate) const FINE: u8 = 0;
+pub(crate) const BLOCKING: u8 = 1;
+pub(crate) const NO_REVIEW: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -739,6 +739,39 @@ pub(crate) fn review(
     reviewer: Reviewer<'_>,
     harnesses: &Harnesses,
 ) -> Result<Option<Record>, String> {
+    review_with_reuse(
+        root, base_ref, installed, forbidden, reviewer, harnesses, true,
+    )
+}
+
+/// The review a CI run of a pull request asks for: the same review, but
+/// always fresh — a kept note does not answer, so a re-run produces a fresh
+/// note (WP-13 slice 1 acceptance).
+pub(crate) fn review_fresh(
+    root: &Path,
+    base_ref: &str,
+    installed: Find<'_>,
+    forbidden: &Forbidden,
+    reviewer: Reviewer<'_>,
+    harnesses: &Harnesses,
+) -> Result<Option<Record>, String> {
+    review_with_reuse(
+        root, base_ref, installed, forbidden, reviewer, harnesses, false,
+    )
+}
+
+fn review_with_reuse(
+    root: &Path,
+    base_ref: &str,
+    installed: Find<'_>,
+    forbidden: &Forbidden,
+    reviewer: Reviewer<'_>,
+    harnesses: &Harnesses,
+    // Whether a kept review of this tree against this base answers instead
+    // of a fresh one. A local review reuses (the same change is not
+    // reviewed twice); `review --pr` does not.
+    reuse_kept: bool,
+) -> Result<Option<Record>, String> {
     if uncommitted(root)? {
         return Err(
             "uncommitted or untracked files here: a review is of a commit, so commit first".into(),
@@ -755,15 +788,17 @@ pub(crate) fn review(
     // another base is another diff. One without the reviewer's evidence (a
     // note written by hand, or by an older sykli) is not a review the hook
     // takes, so it is not taken here either: it is reviewed again.
-    if let Some(kept) = read_record(root, &tree)? {
-        if kept.base == base && unproven(&kept, forbidden).is_none() {
-            return Ok(Some(kept));
-        }
-        if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
-            return Err(
-                "existing review cannot be reused; run `sykli review` explicitly to refresh it"
-                    .into(),
-            );
+    if reuse_kept {
+        if let Some(kept) = read_record(root, &tree)? {
+            if kept.base == base && unproven(&kept, forbidden).is_none() {
+                return Ok(Some(kept));
+            }
+            if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
+                return Err(
+                    "existing review cannot be reused; run `sykli review` explicitly to refresh it"
+                        .into(),
+                );
+            }
         }
     }
     let range = format!("{base}..{head}");
@@ -1892,7 +1927,7 @@ fn interpreter_of(script: &Path, search: &std::ffi::OsStr) -> Result<Option<Path
 /// What `review` may start, from what is on PATH: each refused program is
 /// said on stderr and never started, and with none left that a review may
 /// start, the refusals are why no review happens.
-fn reviewers(found: Found) -> Result<Vec<Installed>, String> {
+pub(crate) fn reviewers(found: Found) -> Result<Vec<Installed>, String> {
     for refusal in &found.refused {
         eprintln!("review: not a reviewer: {refusal}");
     }

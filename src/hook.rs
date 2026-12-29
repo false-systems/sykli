@@ -897,7 +897,27 @@ fn share(
             )
         })?;
     }
+    share_notes(root, destination, refs)
+}
+
+/// Take in the sykli notes `destination` holds beside this clone's and push
+/// the notes refs `refs` names back to it, so a note written here (a review
+/// of a pull request head, say) reaches the clones that land (WP-13 W-5).
+/// Where both hold a note for one tree, this clone's stays; when the remote
+/// moved meanwhile, the notes are taken in again and the push tried once
+/// more. Returns the notes refs pushed. That push runs the pre-push hook
+/// again, for notes refs only, which pass at once.
+#[cfg(unix)]
+pub(crate) fn share_notes(
+    root: &Path,
+    destination: &str,
+    refs: &[&'static str],
+) -> Result<Vec<&'static str>, String> {
+    use crate::review;
     let kept = take_in(root, destination, refs)?;
+    if kept.is_empty() {
+        return Err("no sykli notes here to share: nothing was written".to_string());
+    }
     let mut push = vec!["push", "--quiet", destination];
     push.extend(kept.iter().copied());
     if review::git(root, &push).is_ok() {

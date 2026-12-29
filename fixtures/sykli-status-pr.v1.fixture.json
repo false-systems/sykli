@@ -1,0 +1,29 @@
+{
+  "base": "6d1c3464b70a4fcaca7181c2ebd71250fb58dee4",
+  "ci": {
+    "state": "pending"
+  },
+  "gate": {
+    "receipt": "rcpt_be3b6ac6301ff5d69c7ba0d968d6c4f0a9e326c596766b9e49a4009ad646e4b8",
+    "state": "proven"
+  },
+  "head": "33f4f8c1009abcf6c7cb2d330ffbcfc920ae7dbe",
+  "head_tree": "166b36c9936ec93fd2f2ce51c67b627b9287543e",
+  "missing": [
+    "ci"
+  ],
+  "pr": 332,
+  "review": {
+    "at": 1798508569,
+    "findings": {
+      "blocking": 0,
+      "look": 0
+    },
+    "level": "fine",
+    "note_tree": "166b36c9936ec93fd2f2ce51c67b627b9287543e",
+    "overruled": false,
+    "state": "fresh"
+  },
+  "schema": "sykli-status-pr.v1",
+  "warnings": []
+}
