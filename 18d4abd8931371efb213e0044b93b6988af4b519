@@ -1,0 +1,34 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "18d4abd8931371efb213e0044b93b6988af4b519",
+  "head": "7cdbe32da15d5e933d2220075326d2f3131d3e9b",
+  "base": "a9320ce708fe9929e5fb0e5a53c45c7090affdfd",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": ".github/workflows/ci.yml:187 The earlier runner-security blocker remains because a same-repository PR can bypass [GitHub’s job-level environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idenvironment) and execute as yair with access to the owner's credentials."
+    },
+    {
+      "level": "look",
+      "text": "tests/boundary.rs:1032 The comment still claims the owner's acceptance is pinned even though the latest commit removed that assertion."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798575150,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "2070d1d4429941acf4ae15838c433c64ab4b0139"
+}
