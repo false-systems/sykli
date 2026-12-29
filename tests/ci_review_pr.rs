@@ -1,7 +1,11 @@
 //! Hermetic functional tests for the `review-pr` job's run scripts
-//! (`.github/workflows/ci.yml`, WP-13 / sykli#172, landed in PR #174 and
+//! (`.github/workflows/ci.yml`, WP-13 / sykli#172, landed in PR #174,
 //! pivoted to the self-hosted runner with the runner user's existing codex
-//! login in PR #175).
+//! login in PR #175, and hardened in PR #178 after two real runner
+//! failures: the build step now uses a per-run worktree dir, prunes stale
+//! registrations, pins the target dir inside the worktree, copies the
+//! binary by absolute path, fails closed when the build produced no binary,
+//! and removes the worktree through an EXIT trap on every path).
 //!
 //! The boundary tests pin the workflow's static shape — substrings and their
 //! positions — but a pin cannot prove what a shell script *does*. These tests
@@ -50,9 +54,12 @@ exit "${FAKE_REVIEW_EXIT:-0}"
 
 /// The `git` stub: logs argv, then answers the subcommands the job's
 /// scripts use from `FAKE_GIT_*` variables. `worktree add` really creates
-/// the directory so the build step's `cd` succeeds; `cat-file -e` exits
-/// with `$FAKE_GIT_CATFILE_EXIT` so a base that cannot provide the command
-/// can be simulated.
+/// the directory so the build step's `cd` succeeds, and exits with
+/// `$FAKE_GIT_WORKTREE_EXIT` so a failed add can be simulated; `worktree
+/// remove` really deletes the directory so the build step's EXIT-trap
+/// cleanup is observable; `worktree prune` is a logged no-op; `cat-file -e`
+/// exits with `$FAKE_GIT_CATFILE_EXIT` so a base that cannot provide the
+/// command can be simulated.
 const GIT_STUB: &str = r#"#!/bin/sh
 echo "git $*" >> "$STUB_LOG"
 case "$1" in
@@ -61,22 +68,44 @@ cat-file)
   ;;
 worktree)
   shift
-  if [ "${1:-}" = "add" ]; then
+  case "${1:-}" in
+  prune)
+    exit 0
+    ;;
+  add)
     shift
-  fi
-  while [ $# -gt 0 ]; do
-    case "$1" in
-    --*)
-      shift
-      ;;
-    *)
-      mkdir -p "$1"
-      shift
-      break
-      ;;
-    esac
-  done
-  exit "${FAKE_GIT_WORKTREE_EXIT:-0}"
+    while [ $# -gt 0 ]; do
+      case "$1" in
+      --*)
+        shift
+        ;;
+      *)
+        mkdir -p "$1"
+        break
+        ;;
+      esac
+    done
+    exit "${FAKE_GIT_WORKTREE_EXIT:-0}"
+    ;;
+  remove)
+    shift
+    while [ $# -gt 0 ]; do
+      case "$1" in
+      --*)
+        shift
+        ;;
+      *)
+        rm -rf "$1"
+        break
+        ;;
+      esac
+    done
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+  esac
   ;;
 ls-remote)
   exit "${FAKE_GIT_LSREMOTE_EXIT:-0}"
@@ -122,24 +151,34 @@ baseRefOid)
 esac
 "#;
 
-/// The `cargo` stub: logs argv and its working directory, and "builds" the
-/// fake reviewing binary into `target/debug/sykli` of the current directory,
-/// so the build step's real `cp` has something to copy. The cwd line is what
-/// pins the workflow's `cd` into the base worktree functionally: without it
-/// the stub would build in whatever directory it inherited and the relative
-/// `cp` would still succeed.
+/// The `cargo` stub: logs argv, its working directory and the target dir
+/// it was given, and "builds" the fake reviewing binary into
+/// `$CARGO_TARGET_DIR/debug/sykli` — or `target/debug/sykli` of the current
+/// directory when no target dir is pinned, as cargo itself resolves it — so
+/// the build step's `cp` has something to copy. The cwd and target lines
+/// pin the workflow's `cd "$base_dir"` and `CARGO_TARGET_DIR="$base_dir/target"`
+/// functionally: without them the stub would build in whatever directory
+/// it inherited and the copy would still succeed. `FAKE_CARGO_EXIT`
+/// simulates a failed build; `FAKE_CARGO_NO_BIN=1` simulates a build that
+/// succeeds but produces no binary (the step's fail-closed `[ ! -f "$bin" ]`
+/// path, PR #178).
 fn cargo_stub() -> String {
     format!(
         r#"#!/bin/sh
 echo "cargo $*" >> "$STUB_LOG"
 echo "cwd $(pwd)" >> "$STUB_LOG"
+echo "target ${{CARGO_TARGET_DIR:-unset}}" >> "$STUB_LOG"
 if [ "${{FAKE_CARGO_EXIT:-0}}" != "0" ]; then
   exit "$FAKE_CARGO_EXIT"
 fi
-mkdir -p target/debug
-cat > target/debug/sykli <<'SYKLI_EOF'
+if [ "${{FAKE_CARGO_NO_BIN:-0}}" = "1" ]; then
+  exit 0
+fi
+out="${{CARGO_TARGET_DIR:-target}}"
+mkdir -p "$out/debug"
+cat > "$out/debug/sykli" <<'SYKLI_EOF'
 {FAKE_REVIEW_BINARY}SYKLI_EOF
-chmod +x target/debug/sykli
+chmod +x "$out/debug/sykli"
 exit 0
 "#
     )
@@ -217,9 +256,12 @@ impl World {
         // the stubs and scripts invoke, linked into `bin` from wherever the
         // host keeps them. `touch` is linked so the injection scenarios'
         // sentinel files COULD be created if an injected command ever
-        // executed — without it those assertions would be vacuous. `jq` is
-        // linked on demand by `with_jq`.
-        for tool in ["mkdir", "cat", "chmod", "cp", "printf", "pwd", "touch"] {
+        // executed — without it those assertions would be vacuous; `rm` so
+        // the git stub's `worktree remove` really deletes the per-run
+        // directory. `jq` is linked on demand by `with_jq`.
+        for tool in [
+            "mkdir", "cat", "chmod", "cp", "printf", "pwd", "touch", "rm",
+        ] {
             world.link_tool(tool);
         }
         world
@@ -378,6 +420,23 @@ fn code(output: &Output) -> i32 {
     output.status.code().unwrap_or(-1)
 }
 
+/// The byte position of `needle` in the stub log, panicking with the log
+/// when it is absent — used for position (not just presence) assertions.
+fn position(log: &str, needle: &str) -> usize {
+    log.find(needle)
+        .unwrap_or_else(|| panic!("{needle:?} not in log:\n{log}"))
+}
+
+/// The per-run worktree directory the build step names for the given run
+/// id and attempt (PR #178: the self-hosted runner reuses its checkout and
+/// $RUNNER_TEMP across runs, so a fixed path collides with the previous
+/// run's registration — the second real run failed exactly there).
+fn per_run_worktree(world: &World, run_id: &str, attempt: &str) -> PathBuf {
+    world
+        .runner_temp
+        .join(format!("base-sykli-{run_id}-{attempt}"))
+}
+
 #[test]
 fn path_step_writes_the_portable_path_from_the_runner_home() {
     // The first step builds PATH from the runner user's HOME so the same
@@ -517,7 +576,9 @@ fn resolve_compares_the_event_head_and_fails_closed_when_the_pr_moved() {
 fn build_fails_closed_when_the_base_cannot_provide_the_command() {
     let script = run_script("Build the reviewing sykli");
     // The base does not carry src/pr.rs: no trusted binary can be built and
-    // building the head is refused — no worktree, no cargo, no binary.
+    // building the head is refused — no prune, no worktree, no cargo, no
+    // binary. The EXIT trap is armed only after this check (PR #178), so no
+    // cleanup runs on this path either.
     let world = World::new("base-lacks-command");
     let out = world.run(
         &script,
@@ -536,48 +597,86 @@ fn build_fails_closed_when_the_base_cannot_provide_the_command() {
     let log = world.log();
     assert!(log.contains("git cat-file -e bbbb:src/pr.rs"), "{log}");
     assert!(!log.contains("cargo"), "the head is never built: {log}");
-    assert!(!log.contains("worktree"), "no worktree is added: {log}");
+    assert!(!log.contains("worktree"), "no worktree is touched: {log}");
     assert!(!world.runner_temp.join("sykli-review").exists());
 
-    // The worktree cannot be added: the step fails before any build runs.
+    // The worktree cannot be added (PR #178: the reused checkout still
+    // holds the previous run's registration): the prune ran first, the add
+    // failed, and the EXIT trap still removes the per-run directory while
+    // preserving the add's exit code.
     let world = World::new("worktree-fails");
+    let base_dir = per_run_worktree(&world, "12345", "2");
     let out = world.run(
         &script,
         &[
             ("PR_NUMBER", "332"),
             ("PR_BASE_SHA", "bbbb"),
+            ("GITHUB_RUN_ID", "12345"),
+            ("GITHUB_RUN_ATTEMPT", "2"),
             ("FAKE_GIT_WORKTREE_EXIT", "1"),
         ],
     );
-    assert_ne!(code(&out), 0, "a failed worktree add must fail the step");
-    assert!(
-        !world.log().contains("cargo"),
-        "nothing is built: {}",
-        world.log()
+    assert_eq!(
+        code(&out),
+        1,
+        "the add's exit code is preserved through the trap: {}",
+        text(&out.stderr)
     );
+    let log = world.log();
+    let prune = position(&log, "git worktree prune");
+    let add = position(
+        &log,
+        &format!("git worktree add --detach {} bbbb", base_dir.display()),
+    );
+    assert!(prune < add, "the prune runs before the add: {log}");
+    assert!(
+        log.contains(&format!(
+            "git worktree remove --force {}",
+            base_dir.display()
+        )),
+        "the trap still cleans up after the failed add: {log}"
+    );
+    assert!(!log.contains("cargo"), "nothing is built: {log}");
+    assert!(!base_dir.exists(), "the trap removed the per-run worktree");
+    assert!(!world.runner_temp.join("sykli-review").exists());
 }
 
 #[test]
 fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
     let script = run_script("Build the reviewing sykli");
-    // A pull_request event names the base sha: the worktree is added at
-    // that commit, the build runs inside it, and the binary is copied out.
+    // A pull_request event names the base sha. PR #178 hardened this step
+    // after two real runner failures: the worktree dir is per-run (run id +
+    // attempt, defaulting to the PID), stale registrations are pruned
+    // before the add, the target dir is pinned inside the worktree, the
+    // binary is copied by absolute path, and an EXIT trap removes the
+    // worktree on every path.
     let world = World::new("base-build");
-    let out = world.run(&script, &[("PR_NUMBER", "332"), ("PR_BASE_SHA", "bbbb")]);
+    let base_dir = per_run_worktree(&world, "12345", "2");
+    let out = world.run(
+        &script,
+        &[
+            ("PR_NUMBER", "332"),
+            ("PR_BASE_SHA", "bbbb"),
+            ("GITHUB_RUN_ID", "12345"),
+            ("GITHUB_RUN_ATTEMPT", "2"),
+        ],
+    );
     assert_eq!(code(&out), 0, "{}", text(&out.stderr));
     let log = world.log();
-    let base_worktree = world.runner_temp.join("base-sykli");
-    assert!(
-        log.contains(&format!(
-            "git worktree add --detach {} bbbb",
-            base_worktree.display()
-        )),
-        "{log}"
+    let prune = position(&log, "git worktree prune");
+    let add = position(
+        &log,
+        &format!("git worktree add --detach {} bbbb", base_dir.display()),
     );
+    assert!(prune < add, "the prune runs before the add: {log}");
     assert!(log.contains("cargo build --locked"), "{log}");
     assert!(
-        log.contains(&format!("cwd {}", base_worktree.display())),
+        log.contains(&format!("cwd {}", base_dir.display())),
         "the build runs inside the base worktree, not the checkout: {log}"
+    );
+    assert!(
+        log.contains(&format!("target {}/target", base_dir.display())),
+        "the target dir is pinned inside the per-run worktree: {log}"
     );
     let binary = world.runner_temp.join("sykli-review");
     assert!(
@@ -585,11 +684,29 @@ fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
         "the built binary is copied to $RUNNER_TEMP"
     );
     assert_eq!(fs::read_to_string(&binary).unwrap(), FAKE_REVIEW_BINARY);
+    let remove = position(
+        &log,
+        &format!("git worktree remove --force {}", base_dir.display()),
+    );
+    assert!(remove > add, "the trap cleanup runs after the build: {log}");
+    assert!(
+        !base_dir.exists(),
+        "the trap removed the per-run worktree on the way out"
+    );
 
     // A manual dispatch names no base sha: it is resolved read-only through
     // the bounded `gh` read, so the trust boundary holds on that path too.
     let world = World::new("dispatch-base");
-    let out = world.run(&script, &[("PR_NUMBER", "332"), ("FAKE_GH_BASE", "cccc")]);
+    let base_dir = per_run_worktree(&world, "777", "1");
+    let out = world.run(
+        &script,
+        &[
+            ("PR_NUMBER", "332"),
+            ("FAKE_GH_BASE", "cccc"),
+            ("GITHUB_RUN_ID", "777"),
+            ("GITHUB_RUN_ATTEMPT", "1"),
+        ],
+    );
     assert_eq!(code(&out), 0, "{}", text(&out.stderr));
     let log = world.log();
     assert!(
@@ -600,17 +717,107 @@ fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
     assert!(
         log.contains(&format!(
             "git worktree add --detach {} cccc",
-            world.runner_temp.join("base-sykli").display()
+            base_dir.display()
         )),
         "{log}"
     );
     assert!(
-        log.contains(&format!(
-            "cwd {}",
-            world.runner_temp.join("base-sykli").display()
-        )),
+        log.contains(&format!("cwd {}", base_dir.display())),
         "the dispatch build also runs inside the base worktree: {log}"
     );
+    assert!(world.runner_temp.join("sykli-review").exists());
+    assert!(!base_dir.exists(), "the trap removed the per-run worktree");
+
+    // With no run id or attempt in the environment, the directory defaults
+    // to the shell's PID (twice) — still unique per run.
+    let world = World::new("run-id-default");
+    let out = world.run(&script, &[("PR_NUMBER", "332"), ("PR_BASE_SHA", "bbbb")]);
+    assert_eq!(code(&out), 0, "{}", text(&out.stderr));
+    let log = world.log();
+    let add = position(&log, "git worktree add --detach ");
+    let path = log[add + "git worktree add --detach ".len()..]
+        .split_whitespace()
+        .next()
+        .unwrap_or_else(|| panic!("no path after the add in:\n{log}"));
+    let prefix = format!("{}/base-sykli-", world.runner_temp.display());
+    let suffix = path
+        .strip_prefix(&prefix)
+        .unwrap_or_else(|| panic!("unexpected worktree path {path:?} in:\n{log}"));
+    let mut parts = suffix.split('-');
+    let first = parts.next().unwrap_or("");
+    let second = parts.next().unwrap_or("");
+    assert!(
+        !first.is_empty()
+            && first.chars().all(|c| c.is_ascii_digit())
+            && first == second
+            && parts.next().is_none(),
+        "the default dir is base-sykli-<pid>-<pid>, got {path:?} in:\n{log}"
+    );
+
+    // The build itself fails: the EXIT trap still removes the per-run
+    // worktree and the build's exit code is preserved through it.
+    let world = World::new("cargo-fails");
+    let base_dir = per_run_worktree(&world, "12345", "2");
+    let out = world.run(
+        &script,
+        &[
+            ("PR_NUMBER", "332"),
+            ("PR_BASE_SHA", "bbbb"),
+            ("GITHUB_RUN_ID", "12345"),
+            ("GITHUB_RUN_ATTEMPT", "2"),
+            ("FAKE_CARGO_EXIT", "1"),
+        ],
+    );
+    assert_eq!(
+        code(&out),
+        1,
+        "the build's exit code survives the trap: {}",
+        text(&out.stderr)
+    );
+    let log = world.log();
+    assert!(
+        log.contains(&format!(
+            "git worktree remove --force {}",
+            base_dir.display()
+        )),
+        "the trap still cleans up after a failed build: {log}"
+    );
+    assert!(!base_dir.exists(), "the trap removed the per-run worktree");
+    assert!(
+        !world.runner_temp.join("sykli-review").exists(),
+        "no binary is copied from a failed build"
+    );
+
+    // The build succeeds but produces no binary: fail closed with the W-5
+    // message (PR #178), and the trap still cleans up.
+    let world = World::new("no-binary");
+    let base_dir = per_run_worktree(&world, "12345", "2");
+    let out = world.run(
+        &script,
+        &[
+            ("PR_NUMBER", "332"),
+            ("PR_BASE_SHA", "bbbb"),
+            ("GITHUB_RUN_ID", "12345"),
+            ("GITHUB_RUN_ATTEMPT", "2"),
+            ("FAKE_CARGO_NO_BIN", "1"),
+        ],
+    );
+    assert_eq!(code(&out), 2, "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("produced no sykli binary at"),
+        "{}",
+        text(&out.stderr)
+    );
+    let log = world.log();
+    assert!(
+        log.contains(&format!(
+            "git worktree remove --force {}",
+            base_dir.display()
+        )),
+        "the trap still cleans up on the fail-closed path: {log}"
+    );
+    assert!(!base_dir.exists(), "the trap removed the per-run worktree");
+    assert!(!world.runner_temp.join("sykli-review").exists());
 }
 
 #[test]
