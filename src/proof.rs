@@ -1347,7 +1347,9 @@ mod tests {
     fn a_symbolic_link_at_the_tombstone_path_keeps_the_proof() {
         // Review fix: a link at the tombstone path is not a valid eviction
         // record; the proof is kept and the link's target is never written
-        // through.
+        // through. The target holds a VALID tombstone of this very proof,
+        // so the test fails if validation ever follows the link (a followed
+        // link would read a matching note and let the proof be deleted).
         use std::os::unix::fs::symlink;
         let common = Common::new("tombstone-link");
         let victim = Common::new("tombstone-link-victim");
@@ -1357,15 +1359,28 @@ mod tests {
         let pruned = proof_tombstones(&common.0);
         fs::create_dir_all(&pruned).unwrap();
         let target = victim.0.join("unrelated.json");
-        fs::write(&target, b"{}").unwrap();
+        let valid_note = serde_json::json!({
+            "schema": TOMBSTONE_SCHEMA,
+            "id": ids[0],
+            "pruned_at_ms": 1,
+            "subject": {"type": "commit", "id": "0".repeat(40)},
+            "verdict": "proven",
+            "recorded_at": "2026-12-28T12:00:01Z",
+        });
+        let target_bytes = serde_json::to_vec(&valid_note).unwrap();
+        fs::write(&target, &target_bytes).unwrap();
         symlink(&target, pruned.join(proof_file_name(&ids[0]))).unwrap();
         prune_proofs(&common.0, 1).unwrap();
         assert_eq!(
             kept_proofs(&common).len(),
             2,
-            "a link is not a tombstone: {ids:?}"
+            "a link is not a tombstone, even a valid one: {ids:?}"
         );
-        assert_eq!(fs::read(&target).unwrap(), b"{}", "the target is untouched");
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            target_bytes,
+            "the target is untouched"
+        );
     }
 
     #[cfg(unix)]
