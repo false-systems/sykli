@@ -748,8 +748,11 @@ fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
     // With no run id or attempt in the environment, the directory defaults
     // to the shell's PID — unique per run. Two runs in one world must name
     // different directories: a fixed-number default would collide on the
-    // reused runner, the exact failure PR #178 fixed. (Asserting the two
-    // PID parts are merely equal numerics would not catch that.)
+    // reused runner, the exact failure PR #178 fixed. Both halves of the
+    // pin are needed: the shape assertion alone accepts a fixed "0-0"
+    // (equal numerics), and the differ assertion alone accepts a default
+    // fixed for only ONE of the two variables (the other still varies) —
+    // together they pin "both default to the same per-run-varying value".
     let world = World::new("run-id-default");
     for _ in 0..2 {
         let out = world.run(&script, &[("PR_NUMBER", "332"), ("PR_BASE_SHA", "bbbb")]);
@@ -769,10 +772,9 @@ fn build_builds_inside_the_base_worktree_and_copies_the_binary() {
         assert!(
             !first.is_empty()
                 && first.chars().all(|c| c.is_ascii_digit())
-                && !second.is_empty()
-                && second.chars().all(|c| c.is_ascii_digit())
+                && first == second
                 && parts.next().is_none(),
-            "the default dir is base-sykli-<pid>-<pid>, got {path:?} in:\n{log}"
+            "the default dir is base-sykli-<pid>-<pid> (both default to the same PID), got {path:?} in:\n{log}"
         );
     }
     assert_ne!(
