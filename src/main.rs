@@ -29,6 +29,7 @@ mod init;
 mod journal;
 mod land;
 mod occurrence;
+mod proof;
 mod repo;
 mod selection;
 #[cfg(unix)]
@@ -7145,6 +7146,12 @@ pub(crate) struct Judged {
     contract: Contract,
     hash: String,
     lock: Option<String>,
+    /// The lock file's own digest (the SHA-256 of its bytes) when a lock
+    /// exists; recorded in the input snapshot beside the contract hash
+    /// (CL-02-S S-1). None when the contract runs unpinned. Read only by the
+    /// unix status surface, which emits the snapshot.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    lock_digest: Option<String>,
     outside: Option<(PathBuf, Option<String>)>,
     /// For a contract outside the repository, its directory and the
     /// contract inputs there now; None for one inside it.
@@ -7167,6 +7174,7 @@ impl Judged {
             contract,
             hash,
             lock,
+            lock_digest: digest.clone(),
             outside: outside.then(|| (path.to_path_buf(), digest)),
             contract_inputs,
         })
@@ -8340,20 +8348,23 @@ impl ContractNames {
         let (contract, _, hash) = ValidContract::parse(&bytes)
             .map_err(|error| format!("{} in commit {short}: {error}", path.display()))?
             .into_parts();
-        let lock = match blob(&self.lock)? {
-            Some(bytes) => Some(
-                pinned(
+        let (lock, lock_digest) = match blob(&self.lock)? {
+            Some(bytes) => {
+                let digest = sha256(&bytes);
+                let lock = pinned(
                     parse_lock(&bytes, &format!("sykli.lock in commit {short}"))?,
                     &path,
                 )
-                .map_err(|error| format!("commit {short}: {error}"))?,
-            ),
-            None => None,
+                .map_err(|error| format!("commit {short}: {error}"))?;
+                (Some(lock), Some(digest))
+            }
+            None => (None, None),
         };
         Ok(Judged {
             contract,
             hash,
             lock,
+            lock_digest,
             outside: None,
             contract_inputs: None,
         })
