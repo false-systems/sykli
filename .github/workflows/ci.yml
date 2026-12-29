@@ -2,10 +2,11 @@ name: CI
 
 # The Linux gate and the Windows tests run on GitHub-hosted runners; the
 # pull-request review runs on this Mac's self-hosted runner (label
-# sykli-review) so the reviewer authenticates through the Mac's existing
-# `codex login`. All three run on every pull request; the gate and tests
-# also run on main. Pull requests are still validated locally first
-# (`sykli run sykli.json`).
+# sykli-review) as the dedicated, isolated user syklirunner, so the
+# reviewer authenticates through that user's own `codex login` for the
+# owner's account. All three run on every pull request; the gate and
+# tests also run on main. Pull requests are still validated locally
+# first (`sykli run sykli.json`).
 on:
   pull_request:
   push:
@@ -107,8 +108,10 @@ jobs:
   #
   # The reviewer is the existing codex installation on this Mac
   # (/opt/homebrew/bin/codex), used as-is — nothing is installed — and
-  # authenticated through the runner user's existing `codex login`
-  # (ChatGPT subscription). The preflight fails closed — exit 2, a visible
+  # authenticated through runner user syklirunner's own `codex login`
+  # for the owner's account (ChatGPT subscription, provisioned for that
+  # user; HOME resolves to /Users/syklirunner, so the auth check below
+  # needs no override). The preflight fails closed — exit 2, a visible
   # failed check, what is missing named on the log — when codex is off
   # PATH, `codex --version` fails, or the auth file
   # (${CODEX_HOME:-$HOME/.codex}/auth.json) is absent, empty, or not
@@ -128,21 +131,30 @@ jobs:
   # keeps the review advisory-only: no verdict comment,
   # no note publication, the note kept under
   # refs/notes/sykli/review-advisory, and a blocking verdict still exits
-  # non-zero (a visible failed check). The review itself runs with the
-  # runner user's login. Same-repository pull requests get the comment and
-  # the published note once approved.
+  # non-zero (a visible failed check). The review itself runs with
+  # syklirunner's own login. Same-repository pull requests get the
+  # comment and the published note once approved.
   #
   # Runs on this Mac's self-hosted runner (label sykli-review, agent
   # False-Systems-sykli-review-1) — the gate and windows jobs stay on
-  # GitHub-hosted runners. The runner service (a LaunchAgent on this Mac)
-  # is new local infrastructure, noted for the register. Nothing is
-  # provisioned here: the Mac already has codex, node, gh, git and rustup
-  # with the repository's pinned toolchain, and on a shared development
-  # Mac no install or toolchain action may run — it must not mutate the
-  # user's rustup default or install anything. Recorded cost of the
-  # approval gate (owner decision 2026-12-29, option A): one owner
-  # approval click per run of the job as defined on main, in the Actions
-  # UI — the first real run included.
+  # GitHub-hosted runners. Owner decision 2026-12-29 (isolated runner
+  # user, answering the blocking runner-security finding): the runner
+  # service is a LaunchDaemon that boots without login and executes
+  # every job as the dedicated user syklirunner (home /Users/syklirunner,
+  # no admin, no access to yair's home or keychain) — new local
+  # infrastructure, noted for the register. Blast radius, stated
+  # honestly: the isolation bounds file, keychain and git-credential
+  # access to that user, NOT the codex login token the runner user
+  # holds for the owner's account (needed to review) — a weaponized
+  # workflow could still abuse the review quota or exfiltrate that one
+  # token. Nothing is provisioned here: the job uses the existing
+  # installations (codex and node in /opt/homebrew/bin, world-executable
+  # after provisioning; cargo from syklirunner's own rustup with the
+  # pinned 1.98 toolchain pre-installed) and installs nothing — no
+  # toolchain action runs and nothing mutates any rustup default.
+  # Recorded cost of the approval gate (owner decision 2026-12-29,
+  # option A): one owner approval click per run of the job as defined on
+  # main, in the Actions UI — the first real run included.
   review-pr:
     name: Review (pull request)
     # pull_request events (opened, synchronize, reopened) carry the pull
@@ -163,20 +175,28 @@ jobs:
     # line or add another job targeting the Mac, and GitHub has no
     # repo-wide rule forcing self-hosted jobs through an Environment.
     # The gate binds the job as main defines it; it cannot stop
-    # PR-modified workflow definitions from executing on this Mac as the
-    # runner user. That residual is the recorded risk of the ratified
-    # W-2 + W-4 design on a public repository; the owner's decision on
-    # it is recorded on sykli#172. Verified 2026-12-29 via read-only
-    # gh api: the sykli-review Environment exists on false-systems/sykli
-    # with a required_reviewers rule (reviewer yairfalse,
-    # prevent_self_review false, admins cannot bypass).
+    # PR-modified workflow definitions from executing on this Mac as
+    # syklirunner. Owner decision 2026-12-29 (isolated runner user):
+    # that residual is now bounded to what syklirunner can reach — its
+    # own home and its own codex login token for the owner's account,
+    # not yair's files, keychain or git credentials; the token itself is
+    # not bounded by the isolation (blast radius above) — a weaponized
+    # workflow could still abuse the review quota or exfiltrate that one
+    # token. Same-repository PR authors are the owner's agents; fork
+    # pull requests remain GitHub-approval-gated. Verified 2026-12-29
+    # via read-only gh api: the sykli-review Environment exists on
+    # false-systems/sykli with a required_reviewers rule (reviewer
+    # yairfalse, prevent_self_review false, admins cannot bypass).
     environment: sykli-review
-    # The runner is a LaunchAgent on this Mac: its environment is sparse,
-    # so name every tool the job needs — the existing installations.
-    # codex is a node script, so node must be on PATH too; both live in
-    # /opt/homebrew/bin on this Mac. cargo comes from the user's rustup.
+    # The runner is a LaunchDaemon on this Mac running as syklirunner:
+    # its environment is sparse, so name every tool the job needs — the
+    # existing installations. codex is a node script, so node must be on
+    # PATH too; both live in /opt/homebrew/bin (world-executable after
+    # provisioning). cargo comes from syklirunner's own rustup
+    # (/Users/syklirunner/.cargo/bin) with the pinned 1.98 toolchain
+    # pre-installed by provisioning; nothing of yair's is on PATH.
     env:
-      PATH: /Users/yair/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      PATH: /Users/syklirunner/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
     permissions:
       contents: write      # publish the review note to refs/notes/sykli/review
       pull-requests: write # post the single verdict comment
@@ -237,8 +257,10 @@ jobs:
       # than falling back to building the head: the bootstrap exception —
       # the one pull request that introduced the command built the head —
       # is history, recorded here, and deliberately not a live path.
-      # Cargo itself comes from the runner user's rustup, which reads the
-      # base worktree's rust-toolchain.toml — no toolchain action runs.
+      # Cargo itself comes from syklirunner's own rustup, which reads the
+      # base worktree's rust-toolchain.toml (1.98 with rustfmt and clippy,
+      # pre-installed by provisioning so the build is cached) — no
+      # toolchain action runs.
       - name: Build the reviewing sykli (from the base when it carries the command)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -320,7 +342,7 @@ jobs:
         run: |
           set -e
           if ! command -v codex >/dev/null 2>&1; then
-            echo "review-pr: codex is not on PATH (expected the existing /opt/homebrew/bin/codex; this job sets PATH explicitly for the sparse LaunchAgent environment): failing closed (W-5)" >&2
+            echo "review-pr: codex is not on PATH (expected the existing /opt/homebrew/bin/codex; this job sets PATH explicitly for the sparse LaunchDaemon environment): failing closed (W-5)" >&2
             exit 2
           fi
           if ! codex --version; then

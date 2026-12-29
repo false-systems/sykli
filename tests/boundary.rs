@@ -878,18 +878,39 @@ fn ci_review_job_uses_the_runner_login_and_no_secret() {
         vec!["self-hosted", "macOS", "ARM64", "sykli-review"],
         "runs-on names the Mac's self-hosted runner"
     );
-    // The LaunchAgent environment is sparse: PATH is set explicitly at job
-    // level and names the existing installations.
+    // The LaunchDaemon environment is sparse: PATH is set explicitly at
+    // job level and names the existing installations — the homebrew tools
+    // (world-executable after provisioning) and syklirunner's own rustup.
     let path = job["env"]["PATH"]
         .as_str()
-        .expect("the job sets PATH explicitly for the sparse LaunchAgent environment");
+        .expect("the job sets PATH explicitly for the sparse LaunchDaemon environment");
     assert!(
         path.contains("/opt/homebrew/bin"),
         "PATH names the existing homebrew tools (codex, node, gh)"
     );
     assert!(
-        path.contains(".cargo/bin"),
-        "PATH names the runner user's rustup cargo"
+        path.contains("/Users/syklirunner/.cargo/bin"),
+        "PATH names syklirunner's own rustup cargo"
+    );
+    assert!(
+        !path.contains("/Users/yair"),
+        "PATH relies on nothing of yair's (no yair .cargo or .rustup)"
+    );
+    // Blast radius, stated honestly (owner decision 2026-12-29, isolated
+    // runner user): the isolation bounds file, keychain and
+    // git-credential access to syklirunner, NOT the codex login token the
+    // runner user holds for the owner's account.
+    assert!(
+        ci.contains("no access to yair's home or keychain"),
+        "the comments state the runner user's isolation from yair"
+    );
+    assert!(
+        ci.contains("NOT the codex login token"),
+        "the comments state the isolation does not bound the codex token"
+    );
+    assert!(
+        ci.contains("abuse the review quota or exfiltrate"),
+        "the comments record the residual token risk honestly"
     );
     let steps = job["steps"].as_sequence().expect("review-pr has steps");
     for step in steps {
@@ -991,7 +1012,10 @@ fn ci_review_job_carries_the_owner_approval_gate_with_its_scope_stated() {
     // drop the environment line or add another self-hosted job — GitHub
     // has no repo-wide rule forcing self-hosted jobs through an
     // Environment. The comments must state both the gate and its limit
-    // (W-7: no text may overclaim what the mechanism guarantees).
+    // (W-7: no text may overclaim what the mechanism guarantees). Owner
+    // decision 2026-12-29 (isolated runner user syklirunner) bounds that
+    // residual to the runner user's own reach; the blast-radius pins live
+    // in ci_review_job_uses_the_runner_login_and_no_secret.
     // Verified 2026-12-29 via read-only gh api: the Environment exists
     // with a required_reviewers rule (reviewer yairfalse,
     // prevent_self_review false).
