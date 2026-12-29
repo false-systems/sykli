@@ -3924,6 +3924,13 @@ struct LocalCache {
     /// it without touching the environment: `set_var` is process-global and
     /// unsound beside the rest of a threaded test binary.
     receipt_budget: usize,
+    /// The evaluator identity a cache entry is bound to (D-06): the binary
+    /// `VERSION` normally, but the semantic `EVALUATOR` (S-4) when the
+    /// SYKLI_PROOF_ENVELOPES gate is on — the same identity the S-6 gated key
+    /// carries, so the key and the entry provenance agree and a release that
+    /// leaves the evaluation's semantics unchanged does not invalidate entries.
+    /// Read once here so a test can set it directly.
+    evaluator: &'static str,
 }
 
 /// Default cache budget: 1 GiB.
@@ -3954,6 +3961,20 @@ fn receipt_budget() -> usize {
         .ok()
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(DEFAULT_RECEIPT_BUDGET)
+}
+
+/// The evaluator identity a cache entry is bound to (D-06): the binary
+/// `VERSION` normally, but the semantic `EVALUATOR` (S-4) when the
+/// SYKLI_PROOF_ENVELOPES gate is on. This must agree with the identity the
+/// cache key carries — the legacy key binds `VERSION`, the S-6 gated key binds
+/// `EVALUATOR` — so the entry provenance and the key never disagree about
+/// which evaluator wrote an entry.
+fn cache_evaluator() -> &'static str {
+    if crate::proof::gate_on() {
+        crate::proof::EVALUATOR
+    } else {
+        VERSION
+    }
 }
 
 /// Receipt filenames any surviving cache entry still cites.
@@ -5946,6 +5967,7 @@ impl LocalCache {
             receipts: repository.join(".sykli/receipts"),
             budget: cache_budget(),
             receipt_budget: receipt_budget(),
+            evaluator: cache_evaluator(),
         }
     }
 
@@ -6117,8 +6139,10 @@ impl LocalCache {
         // D-06: the entry must be bound to the key it is read under and to
         // the evaluator that wrote it. An entry without complete provenance
         // (a legacy one, which does not decode above) or one copied from
-        // another key misses and the task recomputes; nothing is deleted.
-        if entry.key != key || entry.evaluator != VERSION {
+        // another key misses and the task recomputes; nothing is deleted. The
+        // evaluator identity is the one the key carries (CL-02-S S-4/S-6):
+        // `VERSION` normally, the semantic `EVALUATOR` under the gate.
+        if entry.key != key || entry.evaluator != self.evaluator {
             return Err(CacheMiss::ProvenanceInvalid);
         }
         if entry.outputs.len() != task.outputs.len()
@@ -6340,7 +6364,7 @@ impl Cache for LocalCache {
                 receipt: receipt.into(),
                 outputs,
                 key: key.clone(),
-                evaluator: VERSION.into(),
+                evaluator: self.evaluator.into(),
                 witnessed_at_ms: record.started_at_ms,
             })
             .map_err(|error| error.to_string())?;

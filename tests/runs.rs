@@ -2851,11 +2851,44 @@ fn cl02_s_cache_key_gate_legacy_entries_miss_and_the_gated_key_is_deterministic(
         let out = command.output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     };
+    // The evaluator identity recorded in each entry's entry.json (D-06
+    // provenance). Under the gate the entry is bound to the SAME semantic
+    // evaluator the v2 key carries; off the gate it is bound to the binary
+    // VERSION — so a binary update never invalidates a gated entry (S-4).
+    let evaluators = |cache: &Path| {
+        let mut out = Vec::new();
+        if let Ok(rd) = fs::read_dir(cache) {
+            for entry in rd.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    if let Ok(bytes) = fs::read(entry.path().join("entry.json")) {
+                        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+                            if let Some(evaluator) = value["evaluator"].as_str() {
+                                out.push(evaluator.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    };
+    // The semantic evaluator identity (proof::EVALUATOR), which the v2 key and
+    // — under the gate — the entry provenance both carry.
+    const SEMANTIC_EVALUATOR: &str = "sykli-proof-evaluator.v1";
 
     // Gate off: the task runs and stores one entry under the legacy key.
     run(None);
     assert_eq!(f.count("t"), 1, "gate off: the task ran once");
     assert_eq!(entries(&cache), 1, "gate off: one legacy cache entry");
+    let evals = evaluators(&cache);
+    assert_eq!(evals.len(), 1, "gate off: one entry provenance");
+    assert_ne!(
+        evals[0], SEMANTIC_EVALUATOR,
+        "gate off: provenance records the binary VERSION, not the semantic evaluator"
+    );
 
     // Gate on: the v2 key differs from the legacy key, so the legacy entry
     // MISSES and the task runs again, storing a second entry under the v2 key.
@@ -2866,6 +2899,16 @@ fn cl02_s_cache_key_gate_legacy_entries_miss_and_the_gated_key_is_deterministic(
         "gate on: the legacy entry missed, so the task re-ran"
     );
     assert_eq!(entries(&cache), 2, "gate on: a second, v2 cache entry");
+    let evals = evaluators(&cache);
+    assert_eq!(evals.len(), 2, "gate on: two entry provenances");
+    assert!(
+        evals.iter().any(|e| e == SEMANTIC_EVALUATOR),
+        "gate on: the v2 entry is bound to the semantic evaluator the key carries: {evals:?}"
+    );
+    assert!(
+        evals.iter().any(|e| e != SEMANTIC_EVALUATOR),
+        "gate on: the legacy entry keeps the binary VERSION: {evals:?}"
+    );
 
     // Gate on again: the same v2 key, so the entry HITS and the task does not
     // re-run — the gated key is deterministic.
