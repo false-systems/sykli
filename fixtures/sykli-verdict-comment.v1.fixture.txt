@@ -1,0 +1,7 @@
+<!-- sykli-verdict:v1 -->
+## sykli review: fine
+head: e54aa2c1e6bd base: 103c5c6d0c31 (fresh)
+findings: 0 blocking · 0 look
+gate: unproven · CI: pending
+missing: gate, ci
+<!-- /sykli-verdict:v1 -->

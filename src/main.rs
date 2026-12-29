@@ -37,6 +37,8 @@ mod status;
 #[cfg(unix)]
 use status::{branch_status, commit_status, describe_branches, describe_commit};
 #[cfg(unix)]
+mod pr;
+#[cfg(unix)]
 mod review;
 #[cfg(unix)]
 mod runs;
@@ -380,6 +382,19 @@ enum Command {
             conflicts_with = "run"
         )]
         contract: PathBuf,
+        /// Report a GitHub pull request's landing status as one
+        /// sykli-status-pr.v1 document (WP-13 fold-in): the review kept on the
+        /// head tree (fresh, stale, unreviewed, unreadable, no-evidence or
+        /// unknown), the gate judged from this clone's receipts, the CI checks
+        /// read through gh, and a `missing` list of what still blocks landing.
+        /// Read-only: fetches nothing, writes nothing; resolves head and base
+        /// through bounded gh reads and reads this clone's notes ref as last
+        /// fetched. Requires --json.
+        #[arg(long, value_name = "N", requires = "json", conflicts_with_all = ["run", "commit", "branch"])]
+        pr: Option<u64>,
+        /// The remote a pull request is resolved against. Only with --pr.
+        #[arg(long, value_name = "NAME", requires = "pr")]
+        remote: Option<String>,
         /// Print one versioned JSON document on stdout (sykli-run-status.v1 with --run,
         /// sykli-commit-status.v1 with --commit, sykli-branch-status.v1 with neither); an
         /// error goes to stderr and exits 2
@@ -615,6 +630,16 @@ enum Command {
         /// time are recorded
         #[arg(long, value_name = "WHY")]
         overrule: Option<String>,
+        /// Review a GitHub pull request instead of the commit checked out (WP-13):
+        /// fetch refs/pull/N/head from the remote, review base…head exactly like a
+        /// local review in a detached worktree at the head, publish the sykli-review.v1
+        /// note on the head tree to refs/notes/sykli/review, and post the verdict as one
+        /// parseable comment (sykli-verdict-comment.v1). A cross-repository (fork) PR is
+        /// advisory-only: no comment, no publication, said on stderr; a blocking verdict
+        /// still exits 1 so the workflow check fails. Exit 2 when no review or no
+        /// delivery happened. Never run against a remote you do not mean to write to.
+        #[arg(long, value_name = "N", conflicts_with_all = ["branch", "overrule"])]
+        pr: Option<u64>,
     },
     /// Record a person's approval of the commit checked out, for a change the contract's
     /// land.person says waits for one
@@ -2433,6 +2458,12 @@ fn main() -> ExitCode {
         },
         #[cfg(unix)]
         Command::Status {
+            pr: Some(number),
+            remote,
+            ..
+        } => pr::status_command(remote.as_deref().unwrap_or("origin"), number),
+        #[cfg(unix)]
+        Command::Status {
             run: Some(run),
             json,
             ..
@@ -2634,7 +2665,11 @@ fn main() -> ExitCode {
             remote,
             branch,
             overrule,
-        } => review::command(&remote, branch.as_deref(), overrule.as_deref()),
+            pr,
+        } => match pr {
+            Some(number) => pr::review_command(&remote, number),
+            None => review::command(&remote, branch.as_deref(), overrule.as_deref()),
+        },
         #[cfg(unix)]
         Command::Approve {
             why,

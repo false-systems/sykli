@@ -129,13 +129,24 @@ pub(crate) fn wait_bounded(
 
 /// Spawn `command` with no stdin and wait bounded with the git/ps values.
 pub(crate) fn output_bounded(command: &mut Command, who: &str) -> Result<Output, String> {
+    output_bounded_within(command, who, GIT_WAITS)
+}
+
+/// Spawn `command` with no stdin and wait bounded with the given deadline
+/// and the shared output cap: a network-paced child (a `gh` read, a fetch)
+/// names its own bound, and stays bounded like every other child.
+pub(crate) fn output_bounded_within(
+    command: &mut Command,
+    who: &str,
+    waits: Duration,
+) -> Result<Output, String> {
     let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("could not start {who}: {error}"))?;
-    wait_bounded(child, who, GIT_WAITS, OUTPUT_CAP)
+    wait_bounded(child, who, waits, OUTPUT_CAP)
 }
 
 #[cfg(test)]
