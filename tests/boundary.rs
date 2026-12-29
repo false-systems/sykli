@@ -1037,12 +1037,15 @@ fn ci_review_job_never_builds_the_pull_request_checkout() {
 
 #[test]
 fn ci_review_job_reviews_the_head_its_check_names() {
-    // Look findings of this slice's review round 1, pinned so they stay
+    // Review findings of this slice's rounds 1 and 2, pinned so they stay
     // fixed: a re-run of an older run must not attach its check to a commit
     // the review did not see — the resolve step compares the event's head
-    // with the pull request's current head and fails closed on a mismatch —
-    // and the fresh hosted checkout must fetch the shared review notes, so
-    // a CI review sees earlier rounds instead of always starting first.
+    // with the pull request's current head and fails closed on a mismatch,
+    // and the review step re-checks the head after the command, because the
+    // pull request can move while the run works — and the fresh hosted
+    // checkout must fetch the shared review notes, so a CI review sees
+    // earlier rounds instead of always starting first; a failed lookup of
+    // that ref fails closed rather than silently publishing a first round.
     let ci =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
             .unwrap();
@@ -1069,14 +1072,39 @@ fn ci_review_job_reviews_the_head_its_check_names() {
         "the resolve step compares it with the head the event names"
     );
     assert!(run.contains("exit 2"), "a stale re-run fails closed");
-    let fetches_notes = steps.iter().any(|step| {
-        step["run"]
-            .as_str()
-            .is_some_and(|run| run.contains("git fetch") && run.contains("refs/notes/sykli/review"))
-    });
+    let review = steps
+        .iter()
+        .find(|step| {
+            step["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("sykli review"))
+        })
+        .expect("the review step exists");
+    let review_run = review["run"]
+        .as_str()
+        .expect("the review step has a run script");
     assert!(
-        fetches_notes,
-        "a step fetches the shared review notes so earlier rounds are visible"
+        review_run.contains("headRefOid") && review_run.contains("EVENT_HEAD_SHA"),
+        "the review step re-checks the head after the command: a pull request that moved while the run worked fails closed"
+    );
+    let fetch = steps
+        .iter()
+        .find(|step| {
+            step["run"].as_str().is_some_and(|run| {
+                run.contains("git fetch") && run.contains("refs/notes/sykli/review")
+            })
+        })
+        .expect("a step fetches the shared review notes so earlier rounds are visible");
+    let fetch_run = fetch["run"]
+        .as_str()
+        .expect("the fetch step has a run script");
+    assert!(
+        fetch_run.contains("--exit-code"),
+        "the fetch step distinguishes an absent notes ref from a failed lookup"
+    );
+    assert!(
+        fetch_run.contains("exit 2"),
+        "a failed lookup of the notes ref fails closed, never silently publishes a first round"
     );
 }
 

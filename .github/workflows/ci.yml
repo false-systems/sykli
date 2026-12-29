@@ -229,21 +229,34 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      # Earlier rounds (review finding, this slice's review round 1): a
-      # fresh hosted checkout carries no notes, so fetch the shared review
-      # ref before reviewing — without it every CI review would be a first
+      # Earlier rounds (review finding, this slice's review round 1; the
+      # fail-closed distinction is the blocking finding of round 2): a fresh
+      # hosted checkout carries no notes, so fetch the shared review ref
+      # before reviewing — without it every CI review would be a first
       # round, losing the follows evidence and the earlier findings the
-      # command reads from this clone. Absent on the first review ever: said
-      # on the log, not a failure.
+      # command reads from this clone. The three cases are distinguished,
+      # never collapsed: the ref exists (fetch it), the ref is absent (the
+      # first review ever — said on the log, not a failure), and the check
+      # itself failed (a transient network error must not silently discard
+      # earlier blocking findings — fail closed, W-5).
       - name: Fetch the shared review notes for earlier rounds
         run: |
           set -e
-          if git ls-remote origin refs/notes/sykli/review | grep -q .; then
-            git fetch origin +refs/notes/sykli/review:refs/notes/sykli/review
-            echo "review-pr: fetched the shared review notes; earlier rounds are visible"
-          else
-            echo "review-pr: no shared review notes ref on origin yet; this review is a first round"
-          fi
+          code=0
+          git ls-remote --exit-code origin refs/notes/sykli/review >/dev/null 2>&1 || code=$?
+          case "$code" in
+            0)
+              git fetch origin +refs/notes/sykli/review:refs/notes/sykli/review
+              echo "review-pr: fetched the shared review notes; earlier rounds are visible"
+              ;;
+            2)
+              echo "review-pr: no shared review notes ref on origin yet; this review is a first round"
+              ;;
+            *)
+              echo "review-pr: git ls-remote failed (exit $code) while checking for the shared review notes: earlier rounds cannot be judged, and a first-round review must not be published over a lookup that failed; failing closed (W-5)" >&2
+              exit 2
+              ;;
+          esac
       # Fail closed before any review work (W-5): the credential secret must
       # be present and the reviewer on PATH. The secret is read here only to
       # test presence — its value is never echoed — and it is scoped to this
@@ -273,6 +286,30 @@ jobs:
       - name: sykli review --pr
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-        run: "\"$RUNNER_TEMP/sykli-review\" review --pr \"$PR_NUMBER\""
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          code=0
+          "$RUNNER_TEMP/sykli-review" review --pr "$PR_NUMBER" || code=$?
+          # The check this run leaves must vouch only for the commit the
+          # review saw (review finding, this slice's round 2): the pull
+          # request can move while this run works — after the resolve step's
+          # comparison, during checkout or the build — and the command
+          # resolves the head afresh. If it moved, fail closed instead of
+          # attaching this run's result to a commit nobody reviewed; the
+          # note and the comment already carry the head actually reviewed.
+          # A manual dispatch names no event head: it explicitly names the
+          # pull request, and its note and comment carry the reviewed head.
+          if [ -n "$EVENT_HEAD_SHA" ]; then
+            current=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid) || {
+              echo "review-pr: the pull request head cannot be re-read after the review: failing closed (W-5)" >&2
+              exit 2
+            }
+            if [ "$current" != "$EVENT_HEAD_SHA" ]; then
+              echo "review-pr: PR #$PR_NUMBER moved while this run worked (event head $EVENT_HEAD_SHA, now $current): this check must not vouch for a commit the review did not see; failing closed (W-5) — re-run the latest run" >&2
+              exit 2
+            fi
+          fi
+          exit "$code"
