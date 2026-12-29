@@ -1,0 +1,46 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "dfcd7aaa4bf3b962c2525499b8cc1c5f2986ff41",
+  "head": "fd4aee4298d4707fedfbcaa76532e994bf7b4db7",
+  "base": "2817c9439075b701affc057bd8c2f41ccf5810ed",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:377 The earlier partial-clone finding remains because Git introduced `GIT_NO_LAZY_FETCH` in [2.45](https://raw.githubusercontent.com/git/git/v2.45.0/Documentation/RelNotes/2.45.0.txt), so versions 2.42–2.44 can still silently fetch and write missing objects during status reads."
+    },
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:956 The earlier concurrency finding remains because ordinary `sykli review` and overrule writers still update the shared notes ref without acquiring the lease, allowing an unchecked ref to be pushed after the clobber check."
+    },
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:453 Holding the publication lease throughout a reviewer run of up to 20 minutes can exhaust another push's 120-second wait, and a waiting PR review that times out returns before removing its detached worktree and profiles."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:363 The partial-clone detector misses valid Git boolean spellings such as `yes`, `on` and `1` for `remote.*.promisor`, bypassing the version guard when no extension marker exists."
+    },
+    {
+      "level": "look",
+      "text": "tests/pr.rs:832 The new positive partial-clone test assumes the installed Git supports lazy-fetch suppression, so it fails on older installations where the command correctly refuses the clone."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798543388,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "0bb87002969b84327afd4fe15794b8d1b5d1c507"
+}
