@@ -815,7 +815,7 @@ fn a_concealed_divergent_pushurl_is_refused() {
 #[test]
 fn a_partial_clone_on_an_old_git_is_refused() {
     let world = World::new("partial-old-git");
-    // GIT_NO_LAZY_FETCH is honored only by git 2.42+; on an older git a
+    // GIT_NO_LAZY_FETCH is honored only by git 2.45+; on an older git a
     // partial clone cannot keep the read-only contract, so the command
     // refuses rather than silently fetching on reads (review finding
     // 2026-12-29). The fake git reports 2.39 and delegates the rest.
@@ -823,28 +823,77 @@ fn a_partial_clone_on_an_old_git_is_refused() {
         &world.work,
         &["config", "extensions.partialclone", "origin"],
     );
-    world.plant_git_version("2.39.5");
+    world.plant_git_version("2.44.0");
     let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
     exit(&out, 2);
     let said = text(&out.stderr);
     assert!(said.contains("partial"), "{said}");
-    assert!(said.contains("2.42"), "{said}");
+    assert!(said.contains("2.45"), "{said}");
     world.done();
 }
 
 #[test]
 fn a_partial_clone_on_a_new_git_is_judged() {
     let world = World::new("partial-new-git");
-    // The same partial-clone marker on a git that honors GIT_NO_LAZY_FETCH
-    // (the real git here): the command runs and says what it cannot read.
+    // The same partial-clone marker on a git that honors GIT_NO_LAZY_FETCH:
+    // the command runs and says what it cannot read. On an older
+    // installation the command correctly refuses instead, so the expectation
+    // follows the real git's version (review finding 2026-12-29).
     prworld::git(
         &world.work,
         &["config", "extensions.partialclone", "origin"],
     );
     let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
-    exit(&out, 0);
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["schema"], "sykli-status-pr.v1", "{doc}");
+    if real_git_at_least_2_45() {
+        exit(&out, 0);
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["schema"], "sykli-status-pr.v1", "{doc}");
+    } else {
+        exit(&out, 2);
+        assert!(
+            text(&out.stderr).contains("partial"),
+            "{}",
+            text(&out.stderr)
+        );
+    }
+    world.done();
+}
+
+/// Whether the real git honors GIT_NO_LAZY_FETCH (2.45+), so a test can
+/// expect the refusal on older installations instead of failing there.
+fn real_git_at_least_2_45() -> bool {
+    let out = std::process::Command::new("git")
+        .arg("version")
+        .output()
+        .expect("git runs");
+    let version = text(&out.stdout);
+    version
+        .split_whitespace()
+        .nth(2)
+        .and_then(|v| {
+            let mut parts = v.split('.').filter_map(|n| n.parse::<u32>().ok());
+            match (parts.next(), parts.next()) {
+                (Some(major), Some(minor)) => Some((major, minor)),
+                _ => None,
+            }
+        })
+        .is_some_and(|(major, minor)| (major, minor) >= (2, 45))
+}
+
+#[test]
+fn a_partial_clone_marked_only_by_a_promisor_boolean_is_refused_on_old_git() {
+    let world = World::new("partial-boolean");
+    // No extensions marker: only remote.origin.promisor, spelled `yes` —
+    // a git boolean the detector must honor (review finding 2026-12-29).
+    prworld::git(&world.work, &["config", "remote.origin.promisor", "yes"]);
+    world.plant_git_version("2.44.0");
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("partial"),
+        "{}",
+        text(&out.stderr)
+    );
     world.done();
 }
 

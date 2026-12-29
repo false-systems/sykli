@@ -937,11 +937,12 @@ pub(crate) fn share_notes(
 /// when this clone holds conflicting local notes (review finding
 /// 2026-12-29). `head_tree` is the one tree this clone may overwrite.
 ///
-/// The CALLER holds the common-directory lease (`journal::Lease::alone_within`
-/// with `SHARE_WAIT`) across the review's note write and this share, so the
-/// write, the clobber check and the push are atomic against other sharing
-/// processes of this clone (review finding 2026-12-29: a lease taken only
-/// here would leave the note write outside it).
+/// The check-and-publish runs under the same common-directory lease the
+/// pre-push hook takes for its share, so a concurrent writer of this clone
+/// cannot change the notes refs between the clobber check and the push
+/// (review finding 2026-12-29). Every note writer takes the same lease —
+/// `review::write_record` for the write, this function for the share — so
+/// the two never interleave; they are sequential, never nested.
 #[cfg(unix)]
 pub(crate) fn share_notes_review(
     repository: &repo::Repository,
@@ -951,6 +952,10 @@ pub(crate) fn share_notes_review(
 ) -> Result<Vec<&'static str>, String> {
     use crate::review;
     let root = repository.root.as_path();
+    // One publication of this clone at a time, on the common git directory
+    // itself, so nothing is written for the lock.
+    let _alone = crate::journal::Lease::alone_within(&repository.common_dir, SHARE_WAIT)
+        .map_err(|error| format!("another process of this clone is sharing its notes: {error}"))?;
     let kept = take_in(root, destination, refs)?;
     if kept.is_empty() {
         return Err("no sykli notes here to share: nothing was written".to_string());

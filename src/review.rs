@@ -1522,6 +1522,22 @@ pub(crate) fn record_of(bytes: &[u8], tree: &str) -> Result<Record, String> {
 
 fn write_record(root: &Path, record: &Record, notes: &str) -> Result<(), String> {
     let text = serde_json::to_string_pretty(record).map_err(|error| error.to_string())? + "\n";
+    // Serialize the note writers of this clone: the notes ref is read and
+    // rewritten, and a concurrent writer must not slip between a publication's
+    // clobber check and its push. The lease is the one the pre-push hook and
+    // the guarded share take, on the common git directory — discovered from
+    // `root`, which may be a linked worktree sharing it (review finding
+    // 2026-12-29: a lease taken only around the share would leave this write
+    // outside it). The hold is brief: one note write, never a reviewer run.
+    let common = git_identity(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    let _alone =
+        crate::journal::Lease::alone_within(Path::new(common.trim()), crate::hook::SHARE_WAIT)
+            .map_err(|error| {
+                format!("another process of this clone is writing its notes: {error}")
+            })?;
     if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
         return add_review(root, &record.tree, text.as_bytes(), notes);
     }

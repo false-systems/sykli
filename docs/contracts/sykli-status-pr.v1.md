@@ -29,7 +29,7 @@ and one bounded `gh` read can tell?**
   rejects the flag); the repository is named in the endpoint instead. Git reads run with
   `GIT_NO_LAZY_FETCH=1`, so a partial clone cannot silently fetch missing objects into its
   object database on a read: what is not local reads `unknown` or fails said, never fetched.
-  A partial clone on a git older than 2.42 (which ignores that variable) is refused outright.
+  A partial clone on a git older than 2.45 (which ignores that variable) is refused outright.
 - The command enters the repository root before reading, so it judges the same contract and
   the same receipts from any subdirectory it is invoked from.
 - The review is read from this clone's `refs/notes/sykli/review` **and from no other ref**

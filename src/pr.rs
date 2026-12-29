@@ -324,7 +324,7 @@ fn fetch_pr(root: &Path, remote: &str, view: &PrView) -> Result<Fetched, String>
 /// promisor remote and write it into the object database — a silent network
 /// write inside a command whose contract is read-only (`status --pr`) or
 /// whose only writes are the declared ones (`review --pr`). Git honouring
-/// GIT_NO_LAZY_FETCH (2.42+; older gits ignore the variable) turns such a
+/// GIT_NO_LAZY_FETCH (2.45+; older gits ignore the variable) turns such a
 /// read into a said error instead; explicit fetches and pushes are
 /// unaffected. Set at command entry, before any child process or thread
 /// exists in this process.
@@ -334,6 +334,15 @@ fn forbid_lazy_fetch() {
     unsafe { std::env::set_var("GIT_NO_LAZY_FETCH", "1") };
 }
 
+/// A git boolean value: true, yes, on and 1 (any case) are true; a bare
+/// key with no value reads as true. Everything else is false.
+fn git_boolean(value: &str) -> bool {
+    value.eq_ignore_ascii_case("true")
+        || value.eq_ignore_ascii_case("yes")
+        || value.eq_ignore_ascii_case("on")
+        || value == "1"
+}
+
 /// Enter the repository root before any work, and refuse a partial clone
 /// on a git too old to honor GIT_NO_LAZY_FETCH. The contract and its
 /// declared inputs are resolved against the working directory, so a command
@@ -341,7 +350,7 @@ fn forbid_lazy_fetch() {
 /// and judge kept receipts against the wrong input paths (review finding
 /// 2026-12-29). The repository is discovered from the invocation directory
 /// first, so `--remote` and the pull request mean the same repository
-/// wherever the command is invoked from. On a git older than 2.42 the
+/// wherever the command is invoked from. On a git older than 2.45 the
 /// no-lazy-fetch variable is ignored, and a read of a missing object would
 /// silently fetch it into the object database — a silent network write
 /// inside a read-only command — so a partial clone is refused there rather
@@ -360,7 +369,11 @@ fn enter(repository: &repo::Repository) -> Result<(), String> {
             root,
             &["config", "--get-regexp", "^remote\\..*\\.promisor$"],
         )
-        .is_ok_and(|found| found.lines().any(|line| line.ends_with(" true")));
+        .is_ok_and(|found| {
+            found
+                .lines()
+                .any(|line| line.rsplit(' ').next().is_some_and(git_boolean))
+        });
     if !partial {
         return Ok(());
     }
@@ -375,12 +388,12 @@ fn enter(repository: &repo::Repository) -> Result<(), String> {
                 _ => None,
             }
         })
-        .is_some_and(|(major, minor)| (major, minor) >= (2, 42));
+        .is_some_and(|(major, minor)| (major, minor) >= (2, 45));
     if supported {
         Ok(())
     } else {
         Err(format!(
-            "this clone is partial and {version:?} is older than 2.42: GIT_NO_LAZY_FETCH is not honored, so the read-only contract cannot be kept; use git 2.42 or newer, or a full clone"
+            "this clone is partial and {version:?} is older than 2.45: GIT_NO_LAZY_FETCH is not honored, so the read-only contract cannot be kept; use git 2.45 or newer, or a full clone"
         ))
     }
 }
@@ -444,14 +457,6 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         WORKTREE_WAITS,
         "git worktree add",
     )?;
-    // The note write (inside review_in) and the publication share must be
-    // atomic against other sharing processes of this clone: hold the same
-    // common-directory lease the pre-push hook takes, across both (review
-    // finding 2026-12-29: a lease taken only around the share would leave
-    // the note write outside it). The guard lives until this function
-    // returns, past the share.
-    let _alone = crate::journal::Lease::alone_within(&repository.common_dir, hook::SHARE_WAIT)
-        .map_err(|error| format!("another process of this clone is sharing its notes: {error}"))?;
     let reviewed = review_in(&worktree, repository, &fetched.base_ref, &harnesses, notes);
     let cleanup = git_within(
         root,
