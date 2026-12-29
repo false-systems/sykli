@@ -1,0 +1,42 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "118ae0a734c1e8bd00f8aee19459bc1585ef79e5",
+  "head": "0bb87002969b84327afd4fe15794b8d1b5d1c507",
+  "base": "2817c9439075b701affc057bd8c2f41ccf5810ed",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:170 The earlier pushurl finding remains because `git config --get` returns only the last configured push URL while Git pushes to all of them, allowing a matching last URL to conceal another destination."
+    },
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:964 The earlier concurrency finding remains because `review::write_record` updates the shared ref without taking this lease, so another review can change the ref after the clobber check and before Git resolves it for publication."
+    },
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:318 The earlier partial-clone finding remains on Git versions that ignore `GIT_NO_LAZY_FETCH`, because the command neither checks for support nor refuses partial clones on those versions."
+    },
+    {
+      "level": "look",
+      "text": "src/hook.rs:1052 A re-review coinciding with a fanout change still refuses publication because the deleted and added entries for the reviewed tree have different blobs, even though modifying that tree is permitted."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798542820,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "fc4fa504aa1cc05253a47d0ae48e18f973c7353a"
+}
