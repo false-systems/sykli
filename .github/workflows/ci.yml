@@ -110,7 +110,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.85"
-      - run: cargo build --locked
+      # Trust boundary (review finding 2026-12-29): the reviewing binary is
+      # built from the BASE commit when the base already carries the review
+      # command, so the pull request's own code never runs with the write
+      # token this job holds. Only the bootstrap pull request that
+      # introduces the command builds the head — that one run is the flagged
+      # exception, and every later pull request is reviewed by a binary the
+      # base already trusted.
+      - name: Build the reviewing sykli (from the base when it carries the command)
+        run: |
+          set -e
+          if git cat-file -e "${{ github.event.pull_request.base.sha }}:src/pr.rs" 2>/dev/null; then
+            git worktree add --detach "$RUNNER_TEMP/base-sykli" "${{ github.event.pull_request.base.sha }}"
+            cargo build --locked --manifest-path "$RUNNER_TEMP/base-sykli/Cargo.toml"
+            cp "$RUNNER_TEMP/base-sykli/target/debug/sykli" "$RUNNER_TEMP/sykli-review"
+          else
+            cargo build --locked
+            cp target/debug/sykli "$RUNNER_TEMP/sykli-review"
+          fi
       # git notes add commits, and a commit needs an identity (review finding
       # 2026-12-29: the hosted runner provisions none).
       - name: Git identity for the review note
@@ -118,6 +135,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: sykli review --pr
-        run: ./target/debug/sykli review --pr ${{ github.event.pull_request.number }}
+        run: "\"$RUNNER_TEMP/sykli-review\" review --pr ${{ github.event.pull_request.number }}"
         env:
           GH_TOKEN: ${{ github.token }}

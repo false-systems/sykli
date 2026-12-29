@@ -23,8 +23,10 @@ and one bounded `gh` read can tell?**
 - It **fetches nothing** and writes nothing: no refs, no notes, no comments, no pushes. Head
   and base are resolved through bounded `gh` reads (`gh pr view N --json …`; the head tree
   git-natively when the head commit is in this clone, else one bounded
-  `gh api repos/OWNER/REPO/git/commits/HEAD` read, owner and repository parsed from the PR
-  url). CI is one bounded `gh api …/check-runs` read.
+  `gh api repos/OWNER/REPO/git/commits/HEAD` read, owner and repository built from the
+  pinned slug below, never from an answer `gh` gave). CI is one bounded
+  `gh api …/check-runs` read. `gh api` takes no `--repo` (the installed gh
+  rejects the flag); the repository is named in the endpoint instead.
 - The review is read from this clone's `refs/notes/sykli/review` **and from no other ref**
   (sykli-review.v1 rule 5), as last fetched: a clone that has not fetched notes reads
   `unknown`, never `unreviewed`. Fetch notes first to see reviews published since.
@@ -55,11 +57,12 @@ A missing piece is `null`, never guessed and never zero — `findings` included:
 when no note reads, `findings` is `null`, not `{"blocking": 0, "look": 0}`.
 Optional-looking fields are present with `null` where nothing is recorded.
 
-Every `gh` call is pinned to the repository the `--remote` names
+Every `gh pr` call is pinned to the repository the `--remote` names
 (`--repo owner/name`, parsed from that remote's URL), so a multi-remote clone
-cannot report or comment on another repository's pull request; a remote whose
-URL is not a GitHub one leaves the resolution to `gh` and says so in
-`warnings`.
+cannot report or comment on another repository's pull request. A remote whose
+URL is not a recognized GitHub form (a local path, an SSH alias, another
+host) is **refused** — exit 2, no document — never left for `gh` to resolve
+itself, which could answer another repository's pull request.
 
 ## `review`
 

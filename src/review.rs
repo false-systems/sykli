@@ -1523,7 +1523,7 @@ pub(crate) fn record_of(bytes: &[u8], tree: &str) -> Result<Record, String> {
 fn write_record(root: &Path, record: &Record, notes: &str) -> Result<(), String> {
     let text = serde_json::to_string_pretty(record).map_err(|error| error.to_string())? + "\n";
     if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
-        return add_review(root, &record.tree, text.as_bytes());
+        return add_review(root, &record.tree, text.as_bytes(), notes);
     }
     write_note(root, notes, &record.tree, text.as_bytes())
 }
@@ -1531,8 +1531,10 @@ fn write_record(root: &Path, record: &Record, notes: &str) -> Result<(), String>
 /// A tend reviewer shares the clone's notes with human reviewers. Add to
 /// a private copy without -f (a note may have appeared while we waited),
 /// then publish only if nobody changed the notes ref during that edit.
-fn add_review(root: &Path, tree: &str, bytes: &[u8]) -> Result<(), String> {
-    let old = git_identity(root, &["for-each-ref", "--format=%(objectname)", NOTES])?;
+/// `notes` is the ref the record belongs to — the shared review ref or the
+/// advisory one for a fork — never hardcoded (review finding 2026-12-29).
+fn add_review(root: &Path, tree: &str, bytes: &[u8], notes: &str) -> Result<(), String> {
+    let old = git_identity(root, &["for-each-ref", "--format=%(objectname)", notes])?;
     let key = crate::random_key().map_err(|e| e.to_string())?;
     let scratch = format!("refs/notes/sykli-tend/{}", crate::sha256(&key));
     let blob = git_with_input(root, &["hash-object", "-w", "--stdin"], bytes)?;
@@ -1545,7 +1547,7 @@ fn add_review(root: &Path, tree: &str, bytes: &[u8]) -> Result<(), String> {
             &["notes", "--ref", &scratch, "add", "-C", &blob, tree],
         )?;
         let new = git_identity(root, &["rev-parse", "--verify", &scratch])?;
-        git_identity(root, &["update-ref", "--no-deref", NOTES, &new, &old])
+        git_identity(root, &["update-ref", "--no-deref", notes, &new, &old])
     })();
     let cleanup = git_identity(root, &["update-ref", "-d", &scratch]);
     publish?;

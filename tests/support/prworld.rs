@@ -54,6 +54,7 @@ echo "$n" > "$FAKE_GH_DIR/count"
 } >> "$FAKE_GH_LOG"
 if [ "$1" = "--repo" ]; then
   echo "repo: $2" >> "$FAKE_GH_LOG"
+  REPO_WAS=1
   shift 2
 fi
 if [ -n "${FAKE_GH_FAIL_ON_CALL:-}" ] && [ "$n" -eq "$FAKE_GH_FAIL_ON_CALL" ]; then
@@ -81,6 +82,12 @@ case "$1 $2" in
     exit "${FAKE_GH_COMMENT_EXIT:-0}"
     ;;
   "api repos/"*)
+    # The installed gh api rejects --repo (review finding 2026-12-29); the
+    # fake refuses it too, so a regression to passing it fails loud.
+    if [ -n "$REPO_WAS" ]; then
+      echo "unknown flag: --repo" >&2
+      exit 2
+    fi
     case "$2" in
       */git/commits/*)
         cat "$FAKE_GH_DIR/commit.json"
@@ -440,6 +447,27 @@ impl World {
         git(&self.dir, &["clone", "--quiet", "origin.git", name]);
         let other = self.dir.join(name);
         identify(&other);
+        // The clone names the GitHub repository too (rewritten to the local
+        // bare repository), as a real clone of it would: the commands pin
+        // `--repo` from the URL and refuse a local-path remote.
+        git(
+            &other,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/false-systems/sykli",
+            ],
+        );
+        let origin = self.dir.join("origin.git");
+        git(
+            &other,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin.display()),
+                "https://github.com/false-systems/sykli",
+            ],
+        );
         other
     }
 

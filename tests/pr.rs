@@ -140,6 +140,27 @@ fn a_fork_pr_is_advisory_only() {
 }
 
 #[test]
+fn a_fork_review_under_tend_create_only_keeps_the_advisory_ref() {
+    let world = World::new("fork-create-only");
+    world.set_cross(true);
+    // The tend reviewer's create-only path (SYKLI_TEND_CREATE_ONLY) must
+    // write to the ref the record belongs to — the advisory ref for a fork —
+    // never the hardcoded shared review ref (review finding 2026-12-29).
+    let out = world.sykli(
+        &["review", "--pr", "332"],
+        &[("SYKLI_TEND_CREATE_ONLY", "1")],
+    );
+    exit(&out, 0);
+    assert!(world.local_note(&world.head_tree()).is_none());
+    assert!(
+        world.local_note_in(ADVISORY, &world.head_tree()).is_some(),
+        "the advisory note is kept locally"
+    );
+    assert_eq!(world.remote_notes(), "");
+    world.done();
+}
+
+#[test]
 fn an_unresolvable_pr_exits_2_without_writing_anything() {
     let world = World::new("unresolvable");
     let out = world.sykli(&["review", "--pr", "332"], &[("FAKE_GH_VIEW_EXIT", "1")]);
@@ -465,26 +486,72 @@ fn status_pr_outside_a_repository_exits_2() {
 }
 
 #[test]
+fn a_remote_that_is_not_a_github_url_is_refused() {
+    let world = World::new("non-github-remote");
+    // A local-path remote (or an SSH alias, another host) must not be left
+    // for `gh` to resolve itself: that can answer another repository's pull
+    // request (review finding 2026-12-29). Both commands refuse, exit 2,
+    // before any gh call.
+    prworld::git(
+        &world.work,
+        &["remote", "set-url", "origin", "../origin.git"],
+    );
+    let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("not a recognized GitHub URL"),
+        "{}",
+        text(&out.stderr)
+    );
+    let out = world.sykli(&["review", "--pr", "332"], &[]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("not a recognized GitHub URL"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(world.gh_log().is_empty(), "{}", world.gh_log());
+    world.done();
+}
+
+#[test]
 fn gh_is_pinned_to_the_repository_the_remote_names() {
     let world = World::new("repo-pin");
     // The world's origin names the GitHub repository (rewritten to the local
-    // bare repo for git), and every gh call of both commands must carry
-    // --repo so gh cannot pick another repository's PR in a multi-remote
-    // clone.
+    // bare repo for git). Every `gh pr` call must carry `--repo` so gh cannot
+    // pick another repository's PR in a multi-remote clone; every `gh api`
+    // call must NOT — the installed gh api rejects the flag (review finding
+    // 2026-12-29), and names the repository in the endpoint instead.
     let out = world.sykli(&["review", "--pr", "332"], &[]);
     exit(&out, 0);
     let out = world.sykli(&["status", "--pr", "332", "--json"], &[]);
     exit(&out, 0);
     let log = world.gh_log();
     assert!(log.contains("repo: false-systems/sykli"), "{log}");
-    // review --pr calls gh at least three times (view, view for the comment,
-    // comment), status --pr at least twice (view, check-runs): every call
-    // pinned.
-    assert_eq!(
-        log.matches("repo: false-systems/sykli").count(),
-        log.matches("call ").count(),
-        "{log}"
-    );
+    let mut pr_calls = 0;
+    let mut api_calls = 0;
+    for line in log.lines().filter(|line| line.starts_with("call ")) {
+        if line.contains(" pr ") {
+            pr_calls += 1;
+            assert!(
+                line.contains("--repo false-systems/sykli"),
+                "pr call not pinned: {line}"
+            );
+        }
+        if line.contains(" api ") {
+            api_calls += 1;
+            assert!(!line.contains("--repo"), "api call carries --repo: {line}");
+            assert!(
+                line.contains("api repos/false-systems/sykli/"),
+                "api call not built from the pinned slug: {line}"
+            );
+        }
+    }
+    // review --pr calls gh pr at least three times (view, view for the
+    // comment, comment), status --pr at least once more (view); both commands
+    // read the check runs through gh api.
+    assert!(pr_calls >= 4, "{log}");
+    assert!(api_calls >= 1, "{log}");
     world.done();
 }
 

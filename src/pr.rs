@@ -68,14 +68,13 @@ pub(crate) const ADVISORY_NOTES: &str = "refs/notes/sykli/review-advisory";
 /// line a consumer parses, never a lossy string. `slug` pins the repository
 /// (`--repo owner/name`, from the URL of the remote the command works
 /// against), so a multi-remote clone never lets `gh` pick another
-/// repository's pull request; None lets `gh` resolve it itself, and the
-/// caller says so.
-fn gh(root: &Path, slug: Option<&str>, args: &[&str]) -> Result<String, String> {
+/// repository's pull request. Only for `gh pr` commands: the installed
+/// `gh api` rejects `--repo` (review finding 2026-12-29) — api calls go
+/// through `gh_api`, which names the repository in the endpoint instead.
+fn gh(root: &Path, slug: &str, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("gh");
     command.current_dir(root);
-    if let Some(slug) = slug {
-        command.args(["--repo", slug]);
-    }
+    command.args(["--repo", slug]);
     command.args(args);
     let output = child::output_bounded_within(&mut command, "gh", GH_WAITS)?;
     if !output.status.success() {
@@ -90,10 +89,41 @@ fn gh(root: &Path, slug: Option<&str>, args: &[&str]) -> Result<String, String> 
         .to_string())
 }
 
+/// One bounded `gh api` call: the endpoint is built from the pinned slug
+/// (`repos/owner/name/...`), never from an answer `gh` gave, and `--repo`
+/// is not passed — the installed `gh api` rejects it (review finding
+/// 2026-12-29).
+fn gh_api(root: &Path, slug: &str, endpoint: &str) -> Result<String, String> {
+    let (owner, name) = slug
+        .split_once('/')
+        .ok_or_else(|| format!("{slug:?} is not an owner/name slug"))?;
+    gh_no_repo(root, &["api", &format!("repos/{owner}/{name}/{endpoint}")])
+}
+
+/// `gh` without `--repo`: only for `gh api`, whose endpoint already names
+/// the repository.
+fn gh_no_repo(root: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = Command::new("gh");
+    command.current_dir(root).args(args);
+    let output = child::output_bounded_within(&mut command, "gh", GH_WAITS)?;
+    if !output.status.success() {
+        return Err(format!(
+            "gh {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(repo::strict(&output.stdout, "gh's answer")?
+        .trim()
+        .to_string())
+}
+
 /// The GitHub repository a remote's URL names (`owner/name`), parsed as
-/// `tend` parses it; None when the URL is not a GitHub one (a local path,
-/// another host).
-fn github_slug(root: &Path, remote: &str) -> Result<Option<String>, String> {
+/// `tend` parses it. A URL that is not a recognized GitHub form (a local
+/// path, an SSH alias, another host) is refused, not fallen back from:
+/// letting `gh` pick the repository itself can answer another repository's
+/// pull request (review finding 2026-12-29).
+fn github_slug(root: &Path, remote: &str) -> Result<String, String> {
     let url = review::git_identity(root, &["config", "--get", &format!("remote.{remote}.url")])
         .map_err(|error| format!("remote {remote:?} has no URL: {error}"))?;
     let path = [
@@ -102,10 +132,12 @@ fn github_slug(root: &Path, remote: &str) -> Result<Option<String>, String> {
         "ssh://git@github.com/",
     ]
     .iter()
-    .find_map(|prefix| url.strip_prefix(prefix));
-    let Some(path) = path else {
-        return Ok(None);
-    };
+    .find_map(|prefix| url.strip_prefix(prefix))
+    .ok_or_else(|| {
+        format!(
+            "remote {remote:?} is not a recognized GitHub URL ({url:?}): refusing to let gh pick the repository itself"
+        )
+    })?;
     let path = path.trim_end_matches('/');
     let (owner, name) = path
         .strip_suffix(".git")
@@ -125,7 +157,7 @@ fn github_slug(root: &Path, remote: &str) -> Result<Option<String>, String> {
             "remote {remote:?} names no GitHub repository: {url:?}"
         ));
     }
-    Ok(Some(format!("{owner}/{name}")))
+    Ok(format!("{owner}/{name}"))
 }
 
 /// A bounded git call at `root` with its own deadline (a fetch, a worktree
@@ -163,7 +195,6 @@ struct PrView {
     head_oid: String,
     #[serde(rename = "isCrossRepository")]
     cross_repository: Option<bool>,
-    url: String,
 }
 
 /// The pull request as one bounded `gh` read reports it, validated:
@@ -171,7 +202,7 @@ struct PrView {
 /// branch name git accepts. Any failure is said, never guessed. `state` is
 /// compared case-insensitively: `gh pr view --json state` answers the
 /// GraphQL enum (`OPEN`), not a lowercase word.
-fn pr_view(root: &Path, slug: Option<&str>, number: u64) -> Result<PrView, String> {
+fn pr_view(root: &Path, slug: &str, number: u64) -> Result<PrView, String> {
     let asked = number.to_string();
     let raw = gh(
         root,
@@ -181,7 +212,7 @@ fn pr_view(root: &Path, slug: Option<&str>, number: u64) -> Result<PrView, Strin
             "view",
             &asked,
             "--json",
-            "number,state,baseRefName,baseRefOid,headRefOid,isCrossRepository,url",
+            "number,state,baseRefName,baseRefOid,headRefOid,isCrossRepository",
         ],
     )?;
     let view: PrView = serde_json::from_str(&raw)
@@ -209,29 +240,6 @@ fn pr_view(root: &Path, slug: Option<&str>, number: u64) -> Result<PrView, Strin
         ));
     }
     Ok(view)
-}
-
-/// The owner and repository a pull request url names
-/// (`https://github.com/OWNER/REPO/pull/N`), validated as `tend` validates
-/// them: no user-controlled fragment reaches a command line.
-fn github_owner_repo(url: &str) -> Option<(&str, &str)> {
-    let rest = url.strip_prefix("https://github.com/")?;
-    let mut parts = rest.split('/');
-    let (owner, repo, pull, _number) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    if pull != "pull" || parts.next().is_some() {
-        return None;
-    }
-    [owner, repo]
-        .iter()
-        .all(|part| {
-            !part.is_empty()
-                && *part != "."
-                && *part != ".."
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-        })
-        .then_some((owner, repo))
 }
 
 /// The pull request's refs as one bounded fetch brings them in: the head
@@ -291,12 +299,7 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
         return Err(format!("{remote:?} is not a remote name"));
     }
     let slug = github_slug(root, remote)?;
-    if slug.is_none() {
-        eprintln!(
-            "review: remote {remote:?} is not a GitHub URL: gh resolves the repository itself"
-        );
-    }
-    let view = pr_view(root, slug.as_deref(), number)?;
+    let view = pr_view(root, &slug, number)?;
     // W-4: a cross-repository (fork) PR is advisory-only — a read-only
     // token can neither comment nor publish — and fork-ness that cannot be
     // determined counts as fork.
@@ -383,7 +386,7 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
             .map_err(|error| format!("the verdict comment does not parse back: {error}"))?;
         gh(
             root,
-            slug.as_deref(),
+            &slug,
             &["pr", "comment", &number.to_string(), "--body", &body],
         )
         .map_err(|error| {
@@ -543,14 +546,8 @@ fn status_document(
     }
     let mut warnings = Vec::new();
     let slug = github_slug(root, remote)?;
-    if slug.is_none() {
-        warnings.push(format!(
-            "remote {remote:?} is not a GitHub URL: gh resolves the repository itself"
-        ));
-    }
-    let slug = slug.as_deref();
-    let view = pr_view(root, slug, number)?;
-    let head_tree = head_tree(root, slug, &view)?;
+    let view = pr_view(root, &slug, number)?;
+    let head_tree = head_tree(root, &slug, &view)?;
     let forbidden = review::Forbidden::of(repository);
 
     // The review kept on the head tree, from this clone's notes ref and
@@ -626,7 +623,7 @@ fn status_document(
     // judges them, when the head commit is here at all.
     let (gate_state, receipt) = gate(root, &view, &mut warnings);
     // CI, read through one bounded `gh` call.
-    let ci_state = ci(root, slug, &view, &mut warnings);
+    let ci_state = ci(root, &slug, &view, &mut warnings);
     // What still blocks landing, fail-closed: what cannot be judged is
     // listed, with a warning saying why.
     let mut missing = Vec::new();
@@ -669,24 +666,13 @@ fn status_document(
 /// The head commit's tree: read git-natively when the commit is in this
 /// clone, else through one bounded `gh api` read. Unresolvable both ways is
 /// an error — without the tree no note can be looked up.
-fn head_tree(root: &Path, slug: Option<&str>, view: &PrView) -> Result<String, String> {
+fn head_tree(root: &Path, slug: &str, view: &PrView) -> Result<String, String> {
     if review::commit_exists(root, &view.head_oid)? {
         return review::git_identity(root, &["rev-parse", &format!("{}^{{tree}}", view.head_oid)]);
     }
-    let (owner, repo) = github_owner_repo(&view.url).ok_or_else(|| {
-        format!(
-            "the head commit is not in this clone and the PR url is not a github.com pull url: {}",
-            view.url
-        )
-    })?;
-    let raw = gh(
-        root,
-        slug,
-        &[
-            "api",
-            &format!("repos/{owner}/{repo}/git/commits/{}", view.head_oid),
-        ],
-    )?;
+    // The endpoint is built from the pinned slug, never from an answer `gh`
+    // gave; `gh api` takes no `--repo` (review finding 2026-12-29).
+    let raw = gh_api(root, slug, &format!("git/commits/{}", view.head_oid))?;
     let answer: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|error| format!("gh api answered unreadably: {error}"))?;
     let tree = answer["tree"]["sha"].as_str().unwrap_or_default();
@@ -761,24 +747,11 @@ fn gate(root: &Path, view: &PrView, warnings: &mut Vec<String>) -> (&'static str
 /// The CI checks state of the head commit, from one bounded `gh api` read of
 /// its check runs. No runs, an unread answer or a read that fails reads
 /// unknown with a warning — never green by default.
-fn ci(root: &Path, slug: Option<&str>, view: &PrView, warnings: &mut Vec<String>) -> &'static str {
-    let Some((owner, repo)) = github_owner_repo(&view.url) else {
-        warnings.push(format!(
-            "the PR url is not a github.com pull url: {}",
-            view.url
-        ));
-        return "unknown";
-    };
-    let raw = match gh(
+fn ci(root: &Path, slug: &str, view: &PrView, warnings: &mut Vec<String>) -> &'static str {
+    let raw = match gh_api(
         root,
         slug,
-        &[
-            "api",
-            &format!(
-                "repos/{owner}/{repo}/commits/{}/check-runs?per_page=100",
-                view.head_oid
-            ),
-        ],
+        &format!("commits/{}/check-runs?per_page=100", view.head_oid),
     ) {
         Ok(raw) => raw,
         Err(error) => {
@@ -1193,17 +1166,6 @@ mod tests {
             land::short("0e0ca98f1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f"),
             "0e0ca98f1c2d"
         );
-    }
-
-    #[test]
-    fn a_pr_url_names_its_owner_and_repository() {
-        assert_eq!(
-            github_owner_repo("https://github.com/false-systems/sykli/pull/332"),
-            Some(("false-systems", "sykli"))
-        );
-        assert_eq!(github_owner_repo("https://example.com/x/y/pull/1"), None);
-        assert_eq!(github_owner_repo("https://github.com/a/b/issues/1"), None);
-        assert_eq!(github_owner_repo("https://github.com/a b/c/pull/1"), None);
     }
 
     #[test]
