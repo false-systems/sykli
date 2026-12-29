@@ -791,6 +791,39 @@ fn ci_checks_out_the_pull_request_head_not_the_merge_ref() {
 }
 
 #[test]
+fn ci_workflow_is_valid_yaml_with_the_review_job() {
+    // A workflow that does not parse fails every run it belongs to; pin the
+    // parse and the job's presence (review finding 2026-12-29: an unquoted
+    // colon in a step name made the whole workflow invalid YAML).
+    let ci =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
+            .unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&ci).expect("ci.yml must parse as YAML");
+    let jobs = document["jobs"]
+        .as_mapping()
+        .expect("ci.yml has a jobs mapping");
+    assert!(
+        jobs.get(serde_yaml::Value::String("review-pr".to_string()))
+            .is_some(),
+        "the review-pr job is declared"
+    );
+    for (name, job) in jobs.iter() {
+        assert!(
+            job["runs-on"].is_string() || job["runs-on"].is_sequence(),
+            "job {name:?} names a runner"
+        );
+        if let Some(steps) = job["steps"].as_sequence() {
+            for step in steps {
+                assert!(
+                    step["name"].is_string() || step["run"].is_string() || step["uses"].is_string(),
+                    "every step is well formed"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn ci_builds_the_reviewing_binary_inside_the_base_worktree() {
     let ci =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"))
