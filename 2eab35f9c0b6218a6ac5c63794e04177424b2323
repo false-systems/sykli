@@ -1,0 +1,50 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "2eab35f9c0b6218a6ac5c63794e04177424b2323",
+  "head": "ad5a9e98ab6039199f68226f70e58b0004179219",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:1166 Earlier blocking finding 1 remains unresolved because a single successful GitHub Actions check naming the PR still authorizes green before the other repository checks appear."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:974 Earlier blocking finding 5 remains unresolved because `hook::take_in` still imports remote review notes into `review::NOTES`, allowing a fetched passing verdict to masquerade as a local review."
+    },
+    {
+      "level": "blocking",
+      "text": "src/hook.rs:1116 When two clones independently record approvals, skipping the incoming approval history makes the outgoing notes push non-fast-forward on both attempts, preventing otherwise valid gated pushes."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:389 Refreshing the PR body after the final base check introduces another network operation during which main can advance, allowing a merge against an unapproved base before the post-merge check detects it."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:2236 Disabling all hooks for the plan-record commit bypasses the destination repository’s pre-commit gate and required Agent-Session trailer."
+    },
+    {
+      "level": "look",
+      "text": "tests/support/landingworld.rs:600 The fetched-review regression fixture writes the note only to the bare remote and deletes the local note without populating the fetched mirror, so it cannot demonstrate that a fetched passing note is rejected during preflight."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798593499,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "57eb5f40c8e114968f226c49362b355779cd4362"
+}
