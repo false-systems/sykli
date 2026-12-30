@@ -1,0 +1,45 @@
+{
+  "addressed_reviewer": false,
+  "at": 1798632257,
+  "authors": [],
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1089 The earlier cross-branch finding remains for remote-only branches because `git branch --contains` lists local branches, so a detached CI checkout can still overwrite a note another PR's review follows and invalidate its chain."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:107 The added prompt directly instructs the reviewer which verdict to return and how to format the reply."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:747 The changed closing directly addresses the reviewer and tells them how to judge the verdict."
+    }
+  ],
+  "follows": "3ae8555159bb9c8b32a06f6304736f84ff3d39d8",
+  "head": "ddf25bee27d6ace21ac1fc1aebbfb28cdcd846b3",
+  "independent": "unknown",
+  "level": "blocking",
+  "overruled": null,
+  "pins": [
+    {
+      "finding": 0,
+      "head": "3ae8555159bb9c8b32a06f6304736f84ff3d39d8",
+      "test": "a_same_tree_review_whose_kept_head_is_followed_on_another_branch_is_refused"
+    }
+  ],
+  "prompt": "sykli-review-prompt.v4",
+  "reviewer": "codex",
+  "reviewer_program": {
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    },
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004"
+  },
+  "schema": "sykli-review.v1",
+  "tree": "4e2e8293da4d7630d7fb406f929fb7bfd2ed1314",
+  "verdict_like_lines": 0
+}
