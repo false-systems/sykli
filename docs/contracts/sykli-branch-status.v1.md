@@ -38,7 +38,7 @@ asked a fixed number of times however many branches there are.
 | `proof` | string | see below |
 | `review` | string \| null | see below |
 | `reviewer` | object \| null | `{"agent", "path", "sha256", "interpreter"}` where a review is kept and reads; null itself where none is kept; `path`/`sha256` null on a note without reviewer evidence; `interpreter` null unless the reviewer was a script run under a non-system interpreter |
-| `unresolved` | array \| null | every earlier blocking finding still without a pin or overrule, as `{"head", "finding", "text"}` entries — `head` the earlier review's head, `finding` its finding index (null for a blocking verdict with no finding of its own), `text` the finding; null when no earlier finding is unresolved. Always emitted; see `unpinned` below |
+| `unresolved` | array \| null | every earlier blocking finding still without a pin or overrule, as `{"head", "finding", "text"}` entries — `head` the earlier review's head, `finding` its finding index (null for a blocking verdict with no finding of its own), `text` the finding. Always emitted: null when no review reads for the tree or the earlier findings cannot be determined, an empty array when a review reads and no earlier blocking finding is unresolved, else the list. See `unpinned` below |
 | `ahead` | number \| null | commits the branch has that the base lacks; null when the base is unknown or git cannot count (git older than 2.41) |
 | `behind` | number \| null | commits the base has that the branch lacks; null on the same conditions |
 | `land` | object \| null | the landing workflow and where it stands; null where the branch's commit carries no readable contract |
