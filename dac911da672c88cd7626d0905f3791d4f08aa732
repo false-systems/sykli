@@ -18,7 +18,10 @@
   "authors": [],
   "independent": "unknown",
   "at": 1798631488,
-  "overruled": null,
+  "overruled": {
+    "why": "accept reviewer-prompt tension (pins.rs:107, review.rs:747); cross-branch guard fixed in 8c270cb",
+    "at": 1798634273
+  },
   "prompt": "sykli-review-prompt.v4",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
