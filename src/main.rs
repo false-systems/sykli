@@ -328,10 +328,12 @@ enum Command {
         commit; its proof, the verdict --commit gives for it by the contract the commit\n\
         carries (proven, failed, none, conflict or pending; unknown, with why, when it\n\
         cannot be judged); the review kept for its tree (fine, look, blocking, overruled,\n\
+        unpinned when a passing review has earlier findings without pins or overrules,\n\
         stale when it was read against another tip than that branch's, no-evidence when\n\
         it lacks the reviewer evidence the pre-push hook asks for, none, or - when the\n\
-        branch has nothing that branch lacks), and who gave it: the agent, and the\n\
-        reviewer's path and sha256 as the note records them; and how far it is ahead of\n\
+        branch has nothing that branch lacks), each unresolved finding on its own line,\n\
+        and who gave it: the agent, and the reviewer's path and sha256 as the note records\n\
+        them; and how far it is ahead of\n\
         and behind that branch (needs git 2.41 or later; unknown otherwise). Then its landing\n\
         workflow, as its commit's land declares it against the base's: review off where\n\
         neither asks for one, and person: whether a person's approval (sykli approve) of its\n\
@@ -340,10 +342,11 @@ enum Command {
         git cannot count that, - when nothing is ahead, and what waits for a person. The\n\
         base's workflow is read from the base commit, as the hook reads a tip. It reads\n\
         this clone's refs, notes, receipts and runs and nothing else: nothing is fetched. Git\n\
-        is asked a fixed number of times, however many branches there are. With --json, one\n\
-        sykli-branch-status.v1 document: remote, base (branch and commit, or null),\n\
-        branches (branch, current, commit, tree, proof, review, reviewer {agent, path,\n\
-        sha256, interpreter}, ahead, behind, land {review, person, needs {review, person,\n\
+        is asked a fixed number of times for branch facts, plus each earlier head and note\n\
+        while resolving a kept review's chain. With --json, one sykli-branch-status.v1\n\
+        document: remote, base (branch and commit, or null), branches (branch, current,\n\
+        commit, tree, proof, review, reviewer {agent, path, sha256, interpreter}, unresolved\n\
+        ({head, finding, text} entries, or null), ahead, behind, land {review, person, needs {review, person,\n\
         touched, changes_land}, approval, approved_by}; null where unknown, reviewer null\n\
         where no review is kept, land null where the contract cannot be read) and warnings.\n\n\
         --run ID reads a run's journal (sykli-run-status.v1): its state (requested, running,\n\

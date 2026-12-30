@@ -1340,10 +1340,12 @@ pub(super) fn describe_commit(status: &serde_json::Value) -> String {
 /// commit carries; the review kept for its tree, against origin's default
 /// branch as this clone last fetched it; and how far it is ahead of and
 /// behind that branch. It reads this clone's refs, notes, receipts and runs,
-/// and nothing else. Git is asked a fixed number of times however many
-/// branches there are: `for-each-ref` for the branches and again for how far
-/// each is from the base, `notes list` for the reviews, and one `cat-file
-/// --batch` for every commit, its contract and inputs, and every review.
+/// and nothing else. Branch facts are read in a fixed number of Git calls
+/// however many branches there are: `for-each-ref` for the branches and again
+/// for how far each is from the base, `notes list` for the reviews, and one
+/// `cat-file --batch` for every commit, its contract and inputs, and every
+/// review. Resolving a kept review's earlier round chain can additionally ask
+/// Git for each earlier head and its note.
 #[cfg(unix)]
 pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, String> {
     use serde_json::json;
@@ -1612,8 +1614,10 @@ pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, 
             .map_or((None, None), |(ahead, behind)| {
                 (Some(*ahead), Some(*behind))
             });
-        // The reviewer's evidence, wherever a review is kept for the tree.
+        // The reviewer's evidence, wherever a review is kept for the tree,
+        // and every earlier blocking finding still without a pin or overrule.
         let mut reviewer = serde_json::Value::Null;
+        let mut unresolved = serde_json::Value::Null;
         let review = match (&base, &notes) {
             (Some(_), Some(_)) if ahead == Some(0) => Some("-".to_string()),
             (Some((_, tip)), Some(notes)) => Some(match notes.get(&branch.tree) {
@@ -1654,8 +1658,33 @@ pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, 
                             }
                             "no-evidence".to_string()
                         }
-                        Ok(record) if record.overruled.is_some() => "overruled".to_string(),
-                        Ok(record) => record.level.to_string(),
+                        Ok(record) => {
+                            let state = if record.overruled.is_some() {
+                                "overruled".to_string()
+                            } else {
+                                record.level.to_string()
+                            };
+                            match review::unresolved_findings(&repository.root, &record, &forbidden)
+                            {
+                                Ok(missing) => {
+                                    let unpinned =
+                                        review::exit_code(&record) == 0 && !missing.is_empty();
+                                    unresolved = json!(missing);
+                                    if unpinned {
+                                        "unpinned".to_string()
+                                    } else {
+                                        state
+                                    }
+                                }
+                                Err(why) => {
+                                    warnings.push(format!(
+                                        "{}: the earlier blocking findings are unknown: {why}",
+                                        branch.name
+                                    ));
+                                    state
+                                }
+                            }
+                        }
                     }
                 }
             }),
@@ -1760,6 +1789,7 @@ pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, 
             "proof": proof,
             "review": review,
             "reviewer": reviewer,
+            "unresolved": unresolved,
             "ahead": ahead,
             "behind": behind,
             "land": landing,
@@ -1863,6 +1893,17 @@ pub(super) fn describe_branches(status: &serde_json::Value) -> String {
             count("ahead"),
             count("behind"),
         ));
+        for finding in branch["unresolved"].as_array().into_iter().flatten() {
+            let head = short(&finding["head"]);
+            let target = match finding["finding"].as_u64() {
+                Some(index) => format!("finding {index}"),
+                None => "verdict".to_string(),
+            };
+            text.push_str(&format!(
+                "    unresolved {head} {target}: {}\n",
+                finding["text"].as_str().unwrap_or("?")
+            ));
+        }
     }
     if branches.is_empty() {
         text.push_str("no local branch\n");

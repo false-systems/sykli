@@ -776,7 +776,8 @@ fn pushed_to<'a>(update: &'a Update, remote: Option<&'a str>) -> (&'a str, &'a s
 /// branch, once the tip it replaces is known to be its ancestor (`landed`):
 /// the commit's tree was reviewed against exactly that tip, with the
 /// reviewer's evidence `sykli review` records (`review::unproven`), not
-/// blocking or overruled. `Ok(Ok(said))` lets it by, `Ok(Err(why))` refuses
+/// blocking or overruled, and every earlier blocking finding pinned or
+/// overruled. `Ok(Ok(said))` lets it by, `Ok(Err(why))` refuses
 /// it with what is missing and the command that supplies it, and `Err` is
 /// what could not be told.
 #[cfg(unix)]
@@ -826,7 +827,8 @@ fn reviewed(
             short_id(&record.base)
         )));
     }
-    if let Some(why) = review::unproven(&record, &review::Forbidden::of(repository)) {
+    let forbidden = review::Forbidden::of(repository);
+    if let Some(why) = review::unproven(&record, &forbidden) {
         return Ok(Err(format!(
             "the review kept for {short} {why}; a review counts only with the evidence \
              `sykli review` records: {run}"
@@ -837,6 +839,12 @@ fn reviewed(
             "the review of {short} against {on} is blocking ({} finding(s)): fix it and commit, \
              or a person overrules it at a terminal with: sykli review --overrule \"<why>\"",
             record.findings.len()
+        )));
+    }
+    if let Err(why) = review::ensure_passable(root, &record, &forbidden) {
+        return Ok(Err(format!(
+            "{why}; fix the earlier findings and commit, or a person overrules their earlier \
+             review at a terminal"
         )));
     }
     Ok(Ok(format!(

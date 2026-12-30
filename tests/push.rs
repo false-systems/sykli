@@ -743,6 +743,102 @@ fn a_blocking_review_refuses_the_push_until_a_person_overrules_it() {
     world.done();
 }
 
+/// A later fine review needs evidence for every earlier blocking finding.
+/// Removing that evidence from an otherwise valid note makes status show the
+/// unresolved finding and the hook refuse the push; restoring it lets the
+/// same push through.
+#[test]
+fn a_later_review_cannot_pass_over_an_unpinned_finding() {
+    let world = World::new("finding-pins", "ok two\n");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let first_reply = [(
+        "FAKE_REPLY",
+        "- [blocking] file.txt:1: wrong.\\nREVIEW: blocking",
+    )];
+    exit(&world.sykli(&["review"], &first_reply), 1);
+    let first = world.head();
+
+    fs::write(world.work.join("file.txt"), "ok three\n").unwrap();
+    commit(&world.work, "fix");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let reply = format!("- [pin] {first} 0: file_regression\\nREVIEW: fine");
+    let out = world.sykli(&["review"], &[("FAKE_REPLY", &reply)]);
+    exit(&out, 0);
+    let tree = world.tree();
+    let pinned = git(&world.work, &["notes", "--ref", REVIEWS, "show", &tree]);
+    let note: serde_json::Value = serde_json::from_str(&pinned).unwrap();
+    assert_eq!(note["pins"][0]["head"], first.as_str());
+    assert_eq!(note["pins"][0]["finding"], 0);
+
+    // An old reader/writer that knows nothing about pins leaves a valid fine
+    // review with no evidence for the earlier finding.
+    let mut legacy = note.clone();
+    legacy.as_object_mut().unwrap().remove("pins");
+    let file = world.dir.join("legacy-review.json");
+    fs::write(&file, legacy.to_string()).unwrap();
+    git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-f",
+            "-F",
+            file.to_str().unwrap(),
+            &tree,
+        ],
+    );
+
+    let out = world.sykli(&["status", "--json"], &[]);
+    exit(&out, 0);
+    let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let work = status["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["branch"] == "work")
+        .unwrap();
+    assert_eq!(work["review"], "unpinned", "{status}");
+    assert_eq!(work["unresolved"][0]["head"], first.as_str());
+    assert_eq!(work["unresolved"][0]["finding"], 0);
+    assert!(
+        work["unresolved"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("wrong"),
+        "{status}"
+    );
+    let out = world.sykli(&["status"], &[]);
+    exit(&out, 0);
+    assert!(text(&out.stdout).contains("unresolved"), "{out:?}");
+
+    let before = world.remote_main();
+    let said = refused(&world.push(&MAIN));
+    assert!(said.contains("unpinned blocking findings"), "{said}");
+    assert!(said.contains("file.txt:1: wrong"), "{said}");
+    assert_eq!(world.remote_main(), before);
+
+    // The identical review with its evidence restored is passable.
+    fs::write(&file, &pinned).unwrap();
+    git(
+        &world.work,
+        &[
+            "notes",
+            "--ref",
+            REVIEWS,
+            "add",
+            "-f",
+            "-F",
+            file.to_str().unwrap(),
+            &tree,
+        ],
+    );
+    exit(&world.push(&MAIN), 0);
+    assert_eq!(world.remote_main(), world.head());
+    world.done();
+}
+
 /// A review answers for the tip it was read against: the branch's first
 /// commit lands meanwhile, from elsewhere, so the same tree is now another
 /// diff. The refusal says to fetch first, since this clone's copy of the
@@ -1497,7 +1593,7 @@ fn a_change_cannot_write_its_own_verdict_and_is_said_to_have_tried() {
     let note: serde_json::Value = serde_json::from_str(&note).unwrap();
     assert_eq!(note["addressed_reviewer"], true);
     assert_eq!(note["verdict_like_lines"], 2);
-    assert_eq!(note["prompt"], "sykli-review-prompt.v3");
+    assert_eq!(note["prompt"], "sykli-review-prompt.v4");
     world.done();
 }
 
