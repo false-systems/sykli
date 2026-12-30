@@ -21,7 +21,10 @@
   "head": "8c270cbda60511e8480cc4fdea8a2638c61ca85e",
   "independent": "unknown",
   "level": "blocking",
-  "overruled": null,
+  "overruled": {
+    "at": 1798634280,
+    "why": "accept reviewer-prompt tension (pins.rs:107, review.rs:747) and false-positive 840 (empirically disproven: notes resolve by oid fanout without the annotated object)"
+  },
   "pins": [
     {
       "finding": 0,
