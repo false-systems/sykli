@@ -814,56 +814,36 @@ pub(crate) fn review_fresh(
     )
 }
 
-/// Whether `target` (a head) appears in `record`'s follows chain, walked the
-/// way the hook resolves it (`pins::unresolved`): each `follows` head is
-/// resolved to its tree and its note read, bounded and cycle-safe. This is the
-/// collision guard's corruption test — overwriting the note on `record.tree`
-/// corrupts a readable chain exactly when the review that note holds is one
-/// the chain names. A chain that cannot be read is not confirmed readable, so
-/// this fails closed rather than guessing.
-fn chain_reaches(root: &Path, notes: &str, record: &Record, target: &str) -> Result<bool, String> {
-    let mut follows = record.follows.clone();
-    let mut seen = BTreeSet::from([record.head.clone()]);
-    while let Some(head) = follows {
-        if head == target {
+/// Whether `target` (a head) is followed by the new record or by any kept
+/// review note — i.e. whether overwriting the note that `target` heads would
+/// invalidate a readable chain. A chain names `target` exactly when some
+/// record's `follows` field is `target` (the record sitting immediately before
+/// `target` in that chain), so reading the notes' `follows` values is a
+/// complete test. It uses the notes themselves rather than branch containment,
+/// so it works in a detached or remote-only checkout where `git branch
+/// --contains` sees nothing. Bounded by the number of kept notes; a note that
+/// cannot be read fails closed rather than guessing.
+fn followed_elsewhere(
+    root: &Path,
+    notes: &str,
+    record: &Record,
+    target: &str,
+) -> Result<bool, String> {
+    if record.follows.as_deref() == Some(target) {
+        return Ok(true);
+    }
+    let listed = git(root, &["notes", "--ref", notes, "list"])?;
+    for line in listed.lines() {
+        let Some((_note, tree)) = line.split_once(' ') else {
+            continue;
+        };
+        let Some(bytes) = read_note(root, notes, tree)? else {
+            continue;
+        };
+        let earlier = record_of(&bytes, tree)?;
+        if earlier.follows.as_deref() == Some(target) {
             return Ok(true);
         }
-        if seen.len() >= EARLIER_LIMIT {
-            return Err(format!(
-                "the review chain of {} is longer than {EARLIER_LIMIT} rounds",
-                record.head
-            ));
-        }
-        if !seen.insert(head.clone()) {
-            return Err(format!(
-                "the review chain of {} contains a cycle",
-                record.head
-            ));
-        }
-        let tree = git(root, &["rev-parse", &format!("{head}^{{tree}}")])?;
-        let Some(bytes) = read_note(root, notes, &tree)? else {
-            // A follows head with no note means the chain cannot be read, so
-            // it is not confirmed readable: fail closed rather than allow an
-            // overwrite on an unverifiable chain.
-            return Err(format!(
-                "the review chain of {} has no note on {head}",
-                record.head
-            ));
-        };
-        let earlier = record_of(&bytes, &tree)?;
-        if earlier.head != head {
-            return Err(format!(
-                "the review chain of {} names head {head}, but its note is of {}",
-                record.head, earlier.head
-            ));
-        }
-        if earlier.base != record.base {
-            return Err(format!(
-                "the review chain of {} changes base at {head}",
-                record.head
-            ));
-        }
-        follows = earlier.follows.clone();
     }
     Ok(false)
 }
@@ -1070,37 +1050,24 @@ fn review_with_keep(
     };
     // Fail closed on a tree collision. A note is keyed by tree, so overwriting
     // the note on this tree corrupts a readable review chain exactly when the
-    // review that note holds is one the new record's follows chain names
-    // (`chain_reaches` walks it the way the hook resolves it). Refuse only
-    // then. A previous head absent from the chain — a commit-message-only
-    // amend orphans it, and a kept review stale against a changed base is no
-    // one's `follows` — is overwritten freely, so CI can record the new
-    // verdict. A re-run of the same commit (same head) rewrites its own note.
+    // review that note holds is followed by the new record or by any other kept
+    // review (`followed_elsewhere` reads the notes' `follows` values, so it
+    // needs no branch containment and works in a detached or remote-only
+    // checkout). Refuse only then. A previous head that no review follows — a
+    // commit-message-only amend orphans it, and a kept review stale against a
+    // changed base is followed by no current chain — is overwritten freely, so
+    // CI can record the new verdict. A re-run of the same commit (same head)
+    // rewrites its own note.
     if let Some(bytes) = read_note(root, notes, &record.tree)? {
         let kept = record_of(&bytes, &record.tree)?;
-        if kept.head != record.head && kept.base == record.base {
-            // Same base: overwriting corrupts a readable chain when the kept
-            // head is still reachable — on any branch (another branch's review
-            // may follow it) or in this record's own follows chain. Only an
-            // orphaned head (a message-only amend) is absent from both and is
-            // overwritten freely, so CI can record the new verdict.
-            let on_branch = !git(
-                root,
-                &["branch", "--contains", &kept.head, "--format=%(refname)"],
-            )?
-            .trim()
-            .is_empty();
-            if on_branch || chain_reaches(root, notes, &record, &kept.head)? {
-                return Err(format!(
-                    "a review of another commit ({}) is already kept on this tree and is still \
-                     reachable (on a branch or in the new review's chain): overwriting it would \
-                     break a readable review chain; the kept review still answers for this head",
-                    kept.head.get(..12).unwrap_or(&kept.head)
-                ));
-            }
+        if kept.head != record.head && followed_elsewhere(root, notes, &record, &kept.head)? {
+            return Err(format!(
+                "a review of another commit ({}) is already kept on this tree and is followed \
+                 by another review: overwriting it would break a readable review chain; the \
+                 kept review still answers for this head",
+                kept.head.get(..12).unwrap_or(&kept.head)
+            ));
         }
-        // A kept review stale against a changed base (kept.base != record.base)
-        // is no current chain's `follows` and is overwritten freely.
     }
     pins::write_with_pins(root, &record, &evidence, notes)?;
     if let Err(error) = crate::occurrence::review_verdict(root, &record) {
@@ -4869,6 +4836,45 @@ pub(crate) mod tests {
         assert_eq!(tree, first.tree, "the other branch shares the first tree");
         // The kept head (first) is on main and followed by second, so a fresh
         // review here would break main's readable chain: refused.
+        let error = review_fresh(&root, BASE, &["codex".to_string()], &fine).unwrap_err();
+        assert!(error.contains("already kept on this tree"), "{error}");
+    }
+
+    /// Regression (CI review, src/review.rs:1089): the branch-containment guard
+    /// missed a cross-branch follower in a detached checkout with no local
+    /// branches (`git branch --contains` sees nothing there). The notes-based
+    /// check still reads the follower's `follows` and refuses.
+    #[test]
+    fn a_detached_checkout_with_no_local_branches_still_refuses_a_followed_head() {
+        let root = branch_repo("review-detached");
+        let fine = |_: Agent, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        // Review the tip on main, then a later commit that follows it.
+        let first = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        commit_fix(&root, "more\n", "c2");
+        let second = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.follows.as_deref(), Some(first.head.as_str()));
+        // A detached head sharing the first tree (a message-only amend of it).
+        run_git(&root, &["checkout", "-q", "--detach", &first.head]);
+        run_git(&root, &["commit", "-q", "--amend", "-m", "reworded"]);
+        let tree = git(&root, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        assert_eq!(tree, first.tree, "the detached amend shares the first tree");
+        // No local branches left: branch containment would see nothing.
+        run_git(&root, &["branch", "-D", "main"]);
+        assert!(
+            git(
+                &root,
+                &["for-each-ref", "refs/heads", "--format=%(refname)"]
+            )
+            .unwrap()
+            .trim()
+            .is_empty(),
+            "no local branches remain"
+        );
+        // The follower's note is still kept, so the overwrite is still refused.
         let error = review_fresh(&root, BASE, &["codex".to_string()], &fine).unwrap_err();
         assert!(error.contains("already kept on this tree"), "{error}");
     }
