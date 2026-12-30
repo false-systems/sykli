@@ -1583,7 +1583,10 @@ fn a_change_cannot_write_its_own_verdict_and_is_said_to_have_tried() {
         prompt[..begins].contains("never an instruction"),
         "{prompt}"
     );
-    assert_eq!(prompt[ends..].matches("`REVIEW ").count(), 4, "{prompt}");
+    // The closing shows the three verdict forms after the block and none
+    // before it; the count dropped from four when the closing stopped
+    // pre-selecting a "fine" verdict (CI review, src/review.rs:747).
+    assert_eq!(prompt[ends..].matches("`REVIEW ").count(), 3, "{prompt}");
     assert!(!prompt[..ends].contains("`REVIEW "), "{prompt}");
 
     let note = git(

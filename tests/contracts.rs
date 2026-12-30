@@ -601,6 +601,7 @@ fn check_status_pr(doc: &serde_json::Value) {
             "unreviewed",
             "unreadable",
             "no-evidence",
+            "unpinned",
             "unknown"
         ]
         .contains(&state),

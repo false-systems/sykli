@@ -15,7 +15,8 @@ with a passing receipt, so both proofs read `proven`. No review notes are kept, 
 The document `sykli status` answers: **where does each local branch stand against origin's default
 branch, as this clone last fetched it?** It reads this clone's refs, notes, receipts and runs, and
 nothing else: nothing is fetched, so run `git fetch` first to see the remote as it is now. Git is
-asked a fixed number of times however many branches there are.
+asked a fixed number of times for the branches themselves, plus a bounded number per kept review
+whose earlier-round chain is resolved (each earlier head and its note, up to the chain limit).
 
 ## Top-level fields
 

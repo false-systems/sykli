@@ -726,6 +726,19 @@ struct ReviewJudgement {
     overruled: Option<bool>,
 }
 
+/// The `status --pr` review `state` for a note that reads, matches the base,
+/// and carries the reviewer evidence, decided by the pre-push hook's own
+/// passability check so the status and the hook cannot drift apart. A review
+/// the hook refuses reads `unpinned`, never `fresh`; the caller surfaces the
+/// refusal as a warning. (A blocking review passes the check and reads `fresh`
+/// here — `re-review` catches it by level, as before.)
+fn hook_agreeing_state(passable: &Result<(), String>) -> &'static str {
+    match passable {
+        Ok(()) => "fresh",
+        Err(_) => "unpinned",
+    }
+}
+
 /// Judge a record this run already holds in memory. `review --pr` builds
 /// its verdict comment from this, never from a fresh read of the notes
 /// ref: the write and publication leases are brief and separate, so a
@@ -734,6 +747,7 @@ struct ReviewJudgement {
 /// deliver another review's verdict with this run's exit code (review
 /// finding 2026-12-29).
 fn judge_record(
+    root: &Path,
     record: &review::Record,
     head_tree: &str,
     base_oid: &str,
@@ -750,7 +764,16 @@ fn judge_record(
         ));
         "no-evidence"
     } else {
-        "fresh"
+        // Agree with the pre-push hook about a review it refuses: earlier
+        // findings unpinned, or the chain unreadable. `ensure_passable` is the
+        // hook's own check, so the two cannot drift.
+        let passable = review::ensure_passable(root, record, forbidden);
+        if let Err(why) = &passable {
+            warnings.push(format!(
+                "the review kept on {head_tree} {why}: the pre-push hook refuses it"
+            ));
+        }
+        hook_agreeing_state(&passable)
     };
     ReviewJudgement {
         state,
@@ -826,7 +849,7 @@ fn read_judgement(
                 })
             }
             Ok(record) => Ok(judge_record(
-                &record, head_tree, base_oid, forbidden, warnings,
+                root, &record, head_tree, base_oid, forbidden, warnings,
             )),
         },
     }
@@ -872,6 +895,7 @@ fn status_document_by(
 
     let judgement = match record {
         Some(record) => judge_record(
+            root,
             record,
             &head_tree,
             &view.base_oid,
@@ -1455,6 +1479,28 @@ mod tests {
             missing: vec!["owner-word", "gate", "ci"],
             warnings: vec![],
         }
+    }
+
+    /// Regression (CI review, src/pr.rs:753): `status --pr` read an unpinned
+    /// passing review as `fresh` and so recommended no re-review, even though
+    /// the pre-push hook refuses the same review. The state now comes from the
+    /// hook's own passability check, so the two agree by construction.
+    #[test]
+    fn a_review_the_hook_refuses_reads_unpinned_not_fresh() {
+        // A passing review the hook refuses — an earlier blocking finding
+        // neither pinned nor overruled, or the earlier-round chain unreadable —
+        // reads `unpinned`, never `fresh`.
+        assert_eq!(
+            hook_agreeing_state(&Err("an earlier blocking finding is unpinned".to_string())),
+            "unpinned"
+        );
+        assert_eq!(
+            hook_agreeing_state(&Err("the earlier-round chain is unreadable".to_string())),
+            "unpinned"
+        );
+        // A review the hook passes reads `fresh`: a clean passing review, or a
+        // blocking one (which `re-review` catches by level, separately).
+        assert_eq!(hook_agreeing_state(&Ok(())), "fresh");
     }
 
     #[test]
