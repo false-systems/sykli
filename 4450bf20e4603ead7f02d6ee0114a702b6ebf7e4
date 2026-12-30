@@ -1,0 +1,46 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "4450bf20e4603ead7f02d6ee0114a702b6ebf7e4",
+  "head": "4ac8f897c791fe5e16013b454a8c581208903f2c",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1028 The collision guard rejects every different head sharing a tree, even when the kept review is stale against a changed base, preventing a fresh review that the hook requires."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:747 The new closing directly addresses the reviewer and instructs them to record evidence, which remains blocking under the reviewer-address rule."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:107 The prompt still directly addresses the reviewer and dictates the verdict and reply format, which the review instructions classify as blocking in every round."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:561 Reconstructing the expected note using the current note’s own pins still accepts a replacement that changes only the pin evidence."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:1488 The regression test exercises only the result-to-state helper, so removing the actual passability check from `judge_record` would leave it green."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798629856,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v4",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "63aa3b9fd99f755bdc30e7d319f2fe7e5a735ea2"
+}
