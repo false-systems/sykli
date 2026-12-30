@@ -1,0 +1,60 @@
+{
+  "addressed_reviewer": false,
+  "at": 1798626532,
+  "authors": [],
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:341 Earlier finding 1 remains unresolved in both rounds because replacing a blocking finding at the same head and index silently transfers its old pin to the replacement."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:107 Earlier finding 3 remains unresolved in both rounds because the added prompt directly addresses the reviewer and dictates the verdict and reply format."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:561 Reconstructing the expected note from the current note’s own pins accepts a replacement that changes only the pin evidence, weakening the promised byte-for-byte comparison."
+    }
+  ],
+  "follows": "ca79e9d035582469293a78e7c88b70d60d07ea9b",
+  "head": "63aa3b9fd99f755bdc30e7d319f2fe7e5a735ea2",
+  "independent": "unknown",
+  "level": "blocking",
+  "overruled": null,
+  "pins": [
+    {
+      "finding": 0,
+      "head": "0462afb78388f36f80060ec5d09eccfc4a33dbac",
+      "test": "review::tests::a_pinned_note_passes_the_pr_verdict_delivery_check"
+    },
+    {
+      "finding": 2,
+      "head": "0462afb78388f36f80060ec5d09eccfc4a33dbac",
+      "test": "status::tests::an_unreadable_chain_never_reads_passing"
+    },
+    {
+      "finding": 0,
+      "head": "ca79e9d035582469293a78e7c88b70d60d07ea9b",
+      "test": "review::tests::a_pinned_note_passes_the_pr_verdict_delivery_check"
+    },
+    {
+      "finding": 2,
+      "head": "ca79e9d035582469293a78e7c88b70d60d07ea9b",
+      "test": "status::tests::an_unreadable_chain_never_reads_passing"
+    }
+  ],
+  "prompt": "sykli-review-prompt.v4",
+  "reviewer": "codex",
+  "reviewer_program": {
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    },
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004"
+  },
+  "schema": "sykli-review.v1",
+  "tree": "c61d0b772d0b2ea3e0b8abb234cf91f00e92bdff",
+  "verdict_like_lines": 0
+}
