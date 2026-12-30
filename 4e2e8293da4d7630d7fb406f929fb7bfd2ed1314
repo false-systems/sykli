@@ -21,7 +21,10 @@
   "head": "ddf25bee27d6ace21ac1fc1aebbfb28cdcd846b3",
   "independent": "unknown",
   "level": "blocking",
-  "overruled": null,
+  "overruled": {
+    "at": 1798634276,
+    "why": "accept reviewer-prompt tension; guard fixes in 8c270cb"
+  },
   "pins": [
     {
       "finding": 0,
