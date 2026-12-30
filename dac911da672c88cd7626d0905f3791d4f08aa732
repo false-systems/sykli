@@ -1,0 +1,34 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "dac911da672c88cd7626d0905f3791d4f08aa732",
+  "head": "3ae8555159bb9c8b32a06f6304736f84ff3d39d8",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1075 The new guard allows a same-base overwrite when another branch’s review follows the kept head, breaking that branch’s previously readable chain and causing the hook to reject it."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:842 A missing intermediate note returns `Ok(false)` despite the documented fail-closed behavior, allowing an overwrite when the chain cannot be verified."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798631488,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v4",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "56fd5cd5a8d10b10dcb1d5490be605c6ab0b3de7"
+}
