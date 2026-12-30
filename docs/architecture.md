@@ -289,7 +289,9 @@ one `for-each-ref`, picks the base as the hook does (`hook::remote_head`,
 `hook::default_branches`), counts ahead and behind in a second
 (`%(ahead-behind:)`), lists the review notes once, reads every branch's
 commit and review in one session, and judges each commit with `status_of`;
-it fetches nothing. `checkpoint(POINT)` is a debug-build
+it fetches nothing. Resolving a kept review's earlier chain can additionally
+read each earlier head and note, and adds its unresolved findings to the
+branch's status. `checkpoint(POINT)` is a debug-build
 test hook
 (`SYKLI_TEST_PAUSE_AT`/`SYKLI_TEST_PAUSE_DIR`, `SYKLI_TEST_FAIL_AT`) at each
 crash window; release builds have none. On Windows `runs` is a stub of
@@ -349,7 +351,18 @@ None of it proves a person. A later round (`earlier_review`) is the review of an
 the change, found by walking `base..HEAD` from `HEAD`'s parent through its
 trees' notes, on the same base and with evidence; `prompt` gets it as
 `Earlier` (its findings and the diff since, inside the fence), and the
-record keeps the commit in `follows`.
+record keeps the commit in `follows`. `src/review/pins.rs` reads the optional
+`pins` array beside that record and walks the whole chain. A pin names a
+strictly earlier head and a zero-based blocking-finding index (or `verdict` for
+a bare blocking verdict), plus reviewer-attested regression-test and optional
+mutation-inventory-mutant evidence; Sykli validates the targets but does not
+execute the named checks. `validate_new` requires every unresolved earlier
+finding to be pinned before a new fine/look reply is written, while a blocking
+reply may resolve only part of the chain. `unresolved` computes the remaining
+findings for kept reviews, the hook and `status`; an overrule resolves only its
+own record. Pin details are prompt material inside the change boundary, not
+instructions outside it. The array shares the review note's atomic write and
+is ignored by older readers.
 
 **The gate to the default branch (`src/hook.rs`, `pre_push`).** Landing is
 a plain `git push`; the pre-push hook decides. It reads git's lines first and
@@ -365,7 +378,8 @@ the paths the push changes (`land::changed`, one `diff-tree`): a review
 unless both sides turn it off, and a person's approval when a covered path
 changes or what `land` means does (both compared with defaults filled in). `reviewed` reads `review::read_record`: the
 kept review's `base` must be that tip, with the reviewer's evidence
-(`review::unproven`), not blocking or overruled. The approval is the note
+(`review::unproven`), not blocking or overruled, and `ensure_passable` must find
+no earlier blocking finding without a pin or overrule. The approval is the note
 under `refs/notes/sykli/approval` on the tree (`review::read_note`, judged by
 `land::kept`: `sykli-approval.v1`, of this tree, against exactly that tip).
 Every missing step is printed, the review first. A remote sha of zeros (a

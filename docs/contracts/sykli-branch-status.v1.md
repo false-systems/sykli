@@ -10,12 +10,13 @@
 The fixture captures `sykli status --json` from sykli 0.9.0 (`6de7edc`) in a scratch repository
 with two local branches — `main` at origin's default branch and `feature` one commit ahead — each
 with a passing receipt, so both proofs read `proven`. No review notes are kept, so `review` reads
-`none` and `-` and `reviewer` is null. This is a wire example, not proof for any later branch.
+`none` and `-`, `reviewer` is null and `unresolved` is null. This is a wire example, not proof for any later branch.
 
 The document `sykli status` answers: **where does each local branch stand against origin's default
 branch, as this clone last fetched it?** It reads this clone's refs, notes, receipts and runs, and
 nothing else: nothing is fetched, so run `git fetch` first to see the remote as it is now. Git is
-asked a fixed number of times however many branches there are.
+asked a fixed number of times for the branches themselves, plus a bounded number per kept review
+whose earlier-round chain is resolved (each earlier head and its note, up to the chain limit).
 
 ## Top-level fields
 
@@ -38,6 +39,7 @@ asked a fixed number of times however many branches there are.
 | `proof` | string | see below |
 | `review` | string \| null | see below |
 | `reviewer` | object \| null | `{"agent", "path", "sha256", "interpreter"}` where a review is kept and reads; null itself where none is kept; `path`/`sha256` null on a note without reviewer evidence; `interpreter` null unless the reviewer was a script run under a non-system interpreter |
+| `unresolved` | array \| null | every earlier blocking finding still without a pin or overrule, as `{"head", "finding", "text"}` entries — `head` the earlier review's head, `finding` its finding index (null for a blocking verdict with no finding of its own), `text` the finding. Always emitted: null when no review reads for the tree or the earlier findings cannot be determined, an empty array when a review reads and no earlier blocking finding is unresolved, else the list. See `unpinned` below |
 | `ahead` | number \| null | commits the branch has that the base lacks; null when the base is unknown or git cannot count (git older than 2.41) |
 | `behind` | number \| null | commits the base has that the branch lacks; null on the same conditions |
 | `land` | object \| null | the landing workflow and where it stands; null where the branch's commit carries no readable contract |
@@ -65,6 +67,7 @@ The review kept for the branch's tree, against the base tip:
 | Wire value | Meaning |
 | --- | --- |
 | `fine` \| `look` \| `blocking` | the kept review's level, read against exactly this base tip, with its reviewer's evidence |
+| `unpinned` | the kept review passes (`fine`/`look`) but the pre-push hook refuses it over its earlier findings: either an earlier blocking finding is still without a pin or overrule (`unresolved` lists them), or the earlier chain cannot be read (`unresolved` is null and a warning says why). The hook refuses until each finding is pinned or overruled; status never reads `fine`/`look` for a review the hook refuses |
 | `overruled` | a person let the blocking review cross (`sykli review --overrule`) |
 | `stale` | the kept review was read against another tip than the base's; the pre-push hook would refuse it |
 | `no-evidence` | the kept review lacks the reviewer's evidence; the hook refuses it too, and a warning says why |
@@ -98,7 +101,10 @@ carries, never from the checkout.
    are all still present (D-05 §9 item L4, ratified 2026-12-25).
 3. A consumer that does not understand a `proof` or `review` token must say so, never render it
    as green. `partial` must never render as `proven`.
-4. Older readers ignore `land`; the field was added without a version bump.
+4. Older readers ignore `land` and `unresolved`; both fields were added without a version bump.
+   A reader that sees `review` reading `unpinned` must not render the branch as passing, whether
+   `unresolved` lists the findings or is null (the chain unreadable): the pre-push hook refuses
+   the review either way.
 5. A verdict is a judgement of *evidence*, never a claim that the work is correct or authored.
 
 ## Read scope (OQ-7)

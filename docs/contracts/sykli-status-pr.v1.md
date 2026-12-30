@@ -73,7 +73,7 @@ itself, which could answer another repository's pull request.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `state` | string | `fresh`, `stale`, `unreviewed`, `unreadable`, `no-evidence` or `unknown` |
+| `state` | string | `fresh`, `stale`, `unreviewed`, `unreadable`, `no-evidence`, `unpinned` or `unknown` |
 | `level` | string \| null | `fine`, `look` or `blocking` as the note records it; `null` when no note reads |
 | `findings` | object \| null | `{"blocking": N, "look": M}` — the note's findings by severity; `null` when no note reads (a missing piece is never zero) |
 | `note_tree` | string \| null | the tree the note is kept on; `null` when no note reads |
@@ -89,6 +89,7 @@ itself, which could answer another repository's pull request.
 | `unreviewed` | this clone holds `refs/notes/sykli/review` and no note on the head tree |
 | `unreadable` | a note on the head tree does not parse as a `sykli-review.v1` review of that tree — **any parse failure maps to `unreadable`, never `fine`** |
 | `no-evidence` | a note reads and its base matches, but it lacks the reviewer evidence the pre-push hook refuses (no `reviewer_program`, a path in a temporary directory or in the repository, a sha256 that is not 64 hex digits) |
+| `unpinned` | a passing note reads, its base matches, and it carries the evidence, but the pre-push hook still refuses it: an earlier blocking finding is neither pinned nor overruled, or the earlier-round chain is unreadable |
 | `unknown` | this clone cannot tell: the notes ref is not fetched here, or the note read failed at the git level — a head tree that cannot be resolved at all is not this state but exit 2 with no document (rule 4) |
 
 Freshness is tree-anchored, as the review contract keeps it: the note is looked up **on the
