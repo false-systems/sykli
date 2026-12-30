@@ -30,7 +30,10 @@
   "authors": [],
   "independent": "unknown",
   "at": 1798605709,
-  "overruled": null,
+  "overruled": {
+    "why": "accept round-1 findings: two since fixed in 63aa3b9, two design tensions",
+    "at": 1798627992
+  },
   "prompt": "sykli-review-prompt.v4",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
