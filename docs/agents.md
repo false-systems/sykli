@@ -431,6 +431,8 @@ evidence `sykli review` records is refused. `--overrule` is refused to the
 agent sessions sykli can recognise (an agent's or `toimija run`'s marker in
 the environment, an agent CLI or `toimija run` among the processes above it,
 no terminal); that is not proof of a person, and an agent never runs it.
+`--chain` with it overrules every blocking review in the round chain at once,
+and an agent never runs that either.
 
 The contract's optional `land` declares the rest of the way
 (`sykli plan --land --json` prints it as `sykli-land.v1`: `declared`,

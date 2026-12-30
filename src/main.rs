@@ -630,9 +630,21 @@ enum Command {
         /// marker in the environment, an agent CLI (claude, codex, pi, opencode, gemini,
         /// cursor-agent) or `toimija run` among the processes above this one, or stdin or
         /// stderr not a terminal. That is not proof of a person, so the reason and the
-        /// time are recorded
+        /// time are recorded. With `--chain`, every blocking review in this commit's
+        /// round chain is overruled instead, earliest first
         #[arg(long, value_name = "WHY")]
         overrule: Option<String>,
+        /// With `--overrule`: overrule every blocking review in this commit's round
+        /// chain, earliest first, with the same reason, instead of only the record at
+        /// this commit. Plain `--overrule` refuses while an earlier record's blocking
+        /// findings are unpinned; `--chain` overrules each blocking record in turn,
+        /// earliest first, so one command at the head clears the whole chain. Each
+        /// record's note is rewritten with its overrule and its pins together; no tree
+        /// is checked out or written. Records that pass, or that a person already
+        /// overruled, are left as they are, and the command refuses when nothing is
+        /// left to overrule
+        #[arg(long, requires = "overrule")]
+        chain: bool,
         /// Review a GitHub pull request instead of the commit checked out (WP-13):
         /// fetch refs/pull/N/head from the remote, review base…head exactly like a
         /// local review in a detached worktree at the head, publish the sykli-review.v1
@@ -641,7 +653,7 @@ enum Command {
         /// advisory-only: no comment, no publication, said on stderr; a blocking verdict
         /// still exits 1 so the workflow check fails. Exit 2 when no review or no
         /// delivery happened. Never run against a remote you do not mean to write to.
-        #[arg(long, value_name = "N", conflicts_with_all = ["branch", "overrule"])]
+        #[arg(long, value_name = "N", conflicts_with_all = ["branch", "overrule", "chain"])]
         pr: Option<u64>,
     },
     /// Record a person's approval of the commit checked out, for a change the contract's
@@ -2668,10 +2680,11 @@ fn main() -> ExitCode {
             remote,
             branch,
             overrule,
+            chain,
             pr,
         } => match pr {
             Some(number) => pr::review_command(&remote, number),
-            None => review::command(&remote, branch.as_deref(), overrule.as_deref()),
+            None => review::command(&remote, branch.as_deref(), overrule.as_deref(), chain),
         },
         #[cfg(unix)]
         Command::Approve {

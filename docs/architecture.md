@@ -358,11 +358,16 @@ a bare blocking verdict), plus reviewer-attested regression-test and optional
 mutation-inventory-mutant evidence; Sykli validates the targets but does not
 execute the named checks. `validate_new` requires every unresolved earlier
 finding to be pinned before a new fine/look reply is written, while a blocking
-reply may resolve only part of the chain. `unresolved` computes the remaining
-findings for kept reviews, the hook and `status`; an overrule resolves only its
-own record. Pin details are prompt material inside the change boundary, not
-instructions outside it. The array shares the review note's atomic write and
-is ignored by older readers.
+reply may resolve only part of the chain. `chain` walks the round chain
+(earliest first, each record checked for base and evidence); `unresolved`
+computes the remaining findings over it for kept reviews, the hook and
+`status`. An overrule resolves only its own record; `overrule_chain`
+(`review --overrule --chain`) walks the same chain earliest first and
+overrules each record still blocking, so one command at the head clears what
+plain `--overrule` refuses, writing each note with its pins as `overrule`
+does and touching no tree. Pin details are prompt material inside the change
+boundary, not instructions outside it. The array shares the review note's
+atomic write and is ignored by older readers.
 
 **The gate to the default branch (`src/hook.rs`, `pre_push`).** Landing is
 a plain `git push`; the pre-push hook decides. It reads git's lines first and

@@ -273,14 +273,14 @@ pub(super) fn read_pins(root: &Path, record: &Record) -> Result<Vec<Pin>, String
     }
 }
 
-/// Every blocking finding in `record`'s round chain that no later pin or
-/// overrule resolves. Pins in a record resolve only strictly earlier heads;
-/// a review cannot pin its own findings.
-pub(crate) fn unresolved(
+/// The round chain of `record`, earliest first: `record` itself and every
+/// review its `follows` links reach, each checked to answer for the same
+/// base and to carry the reviewer's evidence, as `unresolved` checks them.
+pub(crate) fn chain(
     root: &Path,
     record: &Record,
     forbidden: &Forbidden,
-) -> Result<Vec<Unresolved>, String> {
+) -> Result<Vec<Record>, String> {
     let mut chain = vec![record.clone()];
     let mut seen = HashSet::from([record.head.clone()]);
     while let Some(follows) = chain.last().and_then(|record| record.follows.clone()) {
@@ -322,6 +322,18 @@ pub(crate) fn unresolved(
         chain.push(earlier);
     }
     chain.reverse();
+    Ok(chain)
+}
+
+/// Every blocking finding in `record`'s round chain that no later pin or
+/// overrule resolves. Pins in a record resolve only strictly earlier heads;
+/// a review cannot pin its own findings.
+pub(crate) fn unresolved(
+    root: &Path,
+    record: &Record,
+    forbidden: &Forbidden,
+) -> Result<Vec<Unresolved>, String> {
+    let chain = chain(root, record, forbidden)?;
 
     let mut resolved = HashSet::new();
     let mut pinned = HashSet::new();
