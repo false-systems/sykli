@@ -21,7 +21,10 @@
   "head": "63aa3b9fd99f755bdc30e7d319f2fe7e5a735ea2",
   "independent": "unknown",
   "level": "blocking",
-  "overruled": null,
+  "overruled": {
+    "at": 1798628006,
+    "why": "accept the two design tensions: pin identity by head+index (pins.rs:341); reviewer prompt (pins.rs:107)"
+  },
   "pins": [
     {
       "finding": 0,
