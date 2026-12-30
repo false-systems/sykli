@@ -814,6 +814,54 @@ pub(crate) fn review_fresh(
     )
 }
 
+/// Whether `target` (a head) appears in `record`'s follows chain, walked the
+/// way the hook resolves it (`pins::unresolved`): each `follows` head is
+/// resolved to its tree and its note read, bounded and cycle-safe. This is the
+/// collision guard's corruption test — overwriting the note on `record.tree`
+/// corrupts a readable chain exactly when the review that note holds is one
+/// the chain names. A chain that cannot be read is not confirmed readable, so
+/// this fails closed rather than guessing.
+fn chain_reaches(root: &Path, notes: &str, record: &Record, target: &str) -> Result<bool, String> {
+    let mut follows = record.follows.clone();
+    let mut seen = BTreeSet::from([record.head.clone()]);
+    while let Some(head) = follows {
+        if head == target {
+            return Ok(true);
+        }
+        if seen.len() >= EARLIER_LIMIT {
+            return Err(format!(
+                "the review chain of {} is longer than {EARLIER_LIMIT} rounds",
+                record.head
+            ));
+        }
+        if !seen.insert(head.clone()) {
+            return Err(format!(
+                "the review chain of {} contains a cycle",
+                record.head
+            ));
+        }
+        let tree = git(root, &["rev-parse", &format!("{head}^{{tree}}")])?;
+        let Some(bytes) = read_note(root, notes, &tree)? else {
+            return Ok(false);
+        };
+        let earlier = record_of(&bytes, &tree)?;
+        if earlier.head != head {
+            return Err(format!(
+                "the review chain of {} names head {head}, but its note is of {}",
+                record.head, earlier.head
+            ));
+        }
+        if earlier.base != record.base {
+            return Err(format!(
+                "the review chain of {} changes base at {head}",
+                record.head
+            ));
+        }
+        follows = earlier.follows.clone();
+    }
+    Ok(false)
+}
+
 fn review_with_keep(
     root: &Path,
     base_ref: &str,
@@ -1014,24 +1062,21 @@ fn review_with_keep(
         reviewer_program: Some(program),
         follows: earlier.map(|(_, record)| record.head),
     };
-    // Fail closed on a tree collision. A note is keyed by tree, so a fresh
-    // review of an empty or reworded commit (the same tree as its reviewed
-    // parent) would overwrite the parent's note while `follows` still names
-    // the parent's head — leaving the new chain unreadable and the hook
-    // refusing a review it accepted before the overwrite. `follows` only ever
-    // names a review fresh against this base (`earlier_review` filters by
-    // base), so only a kept review still fresh here (`kept.base == record.base`)
-    // can be the one the chain names: refuse to overwrite that. A kept review
-    // stale against a changed base is no one's `follows`, and the hook requires
-    // a fresh review in its place, so it is overwritten. A re-run of the same
-    // commit (same head) rewrites its own note, as before.
+    // Fail closed on a tree collision. A note is keyed by tree, so overwriting
+    // the note on this tree corrupts a readable review chain exactly when the
+    // review that note holds is one the new record's follows chain names
+    // (`chain_reaches` walks it the way the hook resolves it). Refuse only
+    // then. A previous head absent from the chain — a commit-message-only
+    // amend orphans it, and a kept review stale against a changed base is no
+    // one's `follows` — is overwritten freely, so CI can record the new
+    // verdict. A re-run of the same commit (same head) rewrites its own note.
     if let Some(bytes) = read_note(root, notes, &record.tree)? {
         let kept = record_of(&bytes, &record.tree)?;
-        if kept.head != record.head && kept.base == record.base {
+        if kept.head != record.head && chain_reaches(root, notes, &record, &kept.head)? {
             return Err(format!(
-                "a review of another commit ({}) is already kept on this tree against this \
-                 base: an empty or reworded commit shares its tree, and overwriting it would \
-                 break the review chain; the kept review still answers for this head",
+                "a review of another commit ({}) is already kept on this tree and the new \
+                 review's chain names it: overwriting it would break the review chain; the \
+                 kept review still answers for this head",
                 kept.head.get(..12).unwrap_or(&kept.head)
             ));
         }
@@ -4742,6 +4787,39 @@ pub(crate) mod tests {
         assert_eq!(
             kept.head, second.head,
             "the fresh review replaced the stale one"
+        );
+    }
+
+    /// Regression (CI review, src/review.rs:1030): the collision guard refused
+    /// a fresh review after a commit-message-only amend against the same base,
+    /// because the amended-away head's note still sits on the shared tree —
+    /// even though that head is absent from the new record's follows chain
+    /// (the amend orphans it), so overwriting it corrupts nothing. Now allowed.
+    #[test]
+    fn a_message_only_amend_whose_previous_head_is_off_chain_is_allowed() {
+        let root = branch_repo("review-amend");
+        let fine = |_: Agent, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        // Review the tip against the base.
+        let first = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        // Amend the commit message only: same tree, same base, new head. The
+        // previous head is orphaned and absent from the new follows chain.
+        run_git(&root, &["commit", "--quiet", "--amend", "-m", "reworded"]);
+        let tree = git(&root, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        assert_eq!(tree, first.tree, "the amend keeps the tree");
+        let head = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        assert_ne!(head, first.head, "the amend changes the head");
+        // The previous head's note is still on the tree, but it is off-chain,
+        // so a fresh review records its verdict instead of being refused.
+        let second = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.head, head, "the amended head is reviewed");
+        let kept = read_record(&root, &tree).unwrap().unwrap();
+        assert_eq!(
+            kept.head, second.head,
+            "the fresh review replaced the off-chain note"
         );
     }
 
