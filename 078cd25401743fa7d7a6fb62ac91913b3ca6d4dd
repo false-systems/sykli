@@ -1,0 +1,30 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "078cd25401743fa7d7a6fb62ac91913b3ca6d4dd",
+  "head": "2129c28b1e9277d3079221b37c2794d9a318794a",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1064 A different base does not mean the original base has moved, so reviewing a shared tree against another active target branch can overwrite a still-current review and make its follower’s chain unreadable, causing the hook to reject a previously passable change."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798635224,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v4",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "8c270cbda60511e8480cc4fdea8a2638c61ca85e"
+}
