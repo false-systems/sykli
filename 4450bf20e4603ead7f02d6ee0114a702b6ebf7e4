@@ -30,7 +30,10 @@
   "authors": [],
   "independent": "unknown",
   "at": 1798629856,
-  "overruled": null,
+  "overruled": {
+    "why": "accept the reviewer-prompt design tension (review.rs:747, pins.rs:107); 1028 collision-guard bug fixed in 56fd5cd",
+    "at": 1798630584
+  },
   "prompt": "sykli-review-prompt.v4",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
