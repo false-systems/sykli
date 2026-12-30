@@ -1,0 +1,57 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "53e9b90c57bf8a6f6769c9cb4ac6de6d8741cf08",
+  "head": "57eb5f40c8e114968f226c49362b355779cd4362",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/pr.rs:1190 A single successful check naming the PR authorizes green even when Gate, Windows tests and Review have not appeared yet, allowing the merge before the repository’s CI has run."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1435 The local approval ref is not proof of local provenance because `hook::take_in` imports remote approvals into that same ref during gated pushes, allowing a remotely supplied approval to satisfy the owner gate."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1643 If main advances again before the post-merge fetch, the command executes and installs that newer tree using approval and review evidence for the earlier head."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:459 PR selection never checks `isCrossRepository`, so a fork PR with the same branch name and head can receive the generated handover and be merged despite the repository’s advisory-only fork boundary."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:943 A fetched passing review can supply the sole positive verdict when no local review exists, contradicting the stated guarantee that fetching can only make the judgment stricter."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:1148 Refreshing an existing PR always claims CI has not run and approval has not been recorded, even on the successful second invocation after both have completed."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:1467 The suggested approval command omits `--remote` and `--branch`, so following it for a non-default landing can record approval against the wrong base."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:2161 The unrestricted plan-record commit can include unrelated changes staged by another session after the initial cleanliness check."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798592397,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
