@@ -1,0 +1,61 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "f69d8388b4f9ac73ead5c647ac5c7d800253dbd9",
+  "head": "f745fd5cabc60b2494a2b0092c4c2cff1edac8dc",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:310 The new command pushes, creates and merges pull requests, and deletes remote branches outside the network exceptions permitted by AGENTS.md and docs/architecture.md:422."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:560 `git log -p` omits merge diffs by default, so a credential introduced during conflict resolution can pass the secret scan and be pushed."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1266 The merge gate compares only the base OID, allowing a PR retargeted to another branch at the same commit to merge into the wrong branch before the post-merge check catches it."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1389 `--match-head-commit` leaves the base unpinned, so another landing during the final checks can cause an irreversible merge against a base the owner never approved."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:321 Resuming an already merged PR skips the notes fetch, allowing stale local evidence to authorize reinstall and cleanup despite a conflicting review on the remote."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1760 The unconditional remote deletion can erase a contributor’s push between `ls-remote` and deletion, and the subsequent local `branch -D` has the same race."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:229 `pr::enter` has already changed directories to the repository root, so relative handover and plan-record paths supplied from a subdirectory can publish or modify the wrong file."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:1531 Cleanup removes the feature worktree before the plan-record commit succeeds, making the documented rerun impossible after a dirty register or failed commit."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:827 `ref_exists` treats every Git failure as an absent ref, so an unreadable or timed-out review lookup can silently discard a blocking verdict when the other ref passes."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798590795,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
