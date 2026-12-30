@@ -1,0 +1,50 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "ce438c883b815f42d23bbe25f0fae9bcfcce2bd2",
+  "head": "8c270cbda60511e8480cc4fdea8a2638c61ca85e",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:107 The earlier finding remains unresolved because the prompt directly addresses the reviewer, dictates when the verdict must remain blocking and prescribes the reply format."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:747 The earlier finding remains unresolved because the closing still directly addresses the reviewer about how to judge the change."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:341 The earlier finding remains unresolved because replacing a blocking finding at the same head and index silently transfers its old pin to a different finding."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1062 The new guard refuses a fresh review against a changed base whenever an older review still follows the stale head, leaving the hook unable to accept the stale note and CI unable to replace it."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:561 Reconstructing the expected note with pins from the note being checked still makes a replacement that changes only the pins invisible."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:1489 The regression test exercises only the result-to-state mapping and would still pass if `judge_record` stopped checking the actual review chain."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798634391,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "56fd5cd5a8d10b10dcb1d5490be605c6ab0b3de7"
+}
