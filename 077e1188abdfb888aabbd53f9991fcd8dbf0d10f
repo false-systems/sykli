@@ -1,0 +1,45 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "077e1188abdfb888aabbd53f9991fcd8dbf0d10f",
+  "head": "0462afb78388f36f80060ec5d09eccfc4a33dbac",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1016 Writing pins outside `Record` makes `src/pr.rs:552` compare every pinned PR review against JSON without its pins, so publication succeeds but verdict delivery fails with a false replacement error."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:311 Pins identify findings only by head and index, so a fresh PR review replacing an earlier finding at the same index silently transfers its old pin to a different blocking finding."
+    },
+    {
+      "level": "blocking",
+      "text": "src/status.rs:1684 When an earlier note is missing or invalid, status still reports `fine` or `look` even though the pre-push hook refuses the same review."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:107 The added prompt directly addresses the reviewer and instructs it how to set its verdict and format its reply."
+    },
+    {
+      "level": "look",
+      "text": "src/status.rs:1672 A fully resolved review emits `unresolved: []` despite the updated wire contract promising null, and the conformance test accepts both."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798605709,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v4",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
