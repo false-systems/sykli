@@ -1,0 +1,57 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "8e04fc8108861fd8b653ad6822f0ebff04ceea94",
+  "head": "14899013d6185fb34f700a2edd96d0aeea95317b",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1376 A fetched approval alone authorizes merging, so anyone able to publish notes can supply the owner's word without the local approval the pre-push hook requires."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1316 The merge gate accepts any nonempty collection of successful, neutral or skipped checks on the commit, so an unrelated successful check can authorize merging before the PR's gate, Windows tests and independent review have even started."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1794 Cleanup selects whichever worktree currently has the branch checked out, so moving the branch to another worktree during CI can cause that other worktree to be removed without checking its sessions or confirming it is the original landing worktree."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1816 The already-merged resume path skips `push_branch` and its push-URL validation, allowing cleanup to delete a matching branch from a different repository configured as the push destination."
+    },
+    {
+      "level": "blocking",
+      "text": "tests/support/landingworld.rs:469 The bare origin has no configured Git identity and the fixture disables global and system configuration, so the two tests that create remote review notes fail on runners where Git cannot infer a committer email."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:352 Reusing an open PR leaves its generated evidence and handover unchanged, so a subsequent fix and manual push can leave the PR describing an earlier head and receipt."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:1406 The suggested recovery commands omit nondefault remote and base selections and the plan-record path, so following them can approve against the wrong base or silently skip the requested record commit."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:1706 The reinstall runs without `--locked`, allowing Cargo to resolve dependencies different from those the gate proved, and the integration fixture never creates a Cargo.toml to exercise this step."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798591441,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
