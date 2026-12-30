@@ -1,0 +1,34 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "6550808d6906263dbe8dda11dd0fc244b8a28e60",
+  "head": "8ddac7a85c5e027cd02ee75ee83f2e99ebc33309",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:107 The embedded prompt directly addresses the reviewer and dictates the verdict and reply format, which the review rules flag in every round."
+    },
+    {
+      "level": "look",
+      "text": "src/review.rs:1115 If a later note write fails, earlier overrules remain effective but the command reports none of them, leaving the person unaware of which reviews were cleared."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798631170,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v4",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  },
+  "follows": "63aa3b9fd99f755bdc30e7d319f2fe7e5a735ea2"
+}
