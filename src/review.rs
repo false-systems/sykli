@@ -1048,19 +1048,23 @@ fn review_with_keep(
         reviewer_program: Some(program),
         follows: earlier.map(|(_, record)| record.head),
     };
-    // Fail closed on a tree collision. A note is keyed by tree, so overwriting
-    // the note on this tree corrupts a readable review chain exactly when the
-    // review that note holds is followed by the new record or by any other kept
-    // review (`followed_elsewhere` reads the notes' `follows` values, so it
-    // needs no branch containment and works in a detached or remote-only
+    // Fail closed on a same-base tree collision. A note is keyed by tree, so
+    // overwriting the note on this tree corrupts a readable review chain exactly
+    // when the review that note holds is followed by the new record or by any
+    // other kept review (`followed_elsewhere` reads the notes' `follows` values,
+    // so it needs no branch containment and works in a detached or remote-only
     // checkout). Refuse only then. A previous head that no review follows — a
-    // commit-message-only amend orphans it, and a kept review stale against a
-    // changed base is followed by no current chain — is overwritten freely, so
-    // CI can record the new verdict. A re-run of the same commit (same head)
-    // rewrites its own note.
+    // commit-message-only amend orphans it — is overwritten freely. A kept review
+    // stale against a changed base is exempt too: it answered a different diff,
+    // and CI must be able to replace it with the fresh review for this base even
+    // when an old-base follower still names its head. A re-run of the same commit
+    // (same head) rewrites its own note.
     if let Some(bytes) = read_note(root, notes, &record.tree)? {
         let kept = record_of(&bytes, &record.tree)?;
-        if kept.head != record.head && followed_elsewhere(root, notes, &record, &kept.head)? {
+        if kept.head != record.head
+            && kept.base == record.base
+            && followed_elsewhere(root, notes, &record, &kept.head)?
+        {
             return Err(format!(
                 "a review of another commit ({}) is already kept on this tree and is followed \
                  by another review: overwriting it would break a readable review chain; the \
@@ -4770,6 +4774,51 @@ pub(crate) mod tests {
             second.base, first.head,
             "the new review answers to the moved base"
         );
+        assert_ne!(second.head, first.head, "a different head shares the tree");
+        let kept = read_record(&root, &tree).unwrap().unwrap();
+        assert_eq!(
+            kept.head, second.head,
+            "the fresh review replaced the stale one"
+        );
+    }
+
+    /// Regression (CI review, src/review.rs:1062): a kept review stale against
+    /// a changed base may be replaced even when another kept review follows
+    /// its head. The old base answered a different diff, so the follower does
+    /// not make the stale note a valid review of the new base; refusing here
+    /// deadlocks CI, which cannot record the fresh verdict.
+    #[test]
+    fn a_stale_kept_review_followed_elsewhere_is_overwritten_on_a_changed_base() {
+        let root = branch_repo("review-stale-base-followed");
+        let fine = |_: Agent, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        let first = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        // A later review on the original base follows the first head.
+        commit_fix(&root, "more\n", "c2");
+        let follower = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        assert_eq!(follower.follows.as_deref(), Some(first.head.as_str()));
+        // Another head shares the first tree but answers to a moved base.
+        run_git(&root, &["checkout", "-q", "-b", "stale", &first.head]);
+        run_git(&root, &["update-ref", "refs/heads/base2", &first.head]);
+        run_git(
+            &root,
+            &["commit", "--quiet", "--allow-empty", "-m", "empty"],
+        );
+        let tree = git(&root, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        assert_eq!(tree, first.tree, "the empty commit shares the first tree");
+        // The stale note is followed, but its base is not the new base: the
+        // fresh review must be allowed to replace it and record its verdict.
+        let second = review_fresh(&root, "refs/heads/base2", &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            second.base, first.head,
+            "the new review answers to the moved base"
+        );
+        assert_ne!(second.base, first.base, "the kept review is stale");
         assert_ne!(second.head, first.head, "a different head shares the tree");
         let kept = read_record(&root, &tree).unwrap().unwrap();
         assert_eq!(
