@@ -202,6 +202,28 @@ pub(super) fn write_with_pins(
     if pins.is_empty() {
         return super::write_record(root, record, notes);
     }
+    let bytes = note_bytes(record, pins)?;
+    if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
+        super::add_review(root, &record.tree, &bytes, notes)
+    } else {
+        super::write_note(root, notes, &record.tree, &bytes)
+    }
+}
+
+/// The exact bytes a review note holds for this record and its pins, as
+/// `write_with_pins` writes them: the record alone when there are no pins
+/// (the original encoding `write_record` keeps), the record with a `pins`
+/// field when there are. This is the single source of truth for the note
+/// encoding, so a reader that must reproduce a note byte for byte — the PR
+/// verdict delivery's unchanged-check, `verify_note_unchanged` —
+/// reconstructs exactly what the writer wrote, pins included. (Before this
+/// existed the check re-serialized the bare `Record`, so any pinned note
+/// mismatched and verdict delivery failed with a false "replaced" error.)
+pub(crate) fn note_bytes(record: &Record, pins: &[Pin]) -> Result<Vec<u8>, String> {
+    if pins.is_empty() {
+        let text = serde_json::to_string_pretty(record).map_err(|error| error.to_string())? + "\n";
+        return Ok(text.into_bytes());
+    }
     let mut value = serde_json::to_value(record)
         .map_err(|error| format!("the review could not be encoded: {error}"))?;
     value
@@ -215,10 +237,17 @@ pub(super) fn write_with_pins(
     let mut bytes = serde_json::to_vec_pretty(&value)
         .map_err(|error| format!("the review could not be encoded: {error}"))?;
     bytes.push(b'\n');
-    if std::env::var_os("SYKLI_TEND_CREATE_ONLY").is_some() {
-        super::add_review(root, &record.tree, &bytes, notes)
-    } else {
-        super::write_note(root, notes, &record.tree, &bytes)
+    Ok(bytes)
+}
+
+/// The pins a note's bytes carry: empty when the note has no `pins` field.
+pub(crate) fn pins_of(bytes: &[u8]) -> Result<Vec<Pin>, String> {
+    let value: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("the review is not JSON: {error}"))?;
+    match value.get("pins") {
+        None => Ok(Vec::new()),
+        Some(pins) => serde_json::from_value(pins.clone())
+            .map_err(|error| format!("the review has invalid pins: {error}")),
     }
 }
 

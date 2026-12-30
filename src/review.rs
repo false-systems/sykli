@@ -45,7 +45,9 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod pins;
-pub(crate) use pins::{Pin, Unresolved, ensure_passable, unresolved as unresolved_findings};
+pub(crate) use pins::{
+    Pin, Unresolved, ensure_passable, note_bytes, pins_of, unresolved as unresolved_findings,
+};
 
 /// How long a reviewer may take, from the first byte of its prompt to the
 /// last byte of its reply, before it counts as no review.
@@ -4631,6 +4633,60 @@ pub(crate) mod tests {
         let note = read_note(&root, NOTES, &third.tree).unwrap().unwrap();
         let note: serde_json::Value = serde_json::from_slice(&note).unwrap();
         assert_eq!(note["pins"].as_array().unwrap().len(), 2);
+    }
+
+    /// Regression: the PR verdict-delivery unchanged-check used to
+    /// re-serialize the bare `Record`, so any note carrying a `pins` field
+    /// mismatched and delivery failed with a false "replaced" error. A
+    /// pinned note must pass the check.
+    #[test]
+    fn a_pinned_note_passes_the_pr_verdict_delivery_check() {
+        let root = branch_repo("review-pinned-note-verdict-check");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: first.\nREVIEW: blocking\n",
+            ))
+        };
+        let first = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        let first_head = first.head.clone();
+        commit_fix(&root, "fixed\n", "fix");
+        let resolved = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                &format!("- [pin] {first_head} 0: regression\nREVIEW: fine\n"),
+            ))
+        };
+        let second = review(&root, BASE, &["codex".to_string()], &resolved)
+            .unwrap()
+            .unwrap();
+        // The note carries a `pins` field...
+        let note = read_note(&root, NOTES, &second.tree).unwrap().unwrap();
+        let note: serde_json::Value = serde_json::from_slice(&note).unwrap();
+        assert!(note.get("pins").is_some(), "the note carries pins");
+        // ...and the PR verdict-delivery unchanged-check accepts it.
+        crate::pr::verify_note_unchanged(&root, &second).unwrap();
+    }
+
+    /// The check still fails closed after the pins fix: a note a different
+    /// review replaced on the same tree must not pass.
+    #[test]
+    fn a_replaced_note_still_fails_the_pr_verdict_delivery_check() {
+        let root = branch_repo("review-replaced-note-verdict-check");
+        let fine = |_: Agent, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        let kept = review(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        // A concurrent review replaced the note on the same tree.
+        let note = read_note(&root, NOTES, &kept.tree).unwrap().unwrap();
+        let mut forged: serde_json::Value = serde_json::from_slice(&note).unwrap();
+        forged["level"] = serde_json::json!("blocking");
+        let mut bytes = serde_json::to_vec_pretty(&forged).unwrap();
+        bytes.push(b'\n');
+        write_note(&root, NOTES, &kept.tree, &bytes).unwrap();
+        assert!(crate::pr::verify_note_unchanged(&root, &kept).is_err());
     }
 
     #[test]

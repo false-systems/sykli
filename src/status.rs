@@ -1346,6 +1346,32 @@ pub(super) fn describe_commit(status: &serde_json::Value) -> String {
 /// `cat-file --batch` for every commit, its contract and inputs, and every
 /// review. Resolving a kept review's earlier round chain can additionally ask
 /// Git for each earlier head and its note.
+///
+/// The review token a kept review reads, agreeing with the pre-push hook.
+/// `passing` is whether the review's own verdict passes (`exit_code == 0`,
+/// which covers `fine`, `look` and an overruled blocking review); `state` is
+/// its level token or `overruled`; `chain` is the earlier-findings check. The
+/// hook refuses a passing review whose earlier findings are unpinned *or*
+/// whose chain cannot be read — `ensure_passable` propagates that error — so
+/// status must not read `fine`/`look` either: both read `unpinned`. (Before,
+/// an unreadable chain still read `fine`/`look` while the hook refused the
+/// same review.) A blocking review reads `blocking` regardless of the chain.
+fn review_token(
+    passing: bool,
+    state: &str,
+    chain: &Result<Vec<review::Unresolved>, String>,
+) -> String {
+    let refused = match chain {
+        Ok(missing) => passing && !missing.is_empty(),
+        Err(_) => passing,
+    };
+    if refused {
+        "unpinned".to_string()
+    } else {
+        state.to_string()
+    }
+}
+
 #[cfg(unix)]
 pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, String> {
     use serde_json::json;
@@ -1664,26 +1690,21 @@ pub(super) fn branch_status(against: Option<&str>) -> Result<serde_json::Value, 
                             } else {
                                 record.level.to_string()
                             };
-                            match review::unresolved_findings(&repository.root, &record, &forbidden)
-                            {
+                            let passing = review::exit_code(&record) == 0;
+                            let chain =
+                                review::unresolved_findings(&repository.root, &record, &forbidden);
+                            match &chain {
                                 Ok(missing) => {
-                                    let unpinned =
-                                        review::exit_code(&record) == 0 && !missing.is_empty();
                                     unresolved = json!(missing);
-                                    if unpinned {
-                                        "unpinned".to_string()
-                                    } else {
-                                        state
-                                    }
                                 }
                                 Err(why) => {
                                     warnings.push(format!(
                                         "{}: the earlier blocking findings are unknown: {why}",
                                         branch.name
                                     ));
-                                    state
                                 }
                             }
+                            review_token(passing, &state, &chain)
                         }
                     }
                 }
@@ -2437,5 +2458,51 @@ mod purity_tests {
         let runs = vec![run_state("running", 1, "running", "", true, CONTRACT_HASH)];
         let doc = eval(vec![], runs, HashSet::new(), HashMap::new(), HashMap::new()).unwrap();
         assert_eq!(doc["verdict"], "pending", "{doc}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::review_token;
+    use crate::review::Unresolved;
+
+    fn unresolved() -> Unresolved {
+        Unresolved {
+            head: "abc123".to_string(),
+            finding: Some(0),
+            text: "a blocking finding".to_string(),
+        }
+    }
+
+    /// Regression: an unreadable earlier-round chain used to read the
+    /// review's own level (`fine`/`look`) even though the pre-push hook
+    /// refuses the same review (`ensure_passable` propagates the error).
+    /// Status and hook must agree: a passing review with an unreadable chain
+    /// reads `unpinned`, never `fine`/`look`.
+    #[test]
+    fn an_unreadable_chain_never_reads_passing() {
+        let chain: Result<Vec<Unresolved>, String> = Err("no note on the earlier head".to_string());
+        assert_eq!(review_token(true, "fine", &chain), "unpinned");
+        assert_eq!(review_token(true, "look", &chain), "unpinned");
+        // A blocking review reads `blocking` regardless of the chain.
+        assert_eq!(review_token(false, "blocking", &chain), "blocking");
+    }
+
+    #[test]
+    fn a_clean_chain_reads_the_reviews_own_level() {
+        let clean: Result<Vec<Unresolved>, String> = Ok(Vec::new());
+        assert_eq!(review_token(true, "fine", &clean), "fine");
+        assert_eq!(review_token(true, "look", &clean), "look");
+        assert_eq!(review_token(true, "overruled", &clean), "overruled");
+        assert_eq!(review_token(false, "blocking", &clean), "blocking");
+    }
+
+    #[test]
+    fn unpinned_findings_read_unpinned_only_when_passing() {
+        let missing: Result<Vec<Unresolved>, String> = Ok(vec![unresolved()]);
+        assert_eq!(review_token(true, "fine", &missing), "unpinned");
+        assert_eq!(review_token(true, "look", &missing), "unpinned");
+        // A blocking review reads `blocking`, never `unpinned`.
+        assert_eq!(review_token(false, "blocking", &missing), "blocking");
     }
 }

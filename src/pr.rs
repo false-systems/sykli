@@ -548,14 +548,26 @@ fn review_pr(repository: &repo::Repository, remote: &str, number: u64) -> Result
 /// would be a silent lie (review finding 2026-12-29). The note is read
 /// back byte for byte and compared with what this run wrote; anything
 /// else fails said, and no comment is posted.
-fn verify_note_unchanged(root: &Path, record: &review::Record) -> Result<(), String> {
-    let expected = serde_json::to_string_pretty(record).map_err(|error| error.to_string())? + "\n";
+pub(crate) fn verify_note_unchanged(root: &Path, record: &review::Record) -> Result<(), String> {
     match review::read_note(root, review::NOTES, &record.tree) {
-        Ok(Some(bytes)) if bytes == expected.as_bytes() => Ok(()),
-        Ok(Some(_)) => Err(format!(
-            "the review note on {} was replaced by another review before the verdict comment was posted: no comment posted; re-run",
-            record.tree
-        )),
+        Ok(Some(bytes)) => {
+            // Reconstruct what this run wrote — the record plus its pins, as
+            // `write_with_pins` encodes them via `note_bytes` — and compare
+            // byte for byte. The pins are read from the note itself: a note
+            // a concurrent review replaced holds a different record, which
+            // this reconstruction (from THIS record) cannot reproduce, so it
+            // still fails said; a note whose bytes were re-formatted likewise
+            // mismatches the canonical encoding.
+            let expected = review::note_bytes(record, &review::pins_of(&bytes)?)?;
+            if bytes == expected {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the review note on {} was replaced by another review before the verdict comment was posted: no comment posted; re-run",
+                    record.tree
+                ))
+            }
+        }
         Ok(None) => Err(format!(
             "the review note on {} is gone before the verdict comment was posted: no comment posted; re-run",
             record.tree

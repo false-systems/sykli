@@ -66,7 +66,7 @@ The review kept for the branch's tree, against the base tip:
 | Wire value | Meaning |
 | --- | --- |
 | `fine` \| `look` \| `blocking` | the kept review's level, read against exactly this base tip, with its reviewer's evidence |
-| `unpinned` | the kept review passes (`fine`/`look`) but an earlier blocking finding is still without a pin or overrule; `unresolved` lists every such finding and the pre-push hook refuses the chain until each is pinned or overruled |
+| `unpinned` | the kept review passes (`fine`/`look`) but the pre-push hook refuses it over its earlier findings: either an earlier blocking finding is still without a pin or overrule (`unresolved` lists them), or the earlier chain cannot be read (`unresolved` is null and a warning says why). The hook refuses until each finding is pinned or overruled; status never reads `fine`/`look` for a review the hook refuses |
 | `overruled` | a person let the blocking review cross (`sykli review --overrule`) |
 | `stale` | the kept review was read against another tip than the base's; the pre-push hook would refuse it |
 | `no-evidence` | the kept review lacks the reviewer's evidence; the hook refuses it too, and a warning says why |
@@ -101,8 +101,9 @@ carries, never from the checkout.
 3. A consumer that does not understand a `proof` or `review` token must say so, never render it
    as green. `partial` must never render as `proven`.
 4. Older readers ignore `land` and `unresolved`; both fields were added without a version bump.
-   A reader that does see `unresolved` non-null with `review` reading `unpinned` must not render
-   the branch as passing: an earlier blocking finding is still unpinned.
+   A reader that sees `review` reading `unpinned` must not render the branch as passing, whether
+   `unresolved` lists the findings or is null (the chain unreadable): the pre-push hook refuses
+   the review either way.
 5. A verdict is a judgement of *evidence*, never a claim that the work is correct or authored.
 
 ## Read scope (OQ-7)
