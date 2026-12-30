@@ -275,8 +275,17 @@ fn check_branch_status(doc: &serde_json::Value) {
         assert_keys(
             branch,
             &[
-                "branch", "current", "commit", "tree", "proof", "review", "reviewer", "ahead",
-                "behind", "land",
+                "branch",
+                "current",
+                "commit",
+                "tree",
+                "proof",
+                "review",
+                "reviewer",
+                "unresolved",
+                "ahead",
+                "behind",
+                "land",
             ],
             "branch entry",
         );
@@ -297,6 +306,7 @@ fn check_branch_status(doc: &serde_json::Value) {
                     "stale",
                     "no-evidence",
                     "overruled",
+                    "unpinned",
                     "fine",
                     "look",
                     "blocking",
@@ -304,6 +314,21 @@ fn check_branch_status(doc: &serde_json::Value) {
                 .contains(&review),
                 "review: {review}"
             );
+        }
+        // Every earlier blocking finding still without a pin or overrule;
+        // null when there is none. The emitter always emits the key.
+        if let Some(findings) = branch["unresolved"].as_array() {
+            for finding in findings {
+                assert_keys(finding, &["head", "finding", "text"], "unresolved entry");
+                assert!(finding["head"].is_string(), "unresolved.head");
+                assert!(
+                    finding["finding"].is_null() || finding["finding"].is_u64(),
+                    "unresolved.finding"
+                );
+                assert!(finding["text"].is_string(), "unresolved.text");
+            }
+        } else {
+            assert!(branch["unresolved"].is_null(), "unresolved");
         }
         if !branch["land"].is_null() {
             assert_keys(
