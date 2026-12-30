@@ -842,7 +842,13 @@ fn chain_reaches(root: &Path, notes: &str, record: &Record, target: &str) -> Res
         }
         let tree = git(root, &["rev-parse", &format!("{head}^{{tree}}")])?;
         let Some(bytes) = read_note(root, notes, &tree)? else {
-            return Ok(false);
+            // A follows head with no note means the chain cannot be read, so
+            // it is not confirmed readable: fail closed rather than allow an
+            // overwrite on an unverifiable chain.
+            return Err(format!(
+                "the review chain of {} has no note on {head}",
+                record.head
+            ));
         };
         let earlier = record_of(&bytes, &tree)?;
         if earlier.head != head {
@@ -1072,14 +1078,29 @@ fn review_with_keep(
     // verdict. A re-run of the same commit (same head) rewrites its own note.
     if let Some(bytes) = read_note(root, notes, &record.tree)? {
         let kept = record_of(&bytes, &record.tree)?;
-        if kept.head != record.head && chain_reaches(root, notes, &record, &kept.head)? {
-            return Err(format!(
-                "a review of another commit ({}) is already kept on this tree and the new \
-                 review's chain names it: overwriting it would break the review chain; the \
-                 kept review still answers for this head",
-                kept.head.get(..12).unwrap_or(&kept.head)
-            ));
+        if kept.head != record.head && kept.base == record.base {
+            // Same base: overwriting corrupts a readable chain when the kept
+            // head is still reachable — on any branch (another branch's review
+            // may follow it) or in this record's own follows chain. Only an
+            // orphaned head (a message-only amend) is absent from both and is
+            // overwritten freely, so CI can record the new verdict.
+            let on_branch = !git(
+                root,
+                &["branch", "--contains", &kept.head, "--format=%(refname)"],
+            )?
+            .trim()
+            .is_empty();
+            if on_branch || chain_reaches(root, notes, &record, &kept.head)? {
+                return Err(format!(
+                    "a review of another commit ({}) is already kept on this tree and is still \
+                     reachable (on a branch or in the new review's chain): overwriting it would \
+                     break a readable review chain; the kept review still answers for this head",
+                    kept.head.get(..12).unwrap_or(&kept.head)
+                ));
+            }
         }
+        // A kept review stale against a changed base (kept.base != record.base)
+        // is no current chain's `follows` and is overwritten freely.
     }
     pins::write_with_pins(root, &record, &evidence, notes)?;
     if let Err(error) = crate::occurrence::review_verdict(root, &record) {
@@ -4821,6 +4842,35 @@ pub(crate) mod tests {
             kept.head, second.head,
             "the fresh review replaced the off-chain note"
         );
+    }
+
+    /// Regression (CI review, src/review.rs:1075): the guard allowed a same-base
+    /// overwrite when the kept head was off *this* record's chain but still on
+    /// another branch whose review follows it — breaking that branch's previously
+    /// readable chain. Now refused when the kept head is on any branch.
+    #[test]
+    fn a_same_tree_review_whose_kept_head_is_followed_on_another_branch_is_refused() {
+        let root = branch_repo("review-cross-branch");
+        let fine = |_: Agent, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        // Review the tip on main.
+        let first = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        // A later commit on main, reviewed, follows the first head.
+        commit_fix(&root, "more\n", "c2");
+        let second = review_fresh(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.follows.as_deref(), Some(first.head.as_str()));
+        // Another branch at the base, with a commit sharing the first tree.
+        run_git(&root, &["checkout", "-q", "-b", "other", BASE]);
+        commit_fix(&root, "new\n", "c3");
+        let tree = git(&root, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        assert_eq!(tree, first.tree, "the other branch shares the first tree");
+        // The kept head (first) is on main and followed by second, so a fresh
+        // review here would break main's readable chain: refused.
+        let error = review_fresh(&root, BASE, &["codex".to_string()], &fine).unwrap_err();
+        assert!(error.contains("already kept on this tree"), "{error}");
     }
 
     /// Regression: the PR verdict-delivery unchanged-check used to
