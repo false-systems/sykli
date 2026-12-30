@@ -1,0 +1,65 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "c91dc74a9ffb1fc7a61a2cfa86d76f5480fb72fb",
+  "head": "2a5ddd9abf5d36b0bcc0619eb7f1030a2dfeaa8c",
+  "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:519 The secret scan compares only the endpoint trees, so a credential added in one commit and removed in the next is published in the pushed history without detection."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:851 Pushing mutable `HEAD` instead of the validated `state.head` can publish an unscanned, unreviewed commit if the checkout advances during preflight, and the subsequent check detects this only after publication."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1150 Merging review notes with `-s ours` silently discards a conflicting blocking CI verdict on the head tree because preflight already requires a passing local review."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1268 The merge omits `--match-head-commit`, allowing a concurrent push after the final PR read to merge a different head without its proof, review or owner approval."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1367 The merged-PR resume path runs the re-proof and installs code before verifying approval or establishing that the selected PR actually merged this head into the intended base."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1579 Cleanup deletes the remote branch whenever it exists without checking its current OID or using a lease, potentially deleting another contributor's newly pushed work during the lengthy post-merge steps."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1609 Cleanup force-deletes the local branch after checking only the original head's ancestry, so a clean worktree containing newly committed work can be removed along with its unmerged branch."
+    },
+    {
+      "level": "blocking",
+      "text": "src/landing.rs:1646 The generated record unconditionally claims green CI even when resuming an already merged PR without reading any CI evidence."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:244 A relative `--plan-record` path is resolved after cleanup changes the working directory to the primary checkout, potentially appending and committing the record in the wrong repository."
+    },
+    {
+      "level": "look",
+      "text": "src/landing.rs:1526 Slicing the error tail at an arbitrary byte offset can panic on multibyte UTF-8 output and obscure the original re-proof or installation failure."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798589573,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
+    }
+  }
+}
