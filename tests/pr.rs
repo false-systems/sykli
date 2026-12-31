@@ -122,6 +122,7 @@ fn a_fork_pr_is_advisory_only() {
         world.local_note_in(ADVISORY, &world.head_tree()).is_some(),
         "the advisory note is kept locally"
     );
+    world.done();
 
     // A blocking verdict on a fork still fails the workflow check.
     let world = World::new("fork-blocking");
