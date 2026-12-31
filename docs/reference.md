@@ -1254,6 +1254,15 @@ that record's own blocking findings, not its ancestors': if an earlier finding
 is still unpinned, the command refuses to write an overrule that would pass over
 it. Existing pins are preserved when the overrule is written.
 
+`--chain` with `--overrule` overrules every blocking review in the commit's
+round chain instead, earliest first, with the same reason. Plain `--overrule`
+refuses while an earlier record's findings are unpinned; `--chain` clears each
+blocking record in turn, earliest first, so one command at the head clears the
+whole chain. It writes the same notes — each overrule beside its record's
+pins, and no tree checked out or written — and leaves records that pass, or
+that a person already overruled, as they are. It refuses when nothing is left
+to overrule, and the person check is the one `--overrule` makes.
+
 `review` is a command of its own, never a task of the gate: the pre-commit
 hook runs the gate on every commit, and a review costs a paid agent minutes.
 

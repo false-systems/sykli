@@ -743,6 +743,44 @@ fn a_blocking_review_refuses_the_push_until_a_person_overrules_it() {
     world.done();
 }
 
+/// `--chain` overrules a whole round chain, but it is still an overrule:
+/// refused to whoever is not a person at a terminal, exactly as plain
+/// `--overrule` is, and `--chain` without `--overrule` is no command at all.
+#[test]
+fn a_chain_overrule_is_refused_to_a_pipe_as_an_overrule_is() {
+    let world = World::new("overrule-chain", "ok two\n");
+    exit(&world.sykli(&["run", "sykli.json"], &[]), 0);
+    let out = world.sykli(
+        &["review"],
+        &[(
+            "FAKE_REPLY",
+            "- [blocking] file.txt:1: wrong.\\nREVIEW: blocking",
+        )],
+    );
+    exit(&out, 1);
+
+    // This test has no terminal: whoever asks is not a person at one.
+    let out = world.sykli(&["review", "--overrule", "accepted", "--chain"], &[]);
+    exit(&out, 2);
+    assert!(
+        text(&out.stderr).contains("only a person overrules"),
+        "{out:?}"
+    );
+    // Nothing was overruled.
+    let note = git(
+        &world.work,
+        &["notes", "--ref", REVIEWS, "show", &world.tree()],
+    );
+    let note: serde_json::Value = serde_json::from_str(&note).unwrap();
+    assert!(note["overruled"].is_null(), "{note}");
+
+    // `--chain` alone is refused by the argument parser, naming what it needs.
+    let out = world.sykli(&["review", "--chain"], &[]);
+    exit(&out, 2);
+    assert!(text(&out.stderr).contains("--overrule"), "{out:?}");
+    world.done();
+}
+
 /// A later fine review needs evidence for every earlier blocking finding.
 /// Removing that evidence from an otherwise valid note makes status show the
 /// unresolved finding and the hook refuse the push; restoring it lets the

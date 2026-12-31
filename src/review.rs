@@ -1091,7 +1091,7 @@ pub(crate) fn overrule(
 ) -> Result<Record, String> {
     let tree = git_identity(root, &["rev-parse", "HEAD^{tree}"])?;
     let base = git_identity(root, &["merge-base", base_ref, "HEAD"])?;
-    let Some(mut record) = read_record(root, &tree)?.filter(|kept| kept.base == base) else {
+    let Some(record) = read_record(root, &tree)?.filter(|kept| kept.base == base) else {
         return Err("no review is kept for this commit: run `sykli review` first".into());
     };
     if let Some(why) = unproven(&record, forbidden) {
@@ -1122,13 +1122,91 @@ pub(crate) fn overrule(
     // Read the evidence before changing the record: the read checks that the
     // note still holds the review it was read from. Rewrite both together so
     // an overrule cannot silently discard the pins in the note.
-    let evidence = pins::read_pins(root, &record)?;
+    overrule_record(root, &record, why)
+}
+
+/// One record's overrule, as `overrule` writes it: the evidence read before
+/// the record changes, and the record rewritten with its overrule beside its
+/// pins together, so an overrule cannot silently discard the pins.
+fn overrule_record(root: &Path, record: &Record, why: &str) -> Result<Record, String> {
+    let evidence = pins::read_pins(root, record)?;
+    let mut record = record.clone();
     record.overruled = Some(Overruled {
         why: why.to_string(),
         at: now(),
     });
     pins::write_with_pins(root, &record, &evidence, NOTES)?;
     Ok(record)
+}
+
+/// A person lets every blocking review in this commit's round chain cross,
+/// earliest first, with one reason: what `overrule` does for the record at
+/// HEAD alone — and refuses while an earlier record's findings are
+/// unpinned — done for each record the chain holds that is still blocking,
+/// so one command at the head clears a whole chain. The walk is earliest
+/// first, so each overrule is written only once the records before it are
+/// resolved, which is the order plain `--overrule` demands. Before clearing
+/// anything, the chain is validated exactly as the hook validates it
+/// (`unresolved`, the check `ensure_passable` runs), and a chain that fails
+/// is refused with that error rather than cleared over. Each record's
+/// note is rewritten with its overrule and its pins together, as `overrule`
+/// writes them; no tree is checked out or written. Records that pass, or
+/// that a person already overruled, are left as they are. A failure partway
+/// through leaves the records already cleared overruled, and the error names
+/// them.
+pub(crate) fn overrule_chain(
+    root: &Path,
+    base_ref: &str,
+    why: &str,
+    forbidden: &Forbidden,
+) -> Result<Vec<Record>, String> {
+    let tree = git_identity(root, &["rev-parse", "HEAD^{tree}"])?;
+    let base = git_identity(root, &["merge-base", base_ref, "HEAD"])?;
+    let Some(record) = read_record(root, &tree)?.filter(|kept| kept.base == base) else {
+        return Err("no review is kept for this commit: run `sykli review` first".into());
+    };
+    if let Some(why) = unproven(&record, forbidden) {
+        return Err(format!(
+            "the review kept for this commit {why}: run `sykli review` first"
+        ));
+    }
+    // Validate the chain exactly as the hook does before clearing anything:
+    // `unresolved` checks every pin in it, and the hook refuses a chain that
+    // fails the same check, so the command must not clear records over a
+    // chain the hook still rejects.
+    unresolved_findings(root, &record, forbidden)?;
+    let mut cleared = Vec::new();
+    for record in pins::chain(root, &record, forbidden)? {
+        if exit_code(&record) != BLOCKING {
+            continue;
+        }
+        match overrule_record(root, &record, why) {
+            Ok(record) => cleared.push(record),
+            Err(error) => {
+                // A failure partway through the chain leaves the records
+                // already cleared overruled; the error names them, so the
+                // person knows what the command did do.
+                if cleared.is_empty() {
+                    return Err(error);
+                }
+                let heads = cleared
+                    .iter()
+                    .map(|record| record.head.get(..12).unwrap_or(&record.head))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "{error}; already overruled earlier in the chain: {heads}"
+                ));
+            }
+        }
+    }
+    if cleared.is_empty() {
+        return Err(
+            "the review chain of this commit has no blocking review left: nothing to overrule"
+                .into(),
+        );
+    }
+    Ok(cleared)
 }
 
 /// What an agent session sets in its environment, and what `toimija run`
@@ -2350,8 +2428,13 @@ fn reviewer_command(reviewer: &Installed, last: &Path) -> Command {
     command
 }
 
-/// `sykli review [--remote NAME] [--branch NAME] [--overrule WHY]`.
-pub(crate) fn command(remote: &str, branch: Option<&str>, overrule_why: Option<&str>) -> ExitCode {
+/// `sykli review [--remote NAME] [--branch NAME] [--overrule WHY] [--chain]`.
+pub(crate) fn command(
+    remote: &str,
+    branch: Option<&str>,
+    overrule_why: Option<&str>,
+    chain: bool,
+) -> ExitCode {
     let outcome = repo::repository()
         .map_err(|_| "not inside a git repository".to_string())
         .and_then(|repository| {
@@ -2369,11 +2452,15 @@ pub(crate) fn command(remote: &str, branch: Option<&str>, overrule_why: Option<&
                         .and_then(|processes| agent_among(&processes, std::process::id())),
                     std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
                 )
-                .and_then(|()| overrule(root, &base_ref, why, &Forbidden::of(repository)))
-                .map(|record| {
-                    println!("{}", summary(&record));
-                    eprintln!("review: next: {push}");
-                    FINE
+                .and_then(|()| {
+                    overrule_command(
+                        root,
+                        &base_ref,
+                        &push,
+                        why,
+                        chain,
+                        &Forbidden::of(repository),
+                    )
                 }),
             }
         });
@@ -2381,6 +2468,43 @@ pub(crate) fn command(remote: &str, branch: Option<&str>, overrule_why: Option<&
         eprintln!("review: no review happened: {error}");
         NO_REVIEW
     }))
+}
+
+/// What `sykli review --overrule WHY` does once a person at a terminal is
+/// established. Alone, it overrules the kept blocking review of this
+/// commit's tree; with `chain`, every blocking review in this commit's round
+/// chain, earliest first, with the same reason, printing what it cleared.
+fn overrule_command(
+    root: &Path,
+    base_ref: &str,
+    push: &str,
+    why: &str,
+    chain: bool,
+    forbidden: &Forbidden,
+) -> Result<u8, String> {
+    if chain {
+        return overrule_chain(root, base_ref, why, forbidden).map(|records| {
+            for record in &records {
+                println!("{}", summary(record));
+            }
+            eprintln!(
+                "review: overruled {} blocking {} in this commit's chain, earliest first",
+                records.len(),
+                if records.len() == 1 {
+                    "review"
+                } else {
+                    "reviews"
+                }
+            );
+            eprintln!("review: next: {push}");
+            FINE
+        });
+    }
+    overrule(root, base_ref, why, forbidden).map(|record| {
+        println!("{}", summary(&record));
+        eprintln!("review: next: {push}");
+        FINE
+    })
 }
 
 /// Review, and say what was found: one line, then the findings; and on
@@ -5106,6 +5230,297 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_chain_overrule_clears_every_blocking_record_earliest_first() {
+        let root = branch_repo("review-overrule-chain");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: wrong.\nREVIEW: blocking\n",
+            ))
+        };
+        let first = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        commit_fix(&root, "middle\n", "middle");
+        let second = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        commit_fix(&root, "fixed\n", "fix");
+        let third = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.follows.as_deref(), Some(first.head.as_str()));
+        assert_eq!(third.follows.as_deref(), Some(second.head.as_str()));
+
+        // Without --chain the per-record refusal is unchanged: the head's
+        // overrule would still pass over the earlier records' findings.
+        let error = overrule(&root, BASE, "accepted").unwrap_err();
+        assert!(
+            error.contains("earlier unpinned blocking findings"),
+            "{error}"
+        );
+
+        // One chain command at the head clears all three, earliest first.
+        let cleared = overrule_chain(&root, BASE, "accepted").unwrap();
+        assert_eq!(cleared.len(), 3);
+        assert_eq!(cleared[0].head, first.head);
+        assert_eq!(cleared[1].head, second.head);
+        assert_eq!(cleared[2].head, third.head);
+        for record in [&first, &second, &third] {
+            let kept = read_record(&root, &record.tree).unwrap().unwrap();
+            assert_eq!(
+                kept.overruled
+                    .as_ref()
+                    .map(|overruled| overruled.why.as_str()),
+                Some("accepted"),
+                "each note carries the why"
+            );
+            assert_eq!(exit_code(&kept), 0);
+        }
+        // The whole chain is resolved: a later review can pass over it.
+        let kept = read_record(&root, &third.tree).unwrap().unwrap();
+        assert!(
+            unresolved_findings(&root, &kept, &nowhere())
+                .unwrap()
+                .is_empty()
+        );
+        ensure_passable(&root, &kept, &nowhere()).unwrap();
+    }
+
+    #[test]
+    fn the_chain_flag_is_what_dispatches_to_the_chain_overrule() {
+        let root = branch_repo("review-overrule-chain-flag");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: wrong.\nREVIEW: blocking\n",
+            ))
+        };
+        let first = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        commit_fix(&root, "fixed\n", "fix");
+        let second = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        let push = "git push origin HEAD:main";
+
+        // The command without the flag keeps the per-record refusal...
+        let error = overrule_command(&root, BASE, push, "accepted", false, &nowhere()).unwrap_err();
+        assert!(
+            error.contains("earlier unpinned blocking findings"),
+            "{error}"
+        );
+        assert!(
+            read_record(&root, &second.tree)
+                .unwrap()
+                .unwrap()
+                .overruled
+                .is_none()
+        );
+        // ...and with it clears the chain, each note carrying the why.
+        assert_eq!(
+            overrule_command(&root, BASE, push, "accepted", true, &nowhere()).unwrap(),
+            FINE
+        );
+        for record in [&first, &second] {
+            let kept = read_record(&root, &record.tree).unwrap().unwrap();
+            assert_eq!(
+                kept.overruled
+                    .as_ref()
+                    .map(|overruled| overruled.why.as_str()),
+                Some("accepted")
+            );
+        }
+    }
+
+    #[test]
+    fn a_chain_overrule_preserves_pins_and_leaves_settled_records() {
+        let root = branch_repo("review-overrule-chain-pins");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: wrong.\nREVIEW: blocking\n",
+            ))
+        };
+        let first = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        commit_fix(&root, "middle\n", "middle");
+        // The second round pins the first round's finding and blocks on its own.
+        let partial = |_: Agent, prompt: &str, _: &Path| {
+            let reply = format!(
+                "- [pin] {} 0: first_regression\n- [blocking] new.txt:1: still wrong.\nREVIEW: blocking\n",
+                first.head
+            );
+            Ok(tokened(prompt, &reply))
+        };
+        let second = review(&root, BASE, &["codex".to_string()], &partial)
+            .unwrap()
+            .unwrap();
+        // A plain overrule at the head is allowed, the pin resolving the
+        // earlier finding; it settles the second record only.
+        overrule(&root, BASE, "accepted").unwrap();
+
+        // The chain overrule clears what is still blocking — the first
+        // record — and leaves the settled second record as it is.
+        let cleared = overrule_chain(&root, BASE, "chain reason").unwrap();
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared[0].head, first.head);
+        let kept_first = read_record(&root, &first.tree).unwrap().unwrap();
+        assert_eq!(
+            kept_first
+                .overruled
+                .as_ref()
+                .map(|overruled| overruled.why.as_str()),
+            Some("chain reason")
+        );
+        let kept_second = read_record(&root, &second.tree).unwrap().unwrap();
+        assert_eq!(
+            kept_second
+                .overruled
+                .as_ref()
+                .map(|overruled| overruled.why.as_str()),
+            Some("accepted"),
+            "a settled record is not overruled again"
+        );
+        let note = read_note(&root, NOTES, &second.tree).unwrap().unwrap();
+        let note: serde_json::Value = serde_json::from_slice(&note).unwrap();
+        assert_eq!(
+            note["pins"].as_array().unwrap().len(),
+            1,
+            "the settled record keeps its pins"
+        );
+        assert!(
+            unresolved_findings(&root, &kept_second, &nowhere())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_chain_overrule_refuses_when_nothing_is_left_to_overrule() {
+        // No review is kept for this commit at all.
+        let root = branch_repo("review-overrule-chain-none");
+        let error = overrule_chain(&root, BASE, "accepted").unwrap_err();
+        assert!(error.contains("no review is kept"), "{error}");
+
+        // A passing review has nothing to overrule, in the chain or alone.
+        let root = branch_repo("review-overrule-chain-fine");
+        let fine = |_: Agent, prompt: &str, _: &Path| Ok(tokened(prompt, "REVIEW: fine\n"));
+        review(&root, BASE, &["codex".to_string()], &fine)
+            .unwrap()
+            .unwrap();
+        let error = overrule_chain(&root, BASE, "accepted").unwrap_err();
+        assert!(error.contains("nothing to overrule"), "{error}");
+
+        // Once the chain is cleared, asking again clears nothing.
+        let root = branch_repo("review-overrule-chain-once");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: wrong.\nREVIEW: blocking\n",
+            ))
+        };
+        review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        overrule_chain(&root, BASE, "accepted").unwrap();
+        let error = overrule_chain(&root, BASE, "accepted").unwrap_err();
+        assert!(error.contains("nothing to overrule"), "{error}");
+    }
+
+    #[test]
+    fn a_chain_overrule_refuses_a_chain_whose_pins_the_hook_rejects() {
+        let root = branch_repo("review-overrule-chain-invalid-pin");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: wrong.\nREVIEW: blocking\n",
+            ))
+        };
+        let first = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        commit_fix(&root, "fixed\n", "fix");
+        // The second round pins the first round's finding and blocks on its own.
+        let pinned = |_: Agent, prompt: &str, _: &Path| {
+            let reply = format!(
+                "- [pin] {} 0: first_regression\n- [blocking] new.txt:1: still wrong.\nREVIEW: blocking\n",
+                first.head
+            );
+            Ok(tokened(prompt, &reply))
+        };
+        let second = review(&root, BASE, &["codex".to_string()], &pinned)
+            .unwrap()
+            .unwrap();
+
+        // A fresh review replaces the first round's blocking verdict with a
+        // fine one on the same tree, so the second round's pin now names a
+        // non-blocking review. The hook rejects this chain; the command must
+        // refuse it too, before clearing anything, rather than recommend a
+        // push over it.
+        let note = read_note(&root, NOTES, &first.tree).unwrap().unwrap();
+        let mut note: serde_json::Value = serde_json::from_slice(&note).unwrap();
+        note["level"] = serde_json::json!("fine");
+        note["findings"] = serde_json::json!([]);
+        let mut bytes = serde_json::to_vec_pretty(&note).unwrap();
+        bytes.push(b'\n');
+        write_note(&root, NOTES, &first.tree, &bytes).unwrap();
+
+        // The same validation the hook runs fails on this chain...
+        assert!(unresolved_findings(&root, &second, &nowhere()).is_err());
+        // ...and the command refuses with it, clearing nothing.
+        let error = overrule_chain(&root, BASE, "accepted").unwrap_err();
+        assert!(error.contains("non-blocking review"), "{error}");
+        let kept_first = read_record(&root, &first.tree).unwrap().unwrap();
+        assert!(kept_first.overruled.is_none());
+        let kept_second = read_record(&root, &second.tree).unwrap().unwrap();
+        assert!(kept_second.overruled.is_none());
+    }
+
+    #[test]
+    fn a_chain_overrule_validates_the_chain_before_clearing_any_record() {
+        let root = branch_repo("review-overrule-chain-partial");
+        let blocking = |_: Agent, prompt: &str, _: &Path| {
+            Ok(tokened(
+                prompt,
+                "- [blocking] new.txt:1: wrong.\nREVIEW: blocking\n",
+            ))
+        };
+        let first = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+        commit_fix(&root, "fixed\n", "fix");
+        let second = review(&root, BASE, &["codex".to_string()], &blocking)
+            .unwrap()
+            .unwrap();
+
+        // The head record's note carries a `pins` field no reader can parse:
+        // the record still reads (a reader ignores the array), but its
+        // evidence cannot be read back. The hook rejects this chain, so the
+        // command must refuse it too — before clearing anything, and without
+        // promising that re-running clears the rest.
+        let note = read_note(&root, NOTES, &second.tree).unwrap().unwrap();
+        let mut note: serde_json::Value = serde_json::from_slice(&note).unwrap();
+        note["pins"] = serde_json::json!("not an array");
+        let mut bytes = serde_json::to_vec_pretty(&note).unwrap();
+        bytes.push(b'\n');
+        write_note(&root, NOTES, &second.tree, &bytes).unwrap();
+
+        let error = overrule_chain(&root, BASE, "accepted").unwrap_err();
+        assert!(error.contains("invalid pins"), "{error}");
+        assert!(!error.contains("clears the rest"), "{error}");
+        let kept_first = read_record(&root, &first.tree).unwrap().unwrap();
+        assert!(
+            kept_first.overruled.is_none(),
+            "validation refuses before the first record is touched"
+        );
+        let kept_second = read_record(&root, &second.tree).unwrap().unwrap();
+        assert!(kept_second.overruled.is_none());
+    }
+
+    #[test]
     fn a_legacy_passing_note_is_not_reused_over_an_unpinned_finding() {
         let root = branch_repo("review-legacy-finding-pin");
         let blocking = |_: Agent, prompt: &str, _: &Path| {
@@ -5237,6 +5652,11 @@ pub(crate) mod tests {
     /// `overrule` with no place forbidden.
     fn overrule(root: &Path, base_ref: &str, why: &str) -> Result<Record, String> {
         super::overrule(root, base_ref, why, &nowhere())
+    }
+
+    /// `overrule_chain` with no place forbidden.
+    fn overrule_chain(root: &Path, base_ref: &str, why: &str) -> Result<Vec<Record>, String> {
+        super::overrule_chain(root, base_ref, why, &nowhere())
     }
 
     /// The command line of a reviewer at a path no test runs.

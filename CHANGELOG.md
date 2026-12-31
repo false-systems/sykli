@@ -82,6 +82,14 @@ contract consumer can observe; internal refactors are not listed.
   `sykli 0.9.0 (a1b2c3d)`, `, dirty` when the code differs from it,
   `, maybe dirty` when git cannot say, `unknown commit` outside its own
   repository.
+- `sykli review --overrule "<why>" --chain` (Linux and macOS) overrules every
+  blocking review in the commit's round chain, earliest first, with the same
+  reason, where plain `--overrule` refuses while an earlier record's findings
+  are unpinned: one command at the head clears the chain, writing each
+  record's note with its overrule beside its pins and checking out no tree.
+  Records that pass or that a person already overruled are left as they are,
+  the command refuses when nothing is left to overrule, and the person check
+  is the one `--overrule` makes.
 
 ### Security
 - `sykli review` never starts a `codex` or `claude` on `PATH` that resolves
