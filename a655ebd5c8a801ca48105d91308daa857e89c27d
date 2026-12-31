@@ -3,12 +3,21 @@
   "tree": "a655ebd5c8a801ca48105d91308daa857e89c27d",
   "head": "bb14a9edc81ad3c4d8642176cdd800c3471b99cb",
   "base": "cfceb5abd02f3338c7b3f6c365ad1d86d0b2194f",
-  "level": "fine",
-  "findings": [],
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "tests/ci_review_pr.rs:656 The substring check for `cargo` also matches logged worktree paths, so a valid `TMPDIR` containing `cargo` fails the test even when the cargo stub never ran."
+    },
+    {
+      "level": "look",
+      "text": "tests/ci_review_pr.rs:716 The manual-dispatch build scenario covers successful base resolution only, leaving the existing `FAKE_GH_BASE_EXIT` stub unused and the failed lookup's fail-closed behavior untested."
+    }
+  ],
   "reviewer": "codex",
   "authors": [],
   "independent": "unknown",
-  "at": 1798588211,
+  "at": 1798588319,
   "overruled": null,
   "prompt": "sykli-review-prompt.v3",
   "addressed_reviewer": false,
@@ -20,6 +29,5 @@
       "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
       "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
     }
-  },
-  "follows": "1f1780e475645130deae3eb6d8f16d9192332aa6"
+  }
 }

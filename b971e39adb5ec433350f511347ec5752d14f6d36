@@ -1,44 +1,50 @@
 {
-  "addressed_reviewer": false,
-  "at": 1798630412,
-  "authors": [],
+  "schema": "sykli-review.v1",
+  "tree": "b971e39adb5ec433350f511347ec5752d14f6d36",
+  "head": "56fd5cd5a8d10b10dcb1d5490be605c6ab0b3de7",
   "base": "298aa04d7f683058dfee70ffb73f07f224669295",
+  "level": "blocking",
   "findings": [
     {
       "level": "blocking",
-      "text": "src/review.rs:747 Earlier finding 1 remains unresolved because the revised closing still directly addresses the reviewer, and the existing regression test passes with the previous wording."
+      "text": "src/review/pins.rs:107 The earlier finding remains unresolved because the prompt directly addresses the reviewer, dictates when the verdict must remain blocking and prescribes the reply format."
     },
     {
       "level": "blocking",
-      "text": "src/review/pins.rs:107 Earlier finding 2 remains unresolved because the unchanged prompt directly addresses the reviewer and dictates the verdict and reply format."
-    }
-  ],
-  "follows": "4ac8f897c791fe5e16013b454a8c581208903f2c",
-  "head": "56fd5cd5a8d10b10dcb1d5490be605c6ab0b3de7",
-  "independent": "unknown",
-  "level": "blocking",
-  "overruled": {
-    "at": 1798630587,
-    "why": "accept the reviewer-prompt design tension (review.rs:747, pins.rs:107)"
-  },
-  "pins": [
+      "text": "src/review.rs:747 The revised closing still directly addresses the reviewer about how to judge the change, which blocks in every round."
+    },
     {
-      "finding": 0,
-      "head": "4ac8f897c791fe5e16013b454a8c581208903f2c",
-      "test": "review::tests::a_stale_kept_review_on_the_same_tree_is_overwritten"
+      "level": "blocking",
+      "text": "src/review/pins.rs:341 The earlier finding remains unresolved because replacing a blocking finding at the same head and index silently transfers its old pin to a different finding."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1030 The new collision guard rejects a fresh PR review after a commit-message-only amendment against the same base even when the previous head is absent from the review chain, preventing CI from recording the new verdict."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:561 Reconstructing the expected note with pins from the note being checked still makes a replacement that changes only the pins invisible."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:1489 The new regression test exercises only the result-to-state mapping and would still pass if `judge_record` stopped checking the actual review chain."
     }
   ],
-  "prompt": "sykli-review-prompt.v4",
   "reviewer": "codex",
+  "authors": [],
+  "independent": "unknown",
+  "at": 1798630669,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
   "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
     "interpreter": {
       "path": "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
       "sha256": "d43ee9b814f9cfa96b87fb42325cedeecd7f16d4e3883f823dcf3f4073241cc9"
-    },
-    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
-    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004"
+    }
   },
-  "schema": "sykli-review.v1",
-  "tree": "b971e39adb5ec433350f511347ec5752d14f6d36",
-  "verdict_like_lines": 0
+  "follows": "63aa3b9fd99f755bdc30e7d319f2fe7e5a735ea2"
 }

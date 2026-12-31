@@ -7,15 +7,35 @@
   "findings": [
     {
       "level": "blocking",
-      "text": "src/review.rs:1064 A different base does not mean the original base has moved, so reviewing a shared tree against another active target branch can overwrite a still-current review and make its follower’s chain unreadable, causing the hook to reject a previously passable change."
+      "text": "src/review/pins.rs:107 The earlier finding remains unresolved because the prompt directly addresses the reviewer, dictates when the verdict must remain blocking and prescribes the reply format."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:747 The earlier finding remains unresolved because the closing still directly addresses the reviewer about how to judge the change."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review/pins.rs:341 The earlier finding remains unresolved because replacing a blocking finding at the same head and index silently transfers its old pin to a different finding."
+    },
+    {
+      "level": "blocking",
+      "text": "src/review.rs:1063 The new base exemption lets a review against another active base overwrite a followed head, breaking the original branch’s still-current review chain and causing the hook to reject it."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:561 Reconstructing the expected note with pins from the note being checked still makes a replacement that changes only the pins invisible."
+    },
+    {
+      "level": "look",
+      "text": "src/pr.rs:1489 The regression test exercises only the result-to-state mapping and would still pass if `judge_record` stopped checking the actual review chain."
     }
   ],
   "reviewer": "codex",
   "authors": [],
   "independent": "unknown",
-  "at": 1798635224,
+  "at": 1798635296,
   "overruled": null,
-  "prompt": "sykli-review-prompt.v4",
+  "prompt": "sykli-review-prompt.v3",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
   "reviewer_program": {
