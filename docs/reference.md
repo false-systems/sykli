@@ -1180,7 +1180,7 @@ review: next: git push origin HEAD:main
 | `1` | `blocking` |
 | `2` | no review happened: uncommitted files, no reviewer installed, a reviewer in a temporary directory or in the repository, or a reviewer that failed, ran out of its 20 minutes, did not take its whole prompt or gave no verdict. Never a pass |
 
-**What blocks, and later rounds** (`sykli-review-prompt.v3`). The reviewer is
+**What blocks, and later rounds** (`sykli-review-prompt.v4`). The reviewer is
 told to weigh what it finds. *Blocking* is what the people and programs that
 use the repository would realistically meet: a bug the change introduces,
 lost or corrupted data, a hole in a boundary the repository's documents draw,
@@ -1201,13 +1201,32 @@ it blocks only on an earlier blocking finding that is still true (or an
 earlier blocking verdict that listed none, if its reason still holds), or on a
 problem the commits since introduce; anything else in what the earlier round
 already read is at most `look`, except text that addresses a reviewer, which
-blocks in every round. If a person overruled the earlier review, its blocking
-findings count as accepted. The note records the commit the earlier review
-read (`follows`) and the summary line says `follows the review of <commit>`. A review
-on another base read another diff and starts again; so does one without
-evidence (written by hand). A forged note on an earlier tree can narrow what
-is blocked to the commits since, as a forged note on `HEAD`'s own tree can
-already stand in for the whole review: notes are trusted as their pushers are.
+blocks in every round.
+
+Before a later review can be `fine` or `look`, every blocking finding in its
+whole `follows` chain must be either pinned or overruled. A blocking reply may
+resolve only some of them and remain blocking; a passing reply with any
+unresolved finding is no review (exit 2), and the pre-push hook refuses a kept
+passing note with the same gap. A pin is a reply line
+`- [pin] HEAD INDEX: TEST[; mutant: MUTANT]`, where `HEAD` is a strictly
+earlier review head, `INDEX` is the zero-based index in that review's
+`findings`, and `TEST` names the regression test that fails without the fix
+and passes with it. `MUTANT` names the mutation-inventory mutant where the
+repository has one. Use `verdict` instead of an index for a blocking verdict
+with no blocking finding of its own, so a bare verdict cannot disappear between
+rounds. Pins are reviewer-attested evidence: Sykli checks their targets and
+presence, but does not execute the named test or mutant. The pin array is kept
+beside the review fields in the same note, so the verdict and its evidence are
+written together and older readers can still read the note.
+
+If a person overruled the earlier review, its own blocking findings count as
+accepted; an overrule does not resolve findings in that review's ancestors.
+The note records the commit the earlier review read (`follows`) and the summary
+line says `follows the review of <commit>`. A review on another base read
+another diff and starts again; so does one without evidence (written by hand).
+A forged note on an earlier tree can narrow what is blocked to the commits
+since, as a forged note on `HEAD`'s own tree can already stand in for the whole
+review: notes are trusted as their pushers are.
 
 Why: on 2026-12-03 the review notes kept on one Mac held 203 reviews across ten
 repositories, 150 of them blocking. On the 21 branches reviewed three times or
@@ -1230,7 +1249,10 @@ refused), and stdin or
 stderr that is not a terminal. That is not proof of a person: a process can
 unset the markers, start the command detached from its own ancestry and give
 it a terminal. So it records the reason and the time, never who. Only a
-review with the reviewer's evidence can be overruled.
+review with the reviewer's evidence can be overruled. The overrule resolves
+that record's own blocking findings, not its ancestors': if an earlier finding
+is still unpinned, the command refuses to write an overrule that would pass over
+it. Existing pins are preserved when the overrule is written.
 
 `review` is a command of its own, never a task of the gate: the pre-commit
 hook runs the gate on every commit, and a review costs a paid agent minutes.
@@ -1242,6 +1264,7 @@ passing receipt that verifies for the commit, the tip git names as the
 remote's (the remote sha on the hook's input) is an ancestor of the commit
 (otherwise merge it in, then prove and review the result), and a review of
 this tree against exactly that tip is kept and is not blocking, or was
+overruled, and every earlier blocking finding in its round chain is pinned or
 overruled; the contract's [landing workflow](#the-landing-workflow) can turn
 the review off, or ask for a person's approval too. That review must carry the reviewer's evidence `sykli review`
 records (`reviewer_program`: a canonical absolute path outside every
@@ -1280,7 +1303,8 @@ content, not the commit id: reviews under `refs/notes/sykli/review` (JSON,
 `sykli-review.v1`: tree, head, base, level, findings, reviewer, authors,
 independent, at, overruled, and on newer notes prompt, addressed_reviewer,
 verdict_like_lines, `reviewer_program: {"path", "sha256"}` and, on a later
-round, `follows`), receipts
+round, `follows` and `pins` (`head`, zero-based `finding` (absent for a bare
+verdict), `test`, and optional `mutant`)), receipts
 under `refs/notes/sykli/receipt` (the receipt as `run` wrote it). To read
 who reviewed a commit and with what:
 
@@ -1631,12 +1655,16 @@ The branch checked out is marked `*`. For each branch:
   here the branch document keeps exit 0, and the warning names the run and
   record, never an absolute private path).
 - **review** is the review kept for its tree: `fine`, `look`, `blocking`,
-  `overruled`, `stale` when it was read against another tip than the base's
+  `overruled`, `unpinned` when a passing review still has earlier blocking
+  findings without a pin or overrule (the pre-push hook refuses it), `stale`
+  when it was read against another tip than the base's
   (the pre-push hook would refuse it: review again), `no-evidence` when it
   lacks the reviewer's evidence (the hook refuses it too; a warning says
   why), `none`, or `-` when the branch has no commit the base lacks. Where a
   review is kept, the line ends with who gave it: the agent, and the
-  reviewer's path and sha256 as the note records them.
+  reviewer's path and sha256 as the note records them. Every unresolved
+  finding is printed on an indented `unresolved HEAD finding INDEX: text` line
+  (`verdict` instead of an index for a bare blocking verdict).
   The column says `off` instead when neither the branch's
   [landing workflow](#the-landing-workflow) nor the base's asks for a
   review.
@@ -1658,16 +1686,21 @@ The branch checked out is marked `*`. For each branch:
 
 It reads this clone's refs, notes, receipts and runs, and nothing else:
 nothing is fetched, so run `git fetch` first to see the remote as it is now.
-Git is asked a fixed number of times however many branches there are (two
-`for-each-ref`, one `notes list`, one `cat-file --batch`; where some contract
-declares `land`, one more `notes list` for the approvals and, where it has
-`person` patterns, one `diff-tree --stdin` for every branch's change).
-`--json` prints one `sykli-branch-status.v1` document: `remote`, `base`
+Branch facts are read in a fixed number of Git calls however many branches
+there are (two `for-each-ref`, one `notes list`, one `cat-file --batch`; where
+some contract declares `land`, one more `notes list` for the approvals and,
+where it has `person` patterns, one `diff-tree --stdin` for every branch's
+change). Resolving a kept review's earlier round chain can additionally ask Git
+for each earlier head and its note. `--json` prints one
+`sykli-branch-status.v1` document: `remote`, `base`
 (`branch` and `commit`, or null when the default branch is unknown here),
 `branches` (`branch`, `current`, `commit`, `tree`, `proof`, `review`,
 `reviewer` (`agent`, `path`, `sha256`, the last two null on a note without
-evidence; null itself where no review is kept), `ahead`, `behind`, `land`;
-null where unknown) and `warnings`.
+evidence; null itself where no review is kept), `unresolved` (an array of
+`head`, zero-based `finding` or null for a bare verdict, and `text`; null where
+no review is kept or the chain cannot be judged), `ahead`, `behind`, `land`;
+null where unknown)
+and `warnings`. Older readers ignore `unresolved`.
 
 Each branch's `land` is its landing workflow and where it stands, null
 where its commit's contract cannot be read:

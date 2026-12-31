@@ -1021,11 +1021,13 @@ fn status_queries_stay_within_their_git_budgets() {
     }
 }
 
-/// `sykli status` with neither flag asks git a fixed number of times,
-/// however many branches there are: discovery, the branches and the remote's
-/// (`for-each-ref`), how far each is from the base (`for-each-ref` again),
-/// the reviews (`notes list`), and one `cat-file --batch` for every commit,
-/// its contract and inputs, and every review. It fetches nothing.
+/// `sykli status` with neither flag asks git a fixed number of times for
+/// branch facts, however many branches there are: discovery, the branches and
+/// the remote's (`for-each-ref`), how far each is from the base
+/// (`for-each-ref` again), the reviews (`notes list`), and one `cat-file
+/// --batch` for every commit, its contract and inputs, and every review. It
+/// fetches nothing. Resolving an earlier review chain can add reads for its
+/// heads and notes.
 #[cfg(unix)]
 #[test]
 fn branch_status_asks_git_a_fixed_number_of_times() {

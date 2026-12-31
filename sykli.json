@@ -39,6 +39,7 @@
         "src/proof.rs",
         "src/repo.rs",
         "src/review.rs",
+        "src/review/pins.rs",
         "src/runs.rs",
         "src/selection.rs",
         "src/status.rs",
@@ -144,6 +145,7 @@
         "src/proof.rs",
         "src/repo.rs",
         "src/review.rs",
+        "src/review/pins.rs",
         "src/runs.rs",
         "src/selection.rs",
         "src/status.rs",
@@ -260,6 +262,7 @@
         "src/proof.rs",
         "src/repo.rs",
         "src/review.rs",
+        "src/review/pins.rs",
         "src/runs.rs",
         "src/selection.rs",
         "src/status.rs",
@@ -308,6 +311,7 @@
       "src/land.rs",
       "src/lib.rs",
       "src/review.rs",
+      "src/review/pins.rs",
       ".github/**"
     ]
   }
