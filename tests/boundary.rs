@@ -906,12 +906,19 @@ fn ci_build_step_survives_reused_checkout_and_redirected_target_dir() {
     use std::os::unix::fs::PermissionsExt;
 
     struct World {
+        root: PathBuf,
         checkout: PathBuf,
         runner_temp: PathBuf,
         state: PathBuf,
         log: PathBuf,
         per_run: PathBuf,
         shared: PathBuf,
+    }
+
+    impl Drop for World {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
     }
 
     const RUN_ID: &str = "52620109472";
@@ -1091,6 +1098,7 @@ echo '    Finished dev profile [unoptimized] target(s) in 0.01s'
         let out = cmd.output().unwrap();
         (
             World {
+                root,
                 checkout,
                 runner_temp,
                 state,
